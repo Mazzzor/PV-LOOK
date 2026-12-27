@@ -28,6 +28,8 @@ const api = {
   setAlwaysOnTop: (flag) => ipcRenderer.invoke('win:setAlwaysOnTop', !!flag),
 
   savePrefs: (patch) => ipcRenderer.invoke('prefs:save', patch),
+  flushPrefs: () => ipcRenderer.invoke('prefs:flush'),
+  signalReady: () => ipcRenderer.send('app:ready'),
 
   /* 拖放进来的 File 对象 -> 本机绝对路径（Electron 32+ 必须走 webUtils） */
   getPathForFile: (file) => {

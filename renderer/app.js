@@ -107,6 +107,8 @@
     gridCellsRendered: 0,
     lastFullLoadMs: null,
     lastFirstContentMs: null,
+    lastBlobWaitMs: null,
+    lastDecodeMs: null,
   };
 
   /* ================= 图标 ================= */
@@ -193,6 +195,7 @@
     tree: { roots: [], nodes: new Map(), hiddenFolders: new Set() },
     treeFlat: [],
     currentRowIndex: -1,
+    currentRowMap: new Map(),
     treeSelected: null,
     slideshow: { active: false, intervalMs: 3000, elapsedMs: 0, deadline: 0, timerId: 0, rafId: 0 },
     prefs: { lastFolder: null, lastFile: null, slideshowIntervalMs: 3000, sidebarVisible: true, wheelMode: 'zoom', sortMode: 'name-asc', treeRoots: [], hiddenFolders: [] },
@@ -270,34 +273,54 @@
     e.used = ++blobClock;
     return e;
   }
+  /* 每个 Blob 缓存项持有自己的稳定 objectURL：反复切回同一张图时复用同一 URL，
+     浏览器可命中已解码图像缓存（免重复解码），也省掉每次切换的 create/revoke 开销。
+     URL 只在条目被淘汰 / 清空 / 路径失效时统一 revoke。 */
+  function revokeEntryUrl(entry) {
+    if (entry && entry.url) {
+      try { URL.revokeObjectURL(entry.url); } catch (e) { /* ignore */ }
+      entry.url = null;
+    }
+  }
+  function blobEntryUrl(entry) {
+    if (!entry.url) entry.url = URL.createObjectURL(entry.blob);
+    return entry.url;
+  }
   function blobCacheSet(key, blob) {
-    if (!blob || blob.size > LIMITS.blobMaxSingleBytes) return;
+    if (!blob || blob.size > LIMITS.blobMaxSingleBytes) return null;
     const old = blobCache.get(key);
-    if (old) { blobCacheBytes -= old.bytes; blobCache.delete(key); }
-    blobCache.set(key, { blob: blob, bytes: blob.size, used: ++blobClock });
+    if (old) { revokeEntryUrl(old); blobCacheBytes -= old.bytes; blobCache.delete(key); }
+    const entry = { blob: blob, bytes: blob.size, used: ++blobClock, url: null };
+    blobCache.set(key, entry);
     blobCacheBytes += blob.size;
     while (blobCache.size > LIMITS.blobMaxEntries || blobCacheBytes > LIMITS.blobMaxBytes) {
       let oldestKey = null;
       let oldest = Infinity;
-      for (const entry of blobCache) {
-        if (entry[1].used < oldest) { oldest = entry[1].used; oldestKey = entry[0]; }
+      for (const e of blobCache) {
+        if (e[1].used < oldest) { oldest = e[1].used; oldestKey = e[0]; }
       }
       if (oldestKey == null) break;
-      blobCacheBytes -= blobCache.get(oldestKey).bytes;
+      const victim = blobCache.get(oldestKey);
+      revokeEntryUrl(victim);
+      blobCacheBytes -= victim.bytes;
       blobCache.delete(oldestKey);
       perfStats.blobEvictions++;
     }
+    return entry;
   }
   function blobCacheDeletePath(p) {
     const prefix = p + '\u0000';
     for (const k of Array.from(blobCache.keys())) {
       if (k.indexOf(prefix) === 0) {
-        blobCacheBytes -= blobCache.get(k).bytes;
+        const e = blobCache.get(k);
+        revokeEntryUrl(e);
+        blobCacheBytes -= e.bytes;
         blobCache.delete(k);
       }
     }
   }
   function clearBlobCache() {
+    for (const e of blobCache.values()) revokeEntryUrl(e);
     blobCache.clear();
     blobCacheBytes = 0;
   }
@@ -308,7 +331,7 @@
     const hit = blobCacheGet(key);
     if (hit) {
       perfStats.blobCacheHits++;
-      return { blob: hit.blob, hit: true };
+      return { blob: hit.blob, hit: true, entry: hit };
     }
     perfStats.blobCacheMisses++;
     let p = blobInflight.get(key);
@@ -319,14 +342,14 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const blob = await res.blob();
         perfStats.blobFetchBytes += blob.size || 0;
-        blobCacheSet(key, blob);
-        return blob;
+        const entry = blobCacheSet(key, blob);
+        return entry ? entry.blob : blob;
       })();
       blobInflight.set(key, p);
       p.then(() => { blobInflight.delete(key); }, () => { blobInflight.delete(key); });
     }
     const blob = await p;
-    return { blob: blob, hit: false };
+    return { blob: blob, hit: false, entry: blobCacheGet(key) };
   }
 
   /* ================= 缓存：缩略图（并发队列 + LRU） ================= */
@@ -781,7 +804,6 @@
     const folderChanged = !state.folder || !samePath(state.folder, res.folder);
     state.folder = res.folder;
     state.folderName = res.name || baseName(res.folder);
-    state.items = core.sortByMode(res.items || [], state.sortMode);
     state.gridSelected = -1;
     state.prefs.lastFolder = res.folder;
 
@@ -801,6 +823,12 @@
       nodeForFolder.expanded = true;
       /* asRoot=true 时 ensureRootInTree 已写入数据；树内进入带 prefetched 时节点数据本来就最新，均无需重复排序 */
       if (options.asRoot === false && !options.prefetched && Array.isArray(res.dirs)) applyDataToNode(nodeForFolder, dataForTree);
+    }
+    /* 复用树节点里已按当前排序模式排好序的图片数组（slice 仅复制引用，不再 O(n log n) 重排） */
+    if (nodeForFolder && nodeForFolder.loaded && !nodeForFolder.error && nodeForFolder.images) {
+      state.items = nodeForFolder.images.slice();
+    } else {
+      state.items = sortItemsForMode(res.items || []);
     }
 
     if (!state.items.length) {
@@ -1021,7 +1049,7 @@
     schedulePrefetch();
     updateChrome();
     /* 当前图片所在目录被折叠时（用户切换图片 / 幻灯片推进），自动展开并滚动到当前行 */
-    if (state.currentRowIndex < 0 && state.folder && !state.searchQuery) scheduleRevealCurrentFolder();
+    if (currentRowIndexNow() < 0 && state.folder && !state.searchQuery) scheduleRevealCurrentFolder();
   }
 
   /* 加载流水线：
@@ -1029,19 +1057,23 @@
    *  - 大图：协议直连解码（避免 JS 层 Blob 拷贝），后台预热 Blob 缓存供回看；命中 Blob 缓存时先出低清预览
    *  - 小/中图：走 Blob LRU（命中免磁盘 IO；未命中时 fetch 一次并缓存），objectURL 零 base64 拷贝
    */
+  const PROBE_WAIT_BYTES = 1536 * 1024; /* ≥1.5MB 的文件才等待文件头探测（用于大图判定）；小图直接出图 */
+
   async function runLoadPipeline(item, token) {
+    const bytes = item.size || 0;
+    const pipeStartAt = performance.now();
     let dims = probeCacheGet(item);
-    if (!dims) {
+    if (!dims && bytes >= PROBE_WAIT_BYTES) {
       try { dims = await api.probeImage(item.path); } catch (e) { dims = null; }
       if (dims) probeCacheSet(item, dims);
+      if (token !== state.loadSeq) return;
     }
-    if (token !== state.loadSeq) return;
     if (dims && state.imageState === 'loading' && (!state.naturalW || !state.naturalH)) {
       state.naturalW = dims.width;
       state.naturalH = dims.height;
       updateStatus();
     }
-    const large = core.needsProgressivePreview({ width: dims ? dims.width : 0, height: dims ? dims.height : 0, bytes: item.size || 0 });
+    const large = core.needsProgressivePreview({ width: dims ? dims.width : 0, height: dims ? dims.height : 0, bytes: bytes });
 
     if (large) {
       const key = itemKey(item);
@@ -1049,17 +1081,15 @@
       const thumb = dims ? thumbCacheGet(item) : null;
       if (thumb && dims) showPreview(thumb.url, dims.width, dims.height, 'thumb', false);
       if (cached) {
-        /* 回看命中 Blob 缓存：先用同一 Blob 生成低清预览（若可用），再换原图 */
+        /* 回看命中 Blob 缓存：先用同一 Blob 生成低清预览（若可用），再换原图（复用稳定 URL，命中已解码缓存） */
         perfStats.blobCacheHits++;
         perfStats.fullLoads++;
         perfStats.fullFromCache++;
-        if (dims && !state.previewVisible) generatePreview(cached.blob, dims, token);
         try {
           if (token !== state.loadSeq) return;
-          releaseDisplayUrl();
-          const url = URL.createObjectURL(cached.blob);
-          state.displayUrl = url;
-          els.image.src = url;
+          if (dims && !state.previewVisible) generatePreview(cached.blob, dims, token);
+          state.imgSrcAt = performance.now();
+          els.image.src = blobEntryUrl(cached);
         } catch (err) {
           if (token !== state.loadSeq) return;
           failLoad(token, (err && err.message) || '解码失败');
@@ -1068,32 +1098,38 @@
       }
       /* 首次打开大图：协议直连（与基线同路径的解码延迟），后台取 Blob 预热缓存（不阻塞显示） */
       perfStats.fullLoads++;
-      releaseDisplayUrl();
+      state.imgSrcAt = performance.now();
       els.image.src = fileUrl(item.path, item.mtimeMs);
-      if ((item.size || 0) <= LIMITS.blobMaxSingleBytes) {
+      if (bytes <= LIMITS.blobMaxSingleBytes) {
         getBlob(item).then(() => { perfStats.prefetches++; }, () => { /* 预热失败忽略 */ });
       }
       return;
     }
 
     /* 小/中图：Blob LRU 管线 */
-    let blob = null;
+    let got;
     try {
-      const got = await getBlob(item);
-      blob = got.blob;
-      if (token !== state.loadSeq) return;
-      perfStats.fullLoads++;
-      if (got.hit) perfStats.fullFromCache++;
+      got = await getBlob(item);
     } catch (err) {
       if (token !== state.loadSeq) return;
       failLoad(token, (err && err.message) || '读取失败');
       return;
     }
+    if (token !== state.loadSeq) return;
+    perfStats.lastBlobWaitMs = +(performance.now() - pipeStartAt).toFixed(2);
+    perfStats.fullLoads++;
+    if (got.hit) perfStats.fullFromCache++;
     try {
-      if (token !== state.loadSeq) return;
-      releaseDisplayUrl();
-      const url = URL.createObjectURL(blob);
-      state.displayUrl = url;
+      let url;
+      if (got.entry) {
+        /* 缓存条目自带稳定 URL，不随切换 revoke */
+        url = blobEntryUrl(got.entry);
+      } else {
+        releaseDisplayUrl();
+        url = URL.createObjectURL(got.blob);
+        state.displayUrl = url;
+      }
+      state.imgSrcAt = performance.now();
       els.image.src = url;
     } catch (err) {
       if (token !== state.loadSeq) return;
@@ -1141,8 +1177,14 @@
       renderTransform();
       updateZoomLabel();
     }
+    if (state.imgSrcAt) {
+      perfStats.lastDecodeMs = +(performance.now() - state.imgSrcAt).toFixed(2);
+      state.imgSrcAt = 0;
+    }
     updateChrome();
     schedulePrefetch();
+    /* 立即预热下一张（+1）：与紧随其后的切换共用同一个 inflight 请求；其余方向空闲 140ms 后补取 */
+    prefetchNeighbors(true);
     settleLoad({ ok: true, state: 'ready', width: w, height: h });
   }
 
@@ -1167,11 +1209,11 @@
     clearTimeout(prefetchTimer);
     prefetchTimer = setTimeout(prefetchNeighbors, 140);
   }
-  async function prefetchNeighbors() {
+  async function prefetchNeighbors(onlyNext) {
     if (!state.items.length) return;
     const targets = [];
     const total = state.items.length;
-    const steps = state.slideshow.active ? [1, 2, -1] : [1, -1, 2];
+    const steps = onlyNext ? [1] : (state.slideshow.active ? [1, 2, -1] : [1, -1, 2]);
     for (const d of steps) {
       const idx = core.nextIndex(state.index, total, d, true);
       if (idx !== state.index && targets.indexOf(idx) === -1) targets.push(idx);
@@ -1350,7 +1392,8 @@
     savePrefs({ sidebarVisible: state.sidebarVisible });
     if (state.sidebarVisible) {
       renderPlaylistWindow();
-      if (state.currentRowIndex >= 0) ensurePlaylistRowVisible(state.currentRowIndex);
+      const ri = currentRowIndexNow();
+      if (ri >= 0) ensurePlaylistRowVisible(ri);
     }
     relayout();
     updateChrome();
@@ -1443,6 +1486,11 @@
     state.tree.roots = rootsCopy;
   }
 
+  function sortItemsForMode(list) {
+    if (state.sortMode === 'name-asc') return (list || []).slice();
+    return core.sortByMode(list || [], state.sortMode);
+  }
+
   function applyDataToNode(node, data) {
     if (!node || !data) return;
     if (data.name) node.name = data.name;
@@ -1451,8 +1499,8 @@
     node.loading = false;
     node.error = null;
     node.errorCode = null;
-    node.dirs = core.sortByMode(data.dirs || [], state.sortMode);
-    node.images = core.sortByMode(data.items || [], state.sortMode);
+    node.dirs = sortItemsForMode(data.dirs || []);
+    node.images = sortItemsForMode(data.items || []);
   }
 
   async function loadTreeChildren(node) {
@@ -1571,6 +1619,7 @@
     const currentKey = currentFolderKey();
     const selKey = state.treeSelected ? state.treeSelected.key : null;
     let currentRowIndex = -1;
+    const currentRowMap = new Map(); // dataIndex -> flatRowIndex（当前目录的图片行）
 
     const curIndexByPath = new Map();
     if (state.folder && state.items.length) {
@@ -1636,8 +1685,9 @@
         if (searching && !folderMatches(dk)) continue;
         dirs.push(d);
       }
-      const dirsSorted = core.sortByMode(dirs, state.sortMode);
-      const imgsSorted = core.sortByMode(node.images, state.sortMode);
+      /* node.dirs / node.images 在加载、排序切换、重命名/删除时都已维护为有序，这里只做过滤，不再重复排序 */
+      const dirsSorted = dirs;
+      const imgsSorted = node.images;
       const isCurrentFolder = !!currentKey && key === currentKey;
       for (const d of dirsSorted) pushNode(pathKey(d.path), depth + 1);
       let imgRows = 0;
@@ -1650,6 +1700,7 @@
           if (idx != null) dataIndex = idx;
         }
         const isCur = isCurrentFolder && dataIndex >= 0 && dataIndex === state.index;
+        if (isCurrentFolder && dataIndex >= 0) currentRowMap.set(dataIndex, flat.length);
         if (isCur) currentRowIndex = flat.length;
         flat.push({
           kind: 'image', key: ik, path: im.path, name: im.name, depth: depth + 1,
@@ -1672,12 +1723,33 @@
       flat.push({ kind: 'note', key: 'nomatch', name: state.tree.roots.length ? '没有匹配的目录或图片' : '点击下方「添加」选择目录', depth: 0 });
     }
     state.treeFlat = flat;
+    state.currentRowMap = currentRowMap;
     state.currentRowIndex = currentRowIndex;
     perfStats.playlistRowsTotal = flat.length;
   }
 
   function rowIsCurrent(row) {
     return !!row && row.kind === 'image' && row.currentFolder && row.dataIndex >= 0 && row.dataIndex === state.index;
+  }
+
+  /* 动态求当前图片所在行号（O(1) 查表；不依赖上次重建时的缓存，避免切换图片后滚动到旧行） */
+  function findCurrentRowIndex() {
+    if (state.index < 0) return -1;
+    const map = state.currentRowMap;
+    if (map && map.size) {
+      const r = map.get(state.index);
+      if (r != null && r >= 0 && r < state.treeFlat.length && rowIsCurrent(state.treeFlat[r])) return r;
+    }
+    for (let j = 0; j < state.treeFlat.length; j++) {
+      if (rowIsCurrent(state.treeFlat[j])) return j;
+    }
+    return -1;
+  }
+
+  function currentRowIndexNow() {
+    const r = findCurrentRowIndex();
+    state.currentRowIndex = r;
+    return r;
   }
 
   function createPlaylistRow(i) {
@@ -1741,13 +1813,17 @@
   /* 结构变化后重置渲染窗口（保留滚动位置；可见行数 ≤ ~40，代价很低） */
   function resetPlaylistWindow(keepScroll) {
     if (plScrollTimer) { clearTimeout(plScrollTimer); plScrollTimer = 0; }
+    /* 先记住滚动位置：清空列表会让浏览器把 scrollTop 夹到 0，恢复高度后必须显式还原 */
+    const prevScroll = els.playlistWrap.scrollTop;
     els.playlist.innerHTML = '';
     plRows.clear();
     ensurePlaylistHeight();
-    if (!keepScroll) els.playlistWrap.scrollTop = 0;
-    else {
+    if (!keepScroll) {
+      els.playlistWrap.scrollTop = 0;
+    } else {
       const maxSt = Math.max(0, els.playlistWrap.scrollHeight - (els.playlistWrap.clientHeight || 420));
-      if (els.playlistWrap.scrollTop > maxSt) els.playlistWrap.scrollTop = maxSt;
+      const want = Math.max(0, Math.min(maxSt, prevScroll));
+      if (Math.abs(els.playlistWrap.scrollTop - want) > 1) els.playlistWrap.scrollTop = want;
     }
     els.sideEmpty.hidden = state.tree.roots.length > 0 || !!state.searchQuery;
     perfStats.playlistRowsRendered = 0;
@@ -1837,7 +1913,8 @@
         }
         rebuildTreeFlat();
         resetPlaylistWindow(true);
-        if (state.currentRowIndex >= 0) ensurePlaylistRowVisible(state.currentRowIndex);
+        const ri = currentRowIndexNow();
+        if (ri >= 0) ensurePlaylistRowVisible(ri);
         updateChrome();
       } finally {
         revealPending = false;
@@ -1846,8 +1923,9 @@
   }
 
   function updatePlaylistHighlight(scrollIntoView) {
-    if (scrollIntoView && state.view === 'single' && state.sidebarVisible) {
-      if (state.currentRowIndex >= 0) ensurePlaylistRowVisible(state.currentRowIndex);
+    const curRow = currentRowIndexNow();
+    if (scrollIntoView && state.view === 'single' && state.sidebarVisible && curRow >= 0) {
+      ensurePlaylistRowVisible(curRow);
     }
     for (const entry of plRows) {
       const row = state.treeFlat[entry[0]];
@@ -1931,7 +2009,8 @@
         updateChrome();
       } else {
         await expandTreeNodeKey(key, true);
-        if (state.currentRowIndex >= 0) ensurePlaylistRowVisible(state.currentRowIndex);
+        const ri0 = currentRowIndexNow();
+        if (ri0 >= 0) ensurePlaylistRowVisible(ri0);
       }
       return;
     }
@@ -2100,7 +2179,8 @@
     applySortToTree();
     resortCurrentItems();
     renderTree();
-    if (state.currentRowIndex >= 0) ensurePlaylistRowVisible(state.currentRowIndex);
+    const sortRi = currentRowIndexNow();
+    if (sortRi >= 0) ensurePlaylistRowVisible(sortRi);
     updateSortButton();
     showToast('排序：' + core.sortModeLabel(state.sortMode));
   }
@@ -2374,23 +2454,25 @@
     }
   }
 
+  /* 进度条刷新用 50ms 定时器（而非 requestAnimationFrame）：隐藏/最小化窗口下也能正常更新，
+     幻灯片进度与自动推进逻辑保持一致，且不需要把窗口显示出来 */
   function startProgressRaf() {
     const ss = state.slideshow;
-    cancelAnimationFrame(ss.rafId);
-    ss.rafId = 0;
+    stopProgressRaf();
     const tick = () => {
       if (!ss.active) return;
       const now = performance.now();
       ss.elapsedMs = core.clamp(ss.intervalMs - Math.max(0, ss.deadline - now), 0, ss.intervalMs);
       updateProgress();
-      ss.rafId = requestAnimationFrame(tick);
     };
-    ss.rafId = requestAnimationFrame(tick);
+    ss.rafId = setInterval(tick, 50);
   }
 
   function stopProgressRaf() {
-    cancelAnimationFrame(state.slideshow.rafId);
-    state.slideshow.rafId = 0;
+    if (state.slideshow.rafId) {
+      clearInterval(state.slideshow.rafId);
+      state.slideshow.rafId = 0;
+    }
   }
 
   function startSlideshow() {
@@ -2427,13 +2509,20 @@
   }
 
   /* ================= 进度条 ================= */
+  function setText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
   function updateProgress() {
     const total = state.items.length;
     const frac = core.progressFraction({ index: state.index, total: total, slideshow: state.slideshow });
-    els.progressFill.style.width = (frac * 100).toFixed(2) + '%';
-    els.progressFill.classList.toggle('playing', !!state.slideshow.active);
-    els.progressText.textContent = total && state.index >= 0 ? (state.index + 1) + ' / ' + total : '0 / 0';
-    els.progressWrap.setAttribute('aria-valuenow', String(total && state.index >= 0 ? state.index + 1 : 0));
+    const w = (frac * 100).toFixed(2) + '%';
+    if (els.progressFill.style.width !== w) els.progressFill.style.width = w;
+    const playing = !!state.slideshow.active;
+    if (els.progressFill.classList.contains('playing') !== playing) els.progressFill.classList.toggle('playing', playing);
+    setText(els.progressText, total && state.index >= 0 ? (state.index + 1) + ' / ' + total : '0 / 0');
+    const now = String(total && state.index >= 0 ? state.index + 1 : 0);
+    if (els.progressWrap.getAttribute('aria-valuenow') !== now) els.progressWrap.setAttribute('aria-valuenow', now);
   }
 
   let seeking = false;
@@ -2464,38 +2553,48 @@
   }
 
   function updateZoomLabel() {
-    els.zoomLabel.textContent = state.imageState === 'ready' ? core.zoomPercent(state.scale) + '%' : '—';
-    els.stZoom.textContent = zoomLabelText();
+    setText(els.zoomLabel, state.imageState === 'ready' ? core.zoomPercent(state.scale) + '%' : '—');
+    setText(els.stZoom, zoomLabelText());
+  }
+
+  function setTitle(el, title) {
+    if (el && el.title !== title) el.title = title;
   }
 
   function updateStatus() {
     const item = currentItem();
+    const folder = state.folder || '';
     if (!item) {
-      els.stName.textContent = '未打开图片';
-      els.stName.title = '';
-      els.stPath.textContent = state.folder || '';
-      els.stPath.title = state.folder || '';
-      els.stDims.textContent = '';
-      els.stFileSize.textContent = '';
-      els.stIndex.textContent = '0 / 0';
-      els.stZoom.textContent = '—';
+      setText(els.stName, '未打开图片');
+      setTitle(els.stName, '');
+      setText(els.stPath, folder);
+      setTitle(els.stPath, folder);
+      setText(els.stDims, '');
+      setText(els.stFileSize, '');
+      setText(els.stIndex, '0 / 0');
+      setText(els.stZoom, '—');
       return;
     }
-    els.stName.textContent = item.name;
-    els.stName.title = item.path;
-    els.stPath.textContent = state.folder || '';
-    els.stPath.title = state.folder || '';
-    if (state.imageState === 'ready') els.stDims.textContent = state.naturalW + ' × ' + state.naturalH;
-    else if (state.imageState === 'error') els.stDims.textContent = '无法读取';
-    else if (state.naturalW > 0 && state.naturalH > 0) els.stDims.textContent = state.naturalW + ' × ' + state.naturalH;
-    else els.stDims.textContent = '读取中…';
-    els.stFileSize.textContent = core.formatBytes(item.size);
-    els.stIndex.textContent = (state.index + 1) + ' / ' + state.items.length;
-    els.stZoom.textContent = zoomLabelText();
+    setText(els.stName, item.name);
+    setTitle(els.stName, item.path);
+    setText(els.stPath, folder);
+    setTitle(els.stPath, folder);
+    let dimsText;
+    if (state.imageState === 'ready') dimsText = state.naturalW + ' × ' + state.naturalH;
+    else if (state.imageState === 'error') dimsText = '无法读取';
+    else if (state.naturalW > 0 && state.naturalH > 0) dimsText = state.naturalW + ' × ' + state.naturalH;
+    else dimsText = '读取中…';
+    setText(els.stDims, dimsText);
+    setText(els.stFileSize, core.formatBytes(item.size));
+    setText(els.stIndex, (state.index + 1) + ' / ' + state.items.length);
+    setText(els.stZoom, zoomLabelText());
   }
 
+  let slideshowUiActive = null;
   function updateSlideshowUI() {
     const active = !!state.slideshow.active;
+    if (slideshowUiActive === active) return;
+    slideshowUiActive = active;
     els.btnSlideshow.innerHTML = active ? ICONS.pause : ICONS.play;
     els.btnSlideshow.classList.toggle('active', active);
     els.btnSlideshow.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -3321,6 +3420,8 @@
   }
 
   async function boot() {
+    /* IPC 与 DOM 初始化并行，减少启动串行等待 */
+    const initPromise = api.init();
     initIcons();
     buildMenus();
     bindEvents();
@@ -3332,7 +3433,7 @@
     showEmpty();
 
     let info = { prefs: {}, initialPaths: [], version: '', electron: '', chrome: '', node: '', platform: '' };
-    try { info = await api.init(); } catch (e) { console.error('init failed', e); }
+    try { info = await initPromise; } catch (e) { console.error('init failed', e); }
     appInfo = info;
 
     const prefs = Object.assign(
@@ -3349,7 +3450,7 @@
     prefs.sortMode = state.sortMode;
     state.alwaysOnTop = !!info.alwaysOnTop;
 
-    /* 恢复上次的播放列表根目录（懒加载；已不存在的根静默剔除） */
+    /* 恢复历史播放列表根：先建立节点（不等待逐个加载）；当前打开的目录随 openFolder 一次读盘即填充，其余根在首屏就绪后后台加载 */
     state.tree.hiddenFolders = new Set((prefs.hiddenFolders || []).map((p) => pathKey(p)));
     const savedRoots = Array.isArray(prefs.treeRoots) ? prefs.treeRoots.slice(0, 50) : [];
     for (const rp of savedRoots) {
@@ -3364,17 +3465,9 @@
       node.isRoot = true;
       node.parentKey = null;
       state.tree.roots.push(key);
-      await loadTreeChildren(node);
-      if (node.error && (node.errorCode === 'ENOENT' || node.errorCode === 'ENOTDIR')) {
-        state.tree.roots = state.tree.roots.filter((k) => k !== key);
-        state.tree.nodes.delete(key);
-        continue;
-      }
-      node.expanded = true;
     }
     sortTreeRoots();
     renderTree();
-    saveTreePrefs();
     updateSortButton();
 
     api.onOpenPaths((paths) => { openPaths(paths); });
@@ -3385,26 +3478,52 @@
       relayout();
     });
 
+    /* 打开启动目标：命令行路径 > 上次目录 > 第一个历史根 */
+    let opened = false;
     if (info.initialPaths && info.initialPaths.length) {
-      await openPaths(info.initialPaths);
+      try { opened = await openPaths(info.initialPaths); } catch (e) { opened = false; }
     } else if (prefs.lastFolder) {
-      try {
-        const ok = await openFolder(prefs.lastFolder, { selectFile: prefs.lastFile });
-        if (!ok) {
-          if (state.tree.roots.length) {
-            const first = state.tree.nodes.get(state.tree.roots[0]);
-            if (first) await openFolder(first.path, { asRoot: false });
-          } else showEmpty();
-        }
-      } catch (e) {
-        showEmpty();
-      }
-    } else if (state.tree.roots.length) {
-      const first = state.tree.nodes.get(state.tree.roots[0]);
-      if (first) await openFolder(first.path, { asRoot: false });
+      try { opened = await openFolder(prefs.lastFolder, { selectFile: prefs.lastFile }); } catch (e) { opened = false; }
     }
+    if (!opened) {
+      const roots = state.tree.roots.slice();
+      for (const rk of roots) {
+        const n = state.tree.nodes.get(rk);
+        if (!n) continue;
+        try {
+          const ok = await openFolder(n.path, { asRoot: false });
+          if (ok) { opened = true; break; }
+        } catch (e) { /* try next root */ }
+      }
+    }
+    if (!opened && !state.folder) showEmpty();
     relayout();
     window.__potReady = true;
+    try { api.signalReady(); } catch (e) { /* 非基准模式无监听，忽略 */ }
+
+    /* 首屏就绪后再后台加载未加载的历史根，并静默剔除已不存在的根 */
+    setTimeout(async () => {
+      let changed = false;
+      const roots = state.tree.roots.slice();
+      for (const rk of roots) {
+        const n = state.tree.nodes.get(rk);
+        if (!n) continue;
+        if (!n.loaded && !n.loading) {
+          const ok = await loadTreeChildren(n);
+          if (!ok && (n.errorCode === 'ENOENT' || n.errorCode === 'ENOTDIR')) {
+            state.tree.roots = state.tree.roots.filter((k) => k !== rk);
+            state.tree.nodes.delete(rk);
+            changed = true;
+          } else if (ok) {
+            n.expanded = true;
+          }
+        }
+      }
+      if (changed) saveTreePrefs();
+      sortTreeRoots();
+      renderTree();
+      updateChrome();
+    }, 30);
   }
 
   /* ================= 测试钩子（自测 / 性能基准脚本使用） ================= */
@@ -3448,6 +3567,8 @@
       gridDomCells: gridRows.size,
       lastFullLoadMs: perfStats.lastFullLoadMs,
       lastFirstContentMs: perfStats.lastFirstContentMs,
+      lastBlobWaitMs: perfStats.lastBlobWaitMs,
+      lastDecodeMs: perfStats.lastDecodeMs,
       displayUrlActive: !!state.displayUrl,
       previewVisible: !!state.previewVisible,
     };
@@ -3586,7 +3707,7 @@
         query: state.searchQuery,
         sortMode: state.sortMode,
         selected: state.treeSelected ? { kind: state.treeSelected.kind, key: state.treeSelected.key, path: state.treeSelected.path } : null,
-        currentRowIndex: state.currentRowIndex,
+        currentRowIndex: currentRowIndexNow(),
         renderedRows: plRows.size,
         flat: state.treeFlat.map((r) => ({
           kind: r.kind, name: r.name, depth: r.depth, path: r.path || null, expanded: !!r.expanded,
@@ -3681,7 +3802,7 @@
       els.stage.dispatchEvent(mk('pointerup', x + dx, y + dy));
       return true;
     },
-    savePrefsNow: function () { return api.savePrefs({}); },
+    savePrefsNow: function () { return api.flushPrefs ? api.flushPrefs() : api.savePrefs({}); },
     core: core,
   };
 

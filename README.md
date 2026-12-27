@@ -1,7 +1,14 @@
-# Pot 看图 v1.2.0 —— 仿 PotPlayer 布局的 Windows 图片查看器（Electron · 性能优化版 + 资源管理器播放列表面板 + 免安装便携版）
+# Pot 看图 v1.3.0 —— 仿 PotPlayer 布局的 Windows 图片查看器（Electron · 资源管理器播放列表面板 · 性能优化 · 免安装便携版）
 
 深色主题、PotPlayer 风格布局（顶部标题/菜单栏 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条 + 状态栏）的本地图片查看器。
 零运行时第三方依赖，仅用 Electron 内置能力（`contextIsolation` + 同源自定义协议 + 预加载桥），核心逻辑拆成可单测的纯函数模块。
+
+**v1.3.0 更新（长列表滚动修复 + 全面提速）**：
+- **修复 Bug**：长列表点第 90 张时播放列表跳回第一张 —— 当前行行号改为按当前索引动态查表（不再用过期的重建缓存），切换/键盘（→ / End / Home）/网格返回后选中行始终在可视区；列表重建（排序/展开折叠/改名/删除）保留滚动位置。新增端到端 `long_list_scroll` 步骤 + 单元测试 + 基准检查项 `long_list_scroll_anchor`（v1.2.0 失败 → v1.3.0 通过）。
+- **打开目录大幅提速**：主进程目录列表由 1200 次串行 `stat` 改为分批并行 `stat` + 目录 mtime 缓存（LRU 48 个目录）；渲染进程复用已排序节点数组、虚拟列表重建不再重复排序全部节点。打开 1200 张目录 156→**18ms**（8.7×），目录读取 IPC 371→**4.9ms**（约 76×），子目录懒加载 486→**4.1ms**（约 118×），重复打开（缓存命中）3–7ms。
+- **切换图片提速**：小图免等待尺寸探测 IPC、Blob 缓存稳定 objectURL（回看命中已解码缓存）、加载完成立即预取下一张并与切换共用请求、settings 写盘合并延迟、DOM 文本未变不重写。顺序切换 10.02→**6.44ms/张**（1.56×）。
+- **启动提速**：`api.init` 与 DOM 初始化并行、历史树根首屏后后台加载、缓存复用；开发模式启动到可交互 517→**397ms**（1.30×）。**便携版 exe 改为带本地缓存的单文件自解压启动器**：首次运行解压到 `%LOCALAPPDATA%\PotImageViewer\app\<版本>-<哈希>`，之后双击直接启动（不再每次自解压约 8.5 秒）→ 二次启动约 **1.0s**（约 9×），首次冷启动约 3.4s。
+- 全部测试通过：单元 36/36、端到端 19/19、性能基准 12/12；**新便携版** `PotImageViewer-Portable-1.3.0.exe`（117.48 MB / 123,184,640 字节）随 GitHub Release 附件发布；完整对比见 [`docs/perf-report.md`](docs/perf-report.md)。
 
 **v1.2.0 更新（右侧播放列表面板改版）**：
 - 面板外观仿 PotPlayer 播放列表面板：顶部「播放列表」标题 + 关闭按钮；**无专辑标签页**；中部列表；底部工具条「添加」「删除」「排序」+ 搜索框（见 §4.5）。
@@ -21,23 +28,26 @@
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PotImageViewer-Portable-1.2.0.exe`（单文件，NSIS 自解压，electron-builder 26.18.0 `portable` 目标，Electron 40.10.2 x64，应用代码打入 `resources/app.asar`；**94,795,765 字节 = 90.40 MB**）。exe 不纳入 git 版本库，随 GitHub Release 附件分发（sha256 见 Release 说明与 `docs/packaged-smoke.json`）；仓库本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PotImageViewer-Portable-1.3.0.exe`（单文件，**带本地缓存的自解压便携启动器**：.NET csc 编译，内嵌 zip 应用包；Electron 40.10.2 x64，应用代码打入 `resources/app.asar`，仅保留 zh-CN / en-US 语言包；**123,184,640 字节 = 117.48 MB**，sha256 见 Release 说明与 `docs/packaged-smoke.json`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
-- **双击即可运行**：首次启动会把程序自解压到系统临时目录再运行（约几秒，之后同一版本启动更快），不写安装目录、不写注册表，不请求管理员权限（`requestExecutionLevel: user`）。
+- **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限。
+- **首次运行**：把内嵌应用包解压到用户缓存目录 `%LOCALAPPDATA%\PotImageViewer\app\1.3.0-<载荷哈希前 8 位>\`（约 286 MB，一次性，约 2–4 秒）；之后每次双击只需几百毫秒检查缓存并直接启动该目录（旧版每次启动都要自解压约 8.5 秒）。升级到新版本后旧缓存目录在首次启动时自动清理。
 - **用户数据保存在用户目录**：`%APPDATA%\PotImageViewer\`（`settings.json` 保存窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录 `treeRoots`、隐藏目录 `hiddenFolders` 等；Chromium 缓存也在该目录）。程序目录外不留其他文件。
 - **命令行传路径同样可用**：
   ```bat
-  PotImageViewer-Portable-1.2.0.exe "D:\pics\photo.png"
-  PotImageViewer-Portable-1.2.0.exe "D:\pics"
+  PotImageViewer-Portable-1.3.0.exe "D:\pics\photo.png"
+  PotImageViewer-Portable-1.3.0.exe "D:\pics"
   ```
   也支持把文件/文件夹拖进窗口；无参数启动会恢复上次打开的目录与文件。
 - **重新打包**：
   ```bash
   npm install
-  npm run pack:portable     # electron-builder --win portable --x64 → dist/PotImageViewer-Portable-<version>.exe
+  npm run pack:portable        # 新方式：electron-builder dir + 7za 载荷 + csc 启动器 → dist/PotImageViewer-Portable-<version>.exe
+  npm run pack:portable-nsis   # 旧方式（保留）：electron-builder NSIS portable，每次启动重新自解压
   ```
-  构建时 electron-builder 会从镜像下载 NSIS / 7zip 构建工具（本机已配置 `ELECTRON_MIRROR` / `ELECTRON_BUILDER_BINARIES_MIRROR` 环境变量；无网络时需提前准备缓存）。
-- **打包后实测**（详见 `docs/packaged-smoke.json`、截图 `docs/screenshot-packaged.png`）：v1.2.0 用内置 `POT_SMOKE_EXIT_MS` 自退冒烟运行两次——① 传单张图片参数 + 独立 userData：`packaged=true`、版本 1.2.0、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`（根目录行 + 12 张图片行）、定位到该图（12 张中第 2 张，720×1080，适应 66%）、界面渲染正常（截图可见树形目录面板）、写入 `settings.json`；② 不设 userData、传文件夹参数：设置写入 `%APPDATA%\PotImageViewer\settings.json`（含 treeRoots/sortMode/hiddenFolders），正常打开文件夹第一张。
+  新方式构建需要本机 .NET Framework 4 `csc.exe`（Windows 自带）与 electron-builder 的 7za 缓存；不需要联网下载 NSIS。
+- **打包后实测**（详见 `docs/packaged-smoke.json`、截图 `docs/screenshot-packaged.png`）：v1.3.0 用内置 `POT_SMOKE_EXIT_MS` 自退冒烟运行两次——① 清空缓存后首次运行 + 独立 userData + 传单张图片：`packaged=true`、版本 1.3.0、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`（根目录行 + 12 张图片行）、定位到 02-竖图-海报.png（720×1080）、界面渲染正常、自动创建解压缓存目录；② 二次启动（复用缓存）+ 默认用户目录 + 传文件夹：正常打开第一张 1280×720，设置写入 `%APPDATA%\PotImageViewer\settings.json`（含 treeRoots/sortMode/hiddenFolders）。
+- **启动耗时实测**（`scripts/bench-startup.js`，隐藏窗口模式，详见 `docs/perf-report.md` §2.4）：同口径 smoke-1500 冒烟墙钟旧版 10757ms → 新版 **2541ms**（4.2×）；二次启动到界面可交互 **1015ms**（旧版估算约 9.2s，约 9×）；清空缓存后首次启动 3407ms。
 - 说明：exe 未做代码签名（无证书），首次运行 SmartScreen 可能提示“未知发布者”，选择“仍要运行”即可。
 
 ---
@@ -135,53 +145,57 @@ npm start -- "D:\pics"              # 打开整个文件夹
 
 ---
 
-## 5. 性能与稳定性（v1.1.0 ~ v1.2.0）
+## 5. 性能与稳定性（v1.3.0）
 
-完整对比见 [`docs/perf-report.md`](docs/perf-report.md)（原始数据 `docs/perf-baseline.json` / `docs/perf-after.json`）。
+完整对比、目标达成说明与局限见 [`docs/perf-report.md`](docs/perf-report.md)（原始数据 `docs/perf-before.json`（v1.2.0 基线）/ `docs/perf-after.json`（v1.3.0）/ `docs/startup-*.json`（启动基准））。
 
-### 5.1 落地优化
+### 5.1 v1.3.0 落地优化
 
 | 方向 | 实现 |
 | --- | --- |
-| 大图流畅 | `src/image-meta.js` 读文件头拿尺寸（PNG/JPEG/GIF/BMP/WebP/SVG）；>2000 万像素或 >8MB 判定大图；大图回看命中 Blob 缓存时先用 1600px 低清预览（`createImageBitmap` 后台线程缩放 + OffscreenCanvas 编码）占位再换原图，已有缩略图直接占位零解码；首次打开走协议直连（不额外拷贝 Blob），后台预热缓存；缩放/平移全程 CSS transform |
-| 不经过 base64 | 图片一律用同源自定义协议 `pot://app/__img?...` 或 `Blob` 的 `objectURL` 显示，无 data URL / base64 拷贝 |
-| 解码并发限制 | 缩略图解码并发上限 4（队列 + 离屏取消）；原图同一时刻只加载当前一张（token 失效过期请求） |
-| 大目录 / 大网格 | 播放列表目录树虚拟滚动（可视区 ±6 行、行高 28px、事件委托、图标模板克隆；1200 张图片的根只渲染 ~29 行），子目录懒加载且节点数据按目录缓存；网格虚拟滚动（按容器宽度算列，可视区 ±2 行，增量增删单元格） |
-| 缩略图队列 + 缓存 | `fetch → createImageBitmap(resize 320) → OffscreenCanvas(webp/jpeg)`（SVG 走 `<img>`+Canvas 回退）→ blob URL；LRU 上限 48MB / 400 条，淘汰即 `revokeObjectURL`；滚出视口的任务自动取消 |
-| 快速切换 | 原图 Blob LRU（160MB / 16 条，单张 >48MB 不缓存），命中 `objectURL` 免磁盘 IO；切换后 140ms 空闲预取相邻 1–2 张（只取字节不解码，>24MB 跳过）；加载 token 递增，过期响应/预览解码一律丢弃 |
-| 内存与泄漏 | 显示用 `objectURL`、预览 `objectURL`、缩略图 `objectURL` 全部在替换/淘汰/切换文件夹/删除重命名时 `revokeObjectURL`；切换文件夹清空缩略图缓存；缓存全部有上限；空目录/切网格/暂停时清理幻灯片计时器与 rAF |
-| 稳定健壮 | `openFolder` 请求序号防竞态（以后一次为准）；删除/重命名按路径定位并处理“非当前图被删 / 已不存在 ENOENT”；错误码中文化；Windows ≥240 字符路径自动 `\\?\` 前缀（用户文件路径；asar 资源除外）；损坏图/0 字节/截断/超大图不阻塞切换；缩略图失败只标单格 |
+| 长列表滚动（Bug 修复） | 当前行行号按 `state.index` 通过 `dataIndex → flatRowIndex` 映射动态查表（O(1)），不再依赖重建时缓存的旧行号；`resetPlaylistWindow(keepScroll)` 先保存 `scrollTop` 再清空/恢复高度并还原滚动位置；点击/键盘（←→/PgUp/PgDn/Home/End）/幻灯片/网格返回都会把选中行滚入可视区 |
+| 打开目录（主进程） | 目录列表由逐文件串行 `await stat` 改为**分批（64）并行 stat**（1200 次 41ms→12–15ms）；**目录列表缓存**（key=绝对路径，命中条件=目录 mtime 未变，LRU 48 个目录；rename/delete/trash 主动失效）；一次 IPC 同时返回图片与子目录 |
+| 打开目录（渲染进程） | 树节点与当前目录图片数组复用（`slice`，不再对 1200 项二次排序；name-asc 时主进程已自然排序）；虚拟列表重建只过滤不排序（节点数组在加载/排序/增删时维护有序）；图标 `<template>` 克隆代替逐行 `innerHTML` |
+| 切换图片 | <1.5MB 小图不再等待 `probeImage` IPC；Blob LRU 条目自带稳定 `objectURL`（淘汰/清空/失效时才 revoke，回看可命中已解码缓存）；图片 `load` 后立即预取下一张（+1）并与切换共用 inflight 请求（±2/前一张仍在 140ms 空闲后预取）；`settings.json` 写盘 150ms 合并延迟（退出/关闭/显式 flush 立即写）；状态栏/进度条/按钮文本内容未变不写 DOM |
+| 启动 | `api.init()` 与 DOM 初始化并行；恢复历史树根先建节点，启动目标目录一次读盘填充，其余根在首屏就绪后后台加载并静默剔除失效根；结合目录缓存启动恢复与树加载合并为一次读取 |
+| 便携版 exe 启动 | 旧版 NSIS portable 每次启动都重新自解压约 8.5s；v1.3.0 改为**缓存式单文件自解压启动器**（`scripts/build-portable.js` + `scripts/launcher-template.cs`）：首次解压到 `%LOCALAPPDATA%\PotImageViewer\app\<版本>-<哈希>`，之后直接启动（热启动启动器开销约 0.3s）；打包仅保留 zh-CN/en-US 语言包（应用目录 331→286MB） |
+| 尝试并回退 | 图片协议流式 `ReadableStream` 响应：A/B 实测取数耗时无差异（29–36ms 重叠）且复杂度更高，已回退为整文件读取 |
+| 其它保留项（v1.1/v1.2） | 播放列表目录树 + 网格虚拟滚动、缩略图并发队列 + LRU、原图 Blob LRU + 相邻预取、大图渐进预览、objectURL 全量回收、并发打开/删除/重命名竞态修复、中文错误提示、>260 字符长路径、损坏文件隔离 |
 
-### 5.2 关键实测数字（优化前 → 优化后，同机同数据同脚本）
+### 5.2 关键实测数字（同机同数据同脚本；测量时机器有其他程序占用，取多次中位数）
 
-| 指标 | 优化前 | 优化后（v1.2.0） |
-| --- | ---: | ---: |
-| 打开 1200 张目录（3 次中位数） | 406 ms | **132 ms** |
-| 打开目录后 DOM 节点数 | 4961 | **431** |
-| 播放列表 DOM 行数（根行 + 可视图片行） | 1200 | **29** |
-| 顺序切换 60 张平均（3 次中位数） | 17.93 ms | **8.14 ms** |
-| 随机切换 40 张平均 / 最差（3 次中位数） | 20.65 / 68.5 ms | **8.15 / 35.5 ms** |
-| 大网格首次渲染 | 71.4 ms | **4.5 ms** |
-| 大网格首屏 12 张缩略图就绪 | 902 ms | **118 ms** |
-| 大网格 DOM 单元格（初始/最大） | 1200 / 1200 | **30 / 45** |
-| 大网格滚动一屏渲染（扣除测量等待） | 943 ms | **4.4 ms** |
-| 内存压力：每轮 80 次快速切换（第 1/2/3 轮） | 79.1 / 79.2 / 80.3 s | **0.64 / 0.70 / 0.65 s** |
-| 8000×6000 首次打开 | 20.2 ms | 31.1 ms（同协议直连路径，受环境负载波动） |
-| 8000×6000 回看（温缓存） | 22.6 ms | **14.9 ms** |
-| 3 轮压力 JS 堆增长 / 工作集增长 | +0.03 / +48.8 MB | +0.07 / +25.3 MB（受控） |
-| 稳定性检查通过 | 6 / 9 | **11 / 11** |
+| 指标 | v1.2.0 | v1.3.0 | 变化 |
+| --- | ---: | ---: | --- |
+| 打开 1200 张目录（3 次中位数） | 156 ms | **18 ms** | 提速 8.7× |
+| ↳ 主进程目录列表 IPC `listImages`（5 次中位数） | 371.3 ms | **4.9 ms** | 约 76× |
+| ↳ 目录树子目录懒加载 `listChildren`（3 次中位数） | 485.6 ms | **4.1 ms** | 约 118× |
+| 目录重复打开（缓存命中） | ~150 ms | **3–7 ms** | 约 25–40× |
+| 顺序切换 60 张平均 | 10.02 ms/张 | **6.44 ms/张** | 1.56× |
+| 随机切换 40 张平均 | 9.61 ms/张 | **8.29 ms/张** | 1.16× |
+| 8000×6000 首次 / 回看 | 38.1 / 16.8 ms | 34.7 / 19.8 ms | ≈ 持平（解码主导） |
+| 大网格首次渲染 / 首屏缩略图 | 4.7 / 110.3 ms | 6.6 / 119.8 ms | ≈ 持平（波动内） |
+| 开发模式启动到界面可交互（5 次中位数） | 517 ms | **397 ms** | 1.30× |
+| 便携版 exe 同口径 smoke-1500 墙钟（中位数） | 10757 ms | **2541 ms** | 4.23× |
+| 便携版 exe 二次启动到界面可交互（估算/实测） | ~9257 ms | **1015 ms** | ≈ 9.1× |
+| 便携版 exe 清空缓存后首次启动 | 10757 ms | **3407 ms** | 3.16× |
+| 内存压力 3 轮总耗时 / 3 轮 JS 堆增长 | 7990 ms / 0.09 MB | 7155 ms / 0.03 MB | 持平/受控 |
+| 长列表点第 90 张后 scrollTop（点击前 2304） | 506 ❌ 跳顶 | **2304 ✅ 不动** | 修复 |
+| 稳定性/正确性检查通过 | 11 / 12 | **12 / 12** | +1（`long_list_scroll_anchor`） |
 
-（打开目录 / 顺序切换 / 随机切换为 3 次运行中位数，其余为单次实测；机器同时运行其他程序时绝对值有波动，完整表格、缓存统计与复现步骤见 `docs/perf-report.md`。v1.2.0 把播放列表升级为目录树后性能与 v1.1.0 持平：打开 1200 张目录仍 ~132ms、切换 ~8ms/张。）
+**关于“提速百倍”**：仅在目录读取 / 子目录加载这类 I/O 环节达到 75–118×；端到端打开目录 8.7×、便携版启动 1.2–8×、切换 1.2–1.6×。Electron 运行时初始化（约 300–600ms）、图片解码与绘制（约 3–6ms/张）、8000×6000 PNG 解码（约 15–25ms）属于固有下限，业务代码无法把整体端到端提升 100 倍——报告如实列出达成与未达成项。
 
 ### 5.3 复现基准
 
 ```bash
-npm run perf:gen       # 生成测试数据到 test/.perf-data（1200 张小图 + 8000x6000 等大图 + 损坏/长路径/空目录，约 3.5s）
-npm run perf:run       # 跑当前代码基准 → docs/perf-latest.json（约 24s；全部检查通过退出码 0）
-npm run perf:compare   # 用 docs/perf-baseline.json 与 docs/perf-after.json 生成 docs/perf-report.md
+npm run perf:gen            # 生成测试数据到 test/.perf-data（约 53MB，3.5s 可重建）
+npm run perf:run            # 运行当前代码基准 → docs/perf-latest.json（12 项检查，含 long_list_scroll_anchor）
+node scripts/bench-startup.js --mode dev --runs 5 --folder sample-images --label dev-after
+node scripts/bench-startup.js --mode exe --exe dist/PotImageViewer-Portable-1.3.0.exe --runs 5 --folder sample-images --label exe-after
+node scripts/bench-startup.js --mode exe --exe dist/PotImageViewer-Portable-1.2.0.exe --runs 5 --smoke-ms 1500 --label exe-before
+npm run perf:compare        # 用 docs/perf-before.json 与 docs/perf-after.json 生成 docs/perf-report.md
 ```
 
-`docs/perf-baseline.json` 由优化前代码冻结副本（`test/.baseline-app`，同一 `scripts/perf-runner.js`）运行同一套数据得到。
+`docs/perf-before.json` 由 v1.2.0 提交的冻结副本（`git archive HEAD` 到 `test/.v12-app`，仅追加同一 `app:ready` 启动探针）运行同一 `scripts/perf-runner.js` 与同一数据集得到。
 
 ---
 
@@ -189,15 +203,17 @@ npm run perf:compare   # 用 docs/perf-baseline.json 与 docs/perf-after.json �
 
 ```bash
 npm run samples     # 重新生成样张（PNG/BMP/SVG/GIF/JPG/WebP + 损坏图 + icon.png/icon.ico）
-npm test            # 34 个单元 / 集成用例（node:test）
-npm run test:e2e    # Electron 端到端自测（真实渲染进程，18 个步骤）
-npm run test:perf   # 性能 / 稳定性基准（11 项检查，同时产出 docs/perf-latest.json）
+npm test            # 36 个单元 / 集成用例（node:test）
+npm run test:e2e    # Electron 端到端自测（真实渲染进程，19 个步骤）
+npm run test:perf   # 性能 / 稳定性基准（12 项检查，同时产出 docs/perf-latest.json）
 npm run test:all    # 单元 + 端到端
 ```
 
-- **单元 / 集成（34 项）**：core（自然排序、旋转/适应/光标锚点缩放/平移边界、翻页、进度、重命名校验、渐进预览判定、虚拟滚动窗口计算与滚动定位、**排序模式循环/名称与时间比较/搜索名称匹配**）；file-service（目录过滤排序、路径解析、重命名、删除注入回收站与错误码、中文错误翻译、长路径前缀、probeImage、**listImages/listChildren 同时返回图片与子目录（隐藏目录与系统目录跳过）**）；image-meta（各格式头解析、损坏/截断/不存在返回 null）。
-- **端到端（18 步）**：就绪空状态 → 打开目录（12 样张顺序/状态栏/适应缩放/树根行+12 图片行）→ 12 张样张逐张加载 → 命令/键盘切换循环 → 缩放/滚轮/Shift+滚轮翻页/拖动平移夹取/快捷键 → 旋转 → **树形播放列表面板（新）**：面板标题/工具条「添加/删除/排序」/搜索框/无专辑标签、根目录黄色文件夹图标+三角箭头+图片图标、目录排在图片前、三角展开懒加载、点击目录内图片进入并定位高亮、键盘切换高亮跟随、点击目录行进入/折叠/展开、折叠当前目录后切换图片自动展开定位、搜索过滤（含未展开子目录自动补全、无匹配提示、清空恢复）、排序四模式循环（树与当前目录同步且保持当前图）、删除按钮移除子目录后回退父目录、移除根后回退剩余根（磁盘文件保留）、添加/重复添加、Ctrl+F 聚焦搜索框 → 网格（缩略图全部由 Blob URL 加载，统一 ≤320×480，方向键+Enter、点击打开）→ 侧栏显隐自动重新适应 → 幻灯片全流程 → 重命名（非法校验/改回/重排，树同步）→ 删除（取消/确认移回收站/删空，树同步）→ 损坏/空目录/不存在/非图片/按文件定位 → **稳定性与缓存**（并发 openFolder 后发起者胜出、损坏图片后仍可切正常图、273 字符长路径打开、缓存上限）→ 菜单/弹窗/置顶 → 全屏（双击/Esc/F11）→ 设置持久化（含 sortMode/treeRoots/hiddenFolders）→ 自动截图 `docs/screenshot-main.png` / `screenshot-grid.png`（报告 `docs/selftest-report.json`）。
-- **最近一次结果**：单元 34/34；端到端 18/18，渲染进程 0 console error；性能基准 11/11 检查通过（console error 0）；`npm start` 冒烟通过；打包后的便携 exe v1.2.0 冒烟通过（见 §1、`docs/packaged-smoke.json`）。
+> **静默测试约定**：自测 / 端到端 / 基准 / 冒烟全程使用隐藏窗口（`show:false`，基准与烟测通过 `POT_HIDE_WINDOW=1`；截图只用 `capturePage()`，不 `show`/`focus`/`maximize`），默认跳过真实全屏与窗口置顶切换（需要完整验证时设 `POT_TEST_ALLOW_DESKTOP=1`），不移动鼠标、不模拟全局键盘；测试结束自动退出并清理进程与临时目录。
+
+- **单元 / 集成（36 项）**：core（自然排序、旋转/适应/光标锚点缩放/平移边界、翻页、进度、重命名校验、渐进预览判定、虚拟滚动窗口计算与滚动定位、排序模式、搜索匹配、**长列表第 90 项不改变滚动位置/End/Home 边界**）；file-service（目录过滤排序、路径解析、重命名、删除注入回收站与错误码、中文错误翻译、长路径前缀、probeImage、listImages/listChildren 同时返回图片与子目录、**目录列表缓存命中与重命名/删除/手动失效**）；image-meta（各格式头解析、损坏/截断/不存在返回 null）。
+- **端到端（19 步）**：就绪空状态 → 打开目录（12 样张顺序/状态栏/适应缩放/树根行+12 图片行）→ 12 张样张逐张加载 → 命令/键盘切换循环 → 缩放/滚轮/Shift+滚轮翻页/拖动平移夹取/快捷键 → 旋转 → **树形播放列表面板**（面板标题/工具条/无专辑标签、根目录黄色文件夹图标+箭头+图片图标、目录在图片前、箭头展开懒加载、点击目录内图片进入并高亮定位、键盘切换高亮跟随、点击目录行进入/折叠/展开、折叠当前目录后切换图片自动重新展开定位、搜索过滤含未展开子目录自动补全、排序四模式循环、删除子目录/移根回退、添加/重复添加、Ctrl+F）→ **长列表滚动回归**（150 张列表：滚动后点击第 90 张/第 120 张、→ / End / Home、切换排序重建、网格视图点回，断言 scrollTop 与选中行保持可视不跳顶）→ 网格（缩略图 Blob URL、320×480 内、方向键+Enter、点击打开）→ 侧栏显隐自动重新适应 → 幻灯片全流程 → 重命名（非法校验/改回/重排，树同步）→ 删除（取消/确认移回收站/删空，树同步）→ 损坏/空目录/不存在/非图片/按文件定位 → **稳定性与缓存**（并发 openFolder 后发起者胜出、损坏图片后仍可切正常图、273 字符长路径打开、缓存上限）→ 菜单/弹窗/置顶 → 全屏（双击/Esc/F11）→ 设置持久化（含 sortMode/treeRoots/hiddenFolders）→ 自动截图 `docs/screenshot-main.png` / `screenshot-grid.png`（报告 `docs/selftest-report.json`）。
+- **最近一次结果**：单元 36/36；端到端 19/19，渲染进程 0 console error；性能基准 12/12 检查通过（console error 0）；启动基准与便携版 exe 冒烟通过（见 §1、`docs/packaged-smoke.json`、`docs/startup-*.json`）。
 
 ---
 
@@ -221,13 +237,16 @@ potplayer-image-viewer/
 │   ├── ensure-electron.js                 # postinstall：确保 Electron 二进制就绪
 │   ├── selftest-runner.js                 # --selftest 端到端自测
 │   ├── generate-perf-data.js              # 性能数据集（1200 小图 / 大图 / 损坏 / 长路径 / 空目录）
-│   ├── perf-runner.js                     # --perf 性能与稳定性基准
-│   └── perf-compare.js                    # baseline/after 对比 → docs/perf-report.md
+│   ├── perf-runner.js                     # --perf 性能与稳定性基准（含长列表滚动回归检查）
+│   ├── perf-compare.js                    # before/after 对比 + 启动基准 → docs/perf-report.md
+│   ├── bench-startup.js                   # 启动耗时基准（开发模式 / 便携版 exe，5 次中位数）
+│   ├── build-portable.js                  # 构建 v1.3+ 缓存式自解压便携版单文件 exe（electron-builder dir + 7za + csc）
+│   └── launcher-template.cs               # 便携版自解压启动器源码模板（C#）
 ├── sample-images/ + sample-images-corrupt/# 演示样张与损坏图
 ├── test/                      # core / file-service / image-meta 单测（.perf-data、.baseline-app 为生成物/冻结副本，已 gitignore）
-├── docs/                      # 自测报告、性能报告与 JSON、截图（含打包版截图）
+├── docs/                      # 自测报告、性能报告与 perf-before/after/startup JSON、packaged-smoke、截图
 └── LICENSE                  # MIT License（© 2026 Mazzzor）
-（dist/ 为本地构建产物，已 gitignore；便携版 exe v1.2.0 90.40 MB / 94,795,765 字节见 GitHub Release）
+（dist/ 为本地构建产物，已 gitignore；便携版 exe v1.3.0 117.48 MB / 123,184,640 字节见 GitHub Release；旧版 1.1.0/1.2.0 exe 仅本地保留）
 ```
 
 ### 设计要点
@@ -242,7 +261,10 @@ potplayer-image-viewer/
 
 ## 8. 已知限制
 
-- **便携版**：首次启动需自解压（数秒，视磁盘/杀毒软件而定）；exe 未签名，SmartScreen 可能提示未知发布者；打包产物仅面向 Windows x64；每次启动的临时解压目录由 NSIS 管理（退出后由系统清理）。
+- **便携版**：v1.3.0 起为缓存式自解压启动器——首次运行解压到 `%LOCALAPPDATA%\PotImageViewer\app\<版本>-<载荷哈希>`（约 286MB，一次性，约 2–4 秒），之后每次启动直接运行该目录（不再重复解压）；删除该缓存目录后下次启动会重新解压；exe 未签名，SmartScreen 可能提示未知发布者；打包产物仅面向 Windows x64。旧 NSIS portable 方式保留为 `npm run pack:portable-nsis`（每次启动均重新解压）。
+- **目录列表缓存**：以目录自身 mtime 为缓存键；外部程序**原地改写**同名文件内容（目录 mtime 不变）时，列表中的文件大小/修改时间可能滞后到目录变化或重新打开；本程序内的重命名/删除/移回收站会立即失效缓存。
+- **启动与“百倍提速”**：开发模式启动受机器负载影响大（安静 1.30×，忙时交错 1.16×），Electron 运行时初始化约 300–600ms 为下限；图片切换与 8000×6000 解码受解码/绘制下限约束（切换 1.2–1.6×、大图基本持平）；仅目录读取/子目录加载等 I/O 环节达到 75–118×，整体端到端未达到 100×（详见 `docs/perf-report.md` §三）。
+- **切换预取**：图片加载完成会立即预取下一张（+1），随机切换时每张约多 0.6 次冗余 Blob 读取（受 LRU 上限约束，实测随机切换仍更快）。
 - **播放列表目录树**：只列出常规子目录（跳过以 `.` 开头的隐藏目录、`$RECYCLE.BIN`、`System Volume Information` 与符号链接目录以避免循环）；搜索自动补全只针对树中已出现的子目录（每次最多 80 个，更深层目录需先展开再搜索）；被「删除」的子目录以路径记录在 `hiddenFolders` 中隐藏（不删磁盘），重新添加其根目录不会自动恢复已隐藏子目录（需在设置文件里删除对应条目或换一个根）；子目录折叠状态不持久化（重启后根展开、子目录折叠）；树的排序时间使用文件/目录的修改时间；点击目录名称会切换“当前目录”（一张图片也没有的目录会显示空状态提示），只想看子目录而不切换查看时请点击三角箭头。
 - **大图渐进预览**：当前机器对 8000×6000 PNG 解码极快（约 20–30ms），冷启动时原图往往先于低清预览就绪（预览被取消）；渐进预览在回看/已有缩略图/慢机器场景更有意义。首次打开大图与基线同为协议直连路径，冷启动耗时基本持平。
 - **截断 PNG**：Chromium 对头部完好但数据截断的 PNG 会宽容解码出部分画面而不报错，因此“损坏隔离”对乱码与 0 字节文件断言错误占位，对截断文件只保证不崩溃、可继续切换；如需更严格校验需额外 CRC 校验（未做）。
@@ -266,6 +288,9 @@ potplayer-image-viewer/
 | `POT_SMOKE_EXIT_MS=<ms>` | 启动后等待指定毫秒，输出渲染进程 `SMOKE_SNAPSHOT` 并自动退出（用于真实启动链路 / 打包版冒烟） |
 | `POT_SMOKE_FILE=<path>` | 冒烟快照同时写入 JSON 文件（便携版无控制台时使用） |
 | `POT_SMOKE_SHOT=<path>` | 冒烟时保存一张窗口截图 PNG |
+| `POT_STARTUP_OUT=<path>` | 启动基准探针：渲染进程首屏可交互（app:ready）时写出 elapsedMs 并退出（`scripts/bench-startup.js` 使用） |
+| `POT_HIDE_WINDOW=1` | 窗口保持隐藏（不显示、不抢焦点）：基准 / 冒烟 / 自动化验证使用 |
+| `POT_TEST_ALLOW_DESKTOP=1` | 仅端到端自测：允许执行真实全屏与置顶切换断言（默认静默跳过，避免干扰桌面） |
 | `POT_PERF_LABEL=<label>` | 性能基准输出名：`docs/perf-<label>.json`（默认 `latest`） |
 | `POT_PERF_GROUPS=a,b` | 只运行性能基准中的指定分组（调试用） |
 | `POT_PERF_DIR=<dir>` | 指定性能数据集目录（默认 `test/.perf-data`） |

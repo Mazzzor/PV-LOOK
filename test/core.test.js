@@ -268,3 +268,25 @@ test('nameMatches：大小写不敏感的名称包含匹配（用于播放列表
   assert.equal(core.nameMatches(null, 'a'), false);
   assert.equal(core.nameMatches(null, ''), true);
 });
+
+test('scrollTopToShow：长列表点击可视区内的第 90 项不应改变滚动位置（不跳回顶部）', () => {
+  const base = { total: 1201, rowH: 28, viewH: 634 }; // 1200 张图片 + 1 行根目录
+  const row90Top = 89 * 28;
+  const scrolled = 2300; // 用户已滚到第 90 项位于视口中部
+  assert.ok(row90Top >= scrolled && row90Top + 28 <= scrolled + 634, '前提：第 90 项在可视区内');
+  assert.equal(core.scrollTopToShow(Object.assign({ index: 89, scrollTop: scrolled }, base)), scrolled);
+  // 点可视区外的第 106 项（index 105，rowTop=2940 超出视口底部 2934）：只滚动让目标刚好露出底部
+  assert.equal(core.scrollTopToShow(Object.assign({ index: 105, scrollTop: scrolled }, base)), 105 * 28 + 28 - 634);
+  // 键盘 End 到最后一项（index 1200）：滚动到底部但不超出最大滚动
+  const maxScroll = 1201 * 28 - 634;
+  assert.equal(core.scrollTopToShow(Object.assign({ index: 1200, scrollTop: scrolled }, base)), maxScroll);
+  // Home 回第一项：只滚到行首（不越界）
+  assert.equal(core.scrollTopToShow(Object.assign({ index: 0, scrollTop: maxScroll }, base)), 0);
+  // 视口内任意项都不应触发滚动
+  for (let i = 83; i <= 103; i++) {
+    const top = i * 28;
+    if (top >= scrolled && top + 28 <= scrolled + 634) {
+      assert.equal(core.scrollTopToShow(Object.assign({ index: i, scrollTop: scrolled }, base)), scrolled, 'row ' + i);
+    }
+  }
+});

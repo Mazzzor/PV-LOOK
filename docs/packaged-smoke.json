@@ -1,28 +1,20 @@
 {
-  "time": "2026-12-27T11:59:48.913Z",
+  "time": "2026-12-27T12:45:14.792Z",
   "exe": {
-    "path": "dist/PotImageViewer-Portable-1.2.0.exe",
-    "bytes": 94795765,
-    "MB": 90.4,
-    "sha256": "26b675f137e7b0feff6f9504759bed9deb7313fd353c357c829652a3ed4eddd9"
+    "path": "dist/PotImageViewer-Portable-1.3.0.exe",
+    "bytes": 123184640,
+    "MB": 117.48,
+    "sha256": "87c39df20b4322ffa59b77db0244a99121c9bf1d8c7cac53a870081ce01aa759"
   },
-  "previousExe": {
-    "path": "dist/PotImageViewer-Portable-1.1.0.exe",
-    "bytes": 94768959,
-    "note": "旧版（未包含 v1.2 目录树面板），保留在本地 dist，不随仓库发布"
-  },
-  "build": {
-    "tool": "electron-builder 26.18.0",
-    "target": "portable (NSIS self-extracting single exe)",
-    "electron": "40.10.2",
-    "arch": "x64",
-    "asar": true,
-    "codeSign": "skipped (no certificate)",
-    "appId": "com.mazzzor.potimageviewer",
-    "author": "Mazzzor"
+  "packaging": {
+    "format": "自解压便携启动器（.NET csc 编译单文件 exe，内嵌 zip 载荷；首次解压后复用本地缓存）",
+    "payload": "应用目录 286 MB（Electron 40.10.2 x64，仅保留 zh-CN/en-US 语言包），zip 载荷 123.17 MB",
+    "behavior": "首次运行解压到 %LOCALAPPDATA%\\PotImageViewer\\app\\1.3.0-<载荷哈希8位>\\，之后启动直接运行同一缓存目录（不再每次解压）；旧版本缓存目录启动时自动清理",
+    "legacy": "旧 electron-builder NSIS portable 目标保留为 npm run pack:portable-nsis（每次启动重新自解压）"
   },
   "smoke": {
-    "isolatedUserData": {
+    "note": "两次冒烟均以 POT_HIDE_WINDOW=1 隐藏窗口运行（不弹前台、不抢焦点），结束后自动退出。",
+    "coldEmptyCacheIsolatedUserData": {
       "args": [
         "sample-images/02-竖图-海报.png"
       ],
@@ -50,13 +42,51 @@
         "panelTitle": "播放列表",
         "treeRootCount": 1,
         "treeRowCount": 13,
-        "elapsedMs": 4953,
+        "elapsedMs": 4056,
         "packaged": true,
-        "version": "1.2.0"
+        "version": "1.3.0"
       },
-      "screenshot": "docs/screenshot-packaged.png",
-      "note": "POT_SMOKE_EXIT_MS 自退冒烟：packaged=true、version=1.2.0、panelTitle=播放列表、treeRootCount=1、treeRowCount=13（根目录行 + 12 张图片行）、定位到 02-竖图-海报.png（720×1080，适应 66%），界面渲染正常、settings.json 正确写入。"
+      "screenshot": "docs/screenshot-packaged.png"
     },
-    "defaultUserData": "默认用户数据目录为 %APPDATA%\\PotImageViewer\\settings.json（包含窗口位置、lastFolder/lastFile、sortMode、treeRoots、hiddenFolders 等）。"
+    "warmCachedDefaultUserData": {
+      "args": [
+        "sample-images"
+      ],
+      "result": {
+        "ready": true,
+        "folder": "<project>\\sample-images",
+        "count": 12,
+        "index": 0,
+        "name": "01-日落山景.png",
+        "imageState": "ready",
+        "dims": [
+          1280,
+          720
+        ],
+        "sidebarVisible": true,
+        "zoomMode": "fit",
+        "statusZoom": "适应 77%",
+        "stage": [
+          988,
+          710
+        ],
+        "toast": "",
+        "emptyVisible": false,
+        "emptyTitle": "打开图片或文件夹开始浏览",
+        "panelTitle": "播放列表",
+        "treeRootCount": 1,
+        "treeRowCount": 13,
+        "elapsedMs": 2659,
+        "packaged": true,
+        "version": "1.3.0"
+      },
+      "settingsFile": "%APPDATA%\\PotImageViewer\\settings.json（含 treeRoots/sortMode/hiddenFolders/window bounds）"
+    }
+  },
+  "startup": {
+    "note": "隐藏窗口模式，详见 docs/startup-exe-*.json",
+    "warmMedianMs": 1015,
+    "coldMs": 3407,
+    "smoke1500MedianMs": 2541
   }
 }

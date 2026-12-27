@@ -428,6 +428,115 @@ async function runPerf({ app, win, projectDir, processStart }) {
     return r;
   });
 
+  /* 7.4 微基准分解：直接调用 IPC 看主进程目录读取成本、搜索过滤、缓存命中切换 */
+  await group('micro_profile', async () => {
+    const r = await exec(`(async () => {
+      const api = window.potApi;
+      const many = ${J(many)};
+      const out = {};
+      const t = async (fn, n) => { const t0 = performance.now(); for (let i = 0; i < n; i++) await fn(); return +((performance.now() - t0) / n).toFixed(2); };
+      out.listImagesManyMs = [];
+      for (let i = 0; i < 5; i++) { const t0 = performance.now(); await api.listImages(many); out.listImagesManyMs.push(+(performance.now() - t0).toFixed(2)); }
+      out.listChildrenManyMs = [];
+      for (let i = 0; i < 3; i++) { const t0 = performance.now(); await api.listChildren(many); out.listChildrenManyMs.push(+(performance.now() - t0).toFixed(2)); }
+      out.probeAvgMs = await t(() => api.probeImage(many + '\\img-0001.png'), 10);
+      await window.__pot.openFolder(many); await window.__pot.waitImage();
+      const t1 = performance.now(); window.__pot.treeSetSearch('img-1'); const t2 = performance.now(); window.__pot.treeSetSearch(''); const t3 = performance.now();
+      out.searchFilterMs = +(t2 - t1).toFixed(2); out.searchClearMs = +(t3 - t2).toFixed(2);
+      out.fetchHugeMs = [];
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now();
+        const res = await fetch(api.fileUrl(${J(path.join(large, 'huge-8000x6000.png'))}));
+        const buf = await res.arrayBuffer();
+        out.fetchHugeMs.push(+(performance.now() - t0).toFixed(1));
+        out.hugeBytes = buf.byteLength;
+      }
+      let sum = 0; const n = 60;
+      for (let k = 0; k < n; k++) { const t0 = performance.now(); window.__pot.loadImage(k % 50); await window.__pot.waitImage(); sum += performance.now() - t0; }
+      out.switchWarmAvgMs = +(sum / n).toFixed(2);
+      return out;
+    })()`);
+    return r;
+  });
+
+  /* 7.6 长列表滚动定位（1200 张列表，点击/键盘切到第 90 张后选中行保持可视、不跳回顶部） */
+  await group('long_list_scroll', async () => {
+    const r = await exec(`(async () => {
+      const many = ${J(many)};
+      const wrap = document.getElementById('playlist-wrap');
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      await window.__pot.openFolder(many);
+      await window.__pot.waitImage();
+      await sleep(150);
+      const view = () => {
+        const vh = wrap.clientHeight;
+        const rect = wrap.getBoundingClientRect();
+        const cur = wrap.querySelector('.pl-item.current');
+        const curRect = cur ? cur.getBoundingClientRect() : null;
+        return {
+          scrollTop: Math.round(wrap.scrollTop),
+          scrollHeight: wrap.scrollHeight,
+          vh,
+          currentIndex: cur ? Number(cur.dataset.index) : -1,
+          currentVisible: !!(curRect && curRect.top >= rect.top - 1 && curRect.bottom <= rect.bottom + 1),
+          renderedRows: wrap.querySelectorAll('.pl-item').length,
+        };
+      };
+      const out = {};
+      /* 1) 滚动到第 90 张附近（index 89），点击之 */
+      const row90 = 4 + (1 + 89) * 28;
+      wrap.scrollTop = Math.max(0, row90 - 220);
+      wrap.dispatchEvent(new Event('scroll'));
+      await sleep(180);
+      out.beforeClick = view();
+      out.beforeState = { currentRowIndex: window.__pot.tree().currentRowIndex, index: window.__pot.snapshot().index };
+      let el = wrap.querySelector('.pl-item[data-index="89"]');
+      out.found90 = !!el;
+      if (el) el.click();
+      out.immediateAfterClick = Object.assign(view(), { currentRowIndex: window.__pot.tree().currentRowIndex, index: window.__pot.snapshot().index });
+      await window.__pot.waitImage();
+      await sleep(260);
+      out.afterClick90 = Object.assign(view(), { currentRowIndex: window.__pot.tree().currentRowIndex });
+      out.snap90 = window.__pot.snapshot().index;
+      /* 2) 键盘向右切到 91，再 End 到最后一张，再 Home */
+      window.__pot.key('ArrowRight');
+      await window.__pot.waitImage();
+      await sleep(200);
+      out.afterArrowRight = view();
+      window.__pot.key('End');
+      await window.__pot.waitImage();
+      await sleep(220);
+      out.afterEnd = view();
+      window.__pot.key('Home');
+      await window.__pot.waitImage();
+      await sleep(220);
+      out.afterHome = view();
+      /* 3) 网格视图来回：网格中点击第 90 张 → 回单图后列表当前行保持可视 */
+      window.__pot.cmd('toggleGrid');
+      await sleep(260);
+      window.__pot.clickGrid(89);
+      await window.__pot.waitImage();
+      await sleep(160);
+      out.gridIndex = window.__pot.snapshot().index;
+      window.__pot.cmd('toggleGrid');
+      await sleep(240);
+      out.afterGridBack = view();
+      return out;
+    })()`);
+    const ok = !!(r && !r.error)
+      && r.found90 === true
+      && r.afterClick90 && r.afterClick90.currentIndex === 89 && r.afterClick90.currentVisible === true && r.afterClick90.scrollTop >= r.beforeClick.scrollTop - 50
+      && r.afterArrowRight && r.afterArrowRight.currentIndex === 90 && r.afterArrowRight.currentVisible === true
+      && r.afterEnd && r.afterEnd.currentIndex === 1199 && r.afterEnd.currentVisible === true && r.afterEnd.scrollTop > 10000
+      && r.afterHome && r.afterHome.currentIndex === 0 && r.afterHome.currentVisible === true && r.afterHome.scrollTop < r.afterEnd.scrollTop - 5000
+      && r.gridIndex === 89 && r.afterGridBack && r.afterGridBack.currentIndex === 89 && r.afterGridBack.currentVisible === true;
+    check('long_list_scroll_anchor', ok, r && !r.error ? {
+      beforeScrollTop: r.beforeClick.scrollTop, afterClick90: r.afterClick90, afterArrowRight: r.afterArrowRight,
+      afterEnd: r.afterEnd, afterHome: r.afterHome, gridIndex: r.gridIndex, afterGridBack: r.afterGridBack,
+    } : r);
+    return r;
+  });
+
   /* 8. 内存压力：反复开关大目录 + 快速切换 + 网格滚动，观察内存是否持续增长 & 缓存是否受限 */
   const stressRound = (roundIdx, switches) => exec(`(async () => {
     const tm = {};

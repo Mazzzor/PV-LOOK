@@ -507,6 +507,134 @@ async function runSelfTest({ app, win, projectDir }) {
     return { panel: ui.title, roots: 2, search: ['pic', 'b1(auto-load)', 'none'], sortModes: 4, removeRoot: 'fallback', readd: 'ok' };
   });
 
+  /* 5.8 长列表滚动定位回归：150 张列表点击/切到第 90 张，选中行保持可视、不跳回顶部 */
+  await step('long_list_scroll', async () => {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e) { await sleep(200); try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (e2) { /* ignore */ } }
+    const listDir = path.join(tmpDir, 'long-list');
+    fs.mkdirSync(listDir, { recursive: true });
+    const tinySrc = path.join(sampleDir, '06-tiny.gif'); // 1x1 静态 GIF，复制 150 份（体积小、加载快）
+    for (let i = 1; i <= 150; i++) fs.copyFileSync(tinySrc, path.join(listDir, 'pic-' + String(i).padStart(3, '0') + '.gif'));
+    await exec('window.__pot.openFolder(' + JSON.stringify(listDir) + ')');
+    await waitImage();
+    await sleep(140);
+    const viewScript = `(() => {
+      const wrap = document.getElementById('playlist-wrap');
+      const rect = wrap.getBoundingClientRect();
+      const cur = wrap.querySelector('.pl-item.current');
+      const cr = cur ? cur.getBoundingClientRect() : null;
+      const rows = Array.from(wrap.querySelectorAll('.pl-item'));
+      return {
+        scrollTop: Math.round(wrap.scrollTop), scrollHeight: wrap.scrollHeight, vh: wrap.clientHeight,
+        currentIndex: cur ? Number(cur.dataset.index) : -1,
+        currentName: cur ? cur.querySelector('.pl-name').textContent : null,
+        currentVisible: !!(cr && cr.top >= rect.top - 1 && cr.bottom <= rect.bottom + 1),
+        renderedRows: rows.length,
+        dataIndexes: rows.filter((r) => r.dataset.index != null).map((r) => Number(r.dataset.index)),
+      };
+    })()`;
+    const view = () => exec(viewScript);
+    let s = await snap();
+    let v = await view();
+    assert(s.count === 150 && s.index === 0 && s.name === 'pic-001.gif', 'long list opened: ' + s.count + ' / ' + s.name);
+    assert(v.currentIndex === 0 && v.currentName === 'pic-001.gif' && v.currentVisible === true, 'initial current visible: ' + JSON.stringify(v));
+    assert(v.renderedRows < 60, 'virtualized rows: ' + v.renderedRows);
+    assert(v.scrollTop < 30, 'initially at top: ' + v.scrollTop);
+
+    /* 滚动到第 90 张（index 89）附近，记录滚动位置后点击该行 */
+    const targetFlat = 1 + 89; /* 根目录行 + 图片行 */
+    await exec('(() => { const w = document.getElementById("playlist-wrap"); w.scrollTop = ' + targetFlat + ' * 28 - 220; w.dispatchEvent(new Event("scroll")); })()');
+    await sleep(180);
+    v = await view();
+    const scrollBefore = v.scrollTop;
+    assert(scrollBefore > 1500 && v.dataIndexes.indexOf(89) !== -1, 'row 90 visible before click: scrollTop=' + scrollBefore + ' rows=' + JSON.stringify(v.dataIndexes));
+    const clicked = await exec('(() => { const el = document.querySelector("#playlist .pl-item[data-index=\\"89\\"]"); if (!el) return false; el.click(); return true; })()');
+    assert(clicked === true, 'row 90 element found & clicked');
+    await waitImage();
+    await sleep(240);
+    s = await snap();
+    v = await view();
+    assert(s.index === 89 && s.name === 'pic-090.gif' && s.statusIndex === '90 / 150', 'clicked 90th image: ' + s.name + ' ' + s.statusIndex);
+    assert(v.currentIndex === 89 && v.currentName === 'pic-090.gif', 'current row is 90th: ' + JSON.stringify(v));
+    assert(v.currentVisible === true, 'selected row stays in view after click: ' + JSON.stringify(v));
+    assert(v.scrollTop >= scrollBefore - 60, 'scroll must NOT jump back to top: before=' + scrollBefore + ' after=' + v.scrollTop);
+    assert(v.renderedRows < 60, 'still virtualized after click: ' + v.renderedRows);
+
+    /* 再点一张更靠下的第 120 张（index 119）：滚动到其附近并点击，仍然保持可视 */
+    await exec('(() => { const w = document.getElementById("playlist-wrap"); w.scrollTop = ' + (1 + 119) + ' * 28 - 300; w.dispatchEvent(new Event("scroll")); })()');
+    await sleep(180);
+    const scrollBefore120 = (await view()).scrollTop;
+    const clicked120 = await exec('(() => { const el = document.querySelector("#playlist .pl-item[data-index=\\"119\\"]"); if (!el) return false; el.click(); return true; })()');
+    assert(clicked120 === true, 'row 120 element found & clicked');
+    await waitImage();
+    await sleep(220);
+    s = await snap();
+    v = await view();
+    assert(s.index === 119 && v.currentIndex === 119 && v.currentVisible === true && v.scrollTop >= scrollBefore120 - 60,
+      'click 120th keeps scroll: ' + JSON.stringify({ idx: s.index, st: v.scrollTop, before: scrollBefore120, visible: v.currentVisible }));
+
+    /* 键盘：ArrowRight → 第 121 张；End → 最后一张；Home → 第 1 张，均保持选中行可视 */
+    await exec("window.__pot.key('ArrowRight')");
+    await waitImage();
+    await sleep(180);
+    s = await snap();
+    v = await view();
+    assert(s.index === 120 && v.currentIndex === 120 && v.currentVisible === true, 'ArrowRight to 121 visible: ' + JSON.stringify(v));
+    await exec("window.__pot.key('End')");
+    await waitImage();
+    await sleep(220);
+    s = await snap();
+    v = await view();
+    assert(s.index === 149 && v.currentIndex === 149 && v.currentVisible === true && v.scrollTop > 1000, 'End scrolls to last: ' + JSON.stringify(v));
+    await exec("window.__pot.key('Home')");
+    await waitImage();
+    await sleep(220);
+    s = await snap();
+    v = await view();
+    assert(s.index === 0 && v.currentIndex === 0 && v.currentVisible === true && v.scrollTop < 60, 'Home scrolls back to first: ' + JSON.stringify(v));
+
+    /* 结构重建（切换排序）后当前图片仍高亮且位于可视区，再切回默认排序 */
+    await exec("window.__pot.key('End')");
+    await waitImage();
+    await sleep(200);
+    await exec('window.__pot.treeClickSort()');
+    await sleep(240);
+    await waitImage().catch(() => {});
+    s = await snap();
+    v = await view();
+    assert(s.sortMode === 'name-desc' && s.name === 'pic-150.gif' && v.currentName === 'pic-150.gif', 'sort keeps current image: ' + s.name + ' ' + s.sortMode);
+    assert(v.currentVisible === true, 'current visible after sort rebuild: ' + JSON.stringify(v));
+    await exec('window.__pot.treeClickSort()');
+    await sleep(100);
+    await exec('window.__pot.treeClickSort()');
+    await sleep(100);
+    await exec('window.__pot.treeClickSort()');
+    await sleep(160);
+    s = await snap();
+    v = await view();
+    assert(s.sortMode === 'name-asc' && s.name === 'pic-150.gif' && v.currentVisible === true && v.scrollTop > 1000, 'sort restored & current visible: ' + JSON.stringify({ mode: s.sortMode, name: s.name, st: v.scrollTop, visible: v.currentVisible }));
+
+    /* 网格视图来回：网格中点击第 90 张 → 回单图后列表保持当前行可视且未跳顶 */
+    await exec("window.__pot.cmd('toggleGrid')");
+    await sleep(240);
+    await exec('window.__pot.clickGrid(89)');
+    await waitImage();
+    await sleep(180);
+    s = await snap();
+    v = await view();
+    assert(s.index === 89 && s.name === 'pic-090.gif' && s.view === 'single', 'grid click opened 90th: ' + s.name + ' / ' + s.view);
+    assert(v.currentIndex === 89 && v.currentVisible === true && v.scrollTop > 1000, 'after grid return current row visible & not at top: ' + JSON.stringify({ st: v.scrollTop, idx: v.currentIndex, visible: v.currentVisible }));
+
+    /* 清理并回到 sample-images 干净状态（先切回 sample 再删临时目录，避免刚读取的文件尚未释放导致 ENOTEMPTY） */
+    await exec('window.__pot.resetTreeRoots([' + JSON.stringify(sampleDir) + '])');
+    await waitImage();
+    s = await snap();
+    assert(s.folder === sampleDir && s.index === 0 && s.count === N, 'restored state');
+    for (let k = 0; k < 8; k++) {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); break; } catch (e) { await sleep(150); }
+    }
+    return { listSize: 150, click90: { scrollBefore: scrollBefore, scrollAfter: v.scrollTop }, keyboard: ['ArrowRight', 'End', 'Home'], gridReturn: true };
+  });
+
   /* 6. 缩略图网格 */
   await step('grid_view', async () => {
     await exec('window.__pot.loadImage(0)');
@@ -589,7 +717,6 @@ async function runSelfTest({ app, win, projectDir }) {
 
   /* 8. 幻灯片：开始 / 进度 / 自动切换 / 暂停 / 继续 / 网格自动暂停 / 间隔 */
   await step('slideshow', async () => {
-    if (!win.isVisible()) { win.showInactive(); await sleep(450); }
     await exec('window.__pot.loadImage(0)');
     await waitImage();
     let s = await snap();
@@ -908,19 +1035,30 @@ async function runSelfTest({ app, win, projectDir }) {
     s = await snap();
     assert(closed === true && s.modalVisible === false, 'about closed');
 
-    await exec("window.__pot.cmd('toggleAlwaysOnTop')");
-    await sleep(150);
-    s = await snap();
-    assert(s.alwaysOnTop === true && win.isAlwaysOnTop() === true, 'always on top on');
-    await exec("window.__pot.cmd('toggleAlwaysOnTop')");
-    await sleep(150);
-    s = await snap();
-    assert(s.alwaysOnTop === false && win.isAlwaysOnTop() === false, 'always on top off');
-    return { menus: ['file', 'view', 'play', 'help'], shortcutRows: rows, alwaysOnTop: true };
+    /* 静默模式：默认不断言窗口置顶切换（避免影响用户桌面）；POT_TEST_ALLOW_DESKTOP=1 时才执行 */
+    let alwaysOnTopTested = false;
+    if (process.env.POT_TEST_ALLOW_DESKTOP === '1') {
+      await exec("window.__pot.cmd('toggleAlwaysOnTop')");
+      await sleep(150);
+      s = await snap();
+      assert(s.alwaysOnTop === true && win.isAlwaysOnTop() === true, 'always on top on');
+      await exec("window.__pot.cmd('toggleAlwaysOnTop')");
+      await sleep(150);
+      s = await snap();
+      assert(s.alwaysOnTop === false && win.isAlwaysOnTop() === false, 'always on top off');
+      alwaysOnTopTested = true;
+    }
+    return { menus: ['file', 'view', 'play', 'help'], shortcutRows: rows, alwaysOnTop: alwaysOnTopTested ? 'tested' : 'skipped(quiet mode)' };
   });
 
   /* 13. 全屏：双击画面进入、Esc 退出、F11 切换 */
   await step('fullscreen', async () => {
+    /* 静默模式：默认不真正切换全屏（避免影响用户桌面）；POT_TEST_ALLOW_DESKTOP=1 时才执行 */
+    if (process.env.POT_TEST_ALLOW_DESKTOP !== '1') {
+      const s0 = await snap();
+      assert(s0.fullscreen === false && s0.bodyClasses.indexOf('fullscreen') === -1, 'initial not fullscreen');
+      return { skipped: 'quiet mode：未执行真实全屏切换（POT_TEST_ALLOW_DESKTOP=1 可启用）' };
+    }
     await exec('document.getElementById("stage").dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: 400, clientY: 300 }))');
     await waitFor(async () => win.isFullScreen(), 6000, 'enter fullscreen via double click');
     await sleep(350);
@@ -973,17 +1111,14 @@ async function runSelfTest({ app, win, projectDir }) {
     await exec('document.getElementById("toast").hidden = true');
     await exec('window.__pot.cmd("fit")');
     await sleep(500);
+    /* 只用隐藏窗口的 capturePage 截图：绝不 show 窗口；若隐藏窗口无法取像则保留已有截图并记录 skipped */
     let cap = await win.webContents.capturePage();
     let buf = cap.toPNG();
     if (cap.isEmpty() || buf.length < 5000) {
-      win.showInactive();
-      await sleep(900);
-      await exec('window.__pot.cmd("fit")');
-      await sleep(300);
-      cap = await win.webContents.capturePage();
-      buf = cap.toPNG();
+      await exec('window.__pot.cmd("toggleGrid")').catch(() => {});
+      await exec('window.__pot.cmd("toggleGrid")').catch(() => {});
+      return { skipped: '隐藏窗口 capturePage 返回空图，保留已有截图（未弹出窗口）' };
     }
-    assert(!cap.isEmpty() && buf.length > 5000, 'main screenshot too small: ' + buf.length);
     fs.mkdirSync(docsDir, { recursive: true });
     const mainPath = path.join(docsDir, 'screenshot-main.png');
     fs.writeFileSync(mainPath, buf);
@@ -1005,7 +1140,6 @@ async function runSelfTest({ app, win, projectDir }) {
 
     await exec("window.__pot.cmd('toggleGrid')");
     await sleep(200);
-    if (win.isVisible() && !win.isFullScreen()) win.hide();
     await exec('window.__pot.cmd("fit")');
     return {
       main: { file: 'docs/screenshot-main.png', size: mainSize.width + 'x' + mainSize.height, kb: Math.round(fs.statSync(mainPath).size / 1024) },

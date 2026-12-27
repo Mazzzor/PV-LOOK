@@ -1,0 +1,44 @@
+{
+  "mode": "dev",
+  "label": "dev-before",
+  "time": "2026-12-27T12:22:30.098Z",
+  "cmd": "node_modules\\electron\\dist\\electron.exe",
+  "folder": "sample-images",
+  "runs": [
+    {
+      "wallMs": 771,
+      "elapsedMs": 545,
+      "packaged": false,
+      "version": "1.2.0"
+    },
+    {
+      "wallMs": 718,
+      "elapsedMs": 503,
+      "packaged": false,
+      "version": "1.2.0"
+    },
+    {
+      "wallMs": 729,
+      "elapsedMs": 517,
+      "packaged": false,
+      "version": "1.2.0"
+    },
+    {
+      "wallMs": 812,
+      "elapsedMs": 584,
+      "packaged": false,
+      "version": "1.2.0"
+    },
+    {
+      "wallMs": 716,
+      "elapsedMs": 501,
+      "packaged": false,
+      "version": "1.2.0"
+    }
+  ],
+  "okCount": 5,
+  "wallMedianMs": 729,
+  "wallMinMs": 716,
+  "elapsedMedianMs": 517,
+  "elapsedMinMs": 501
+}

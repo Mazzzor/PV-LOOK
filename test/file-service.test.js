@@ -218,3 +218,35 @@ test('listImages / listChildren：一次返回图片与子目录（目录与图�
 test('listChildren：读取不存在的目录抛错（由主进程翻译为中文提示）', async () => {
   await assert.rejects(() => svc.listChildren(path.join(os.tmpdir(), 'no-such-dir-' + Date.now())));
 });
+
+test('listFolder 缓存：命中返回缓存对象；rename/delete 后缓存失效；invalidateFolderCache 手动失效', async () => {
+  const svc2 = require('../src/file-service');
+  const dir = makeTmpDir('pot-fs-cache-');
+  try {
+    touch(dir, 'a.png', 'aaa');
+    const r1 = await svc2.listFolder(dir);
+    const r2 = await svc2.listFolder(dir);
+    assert.equal(r1, r2, '同一目录 mtime 未变时应命中缓存（同一对象）');
+    assert.deepEqual(r1.items.map((x) => x.name), ['a.png']);
+    // 重命名：主进程 renameImage 会让目录缓存失效，下一次列出应立即看到新名字
+    const ren = await svc2.renameImage(r1.items[0].path, 'b.png');
+    assert.equal(ren.ok, true);
+    const r3 = await svc2.listFolder(dir);
+    assert.deepEqual(r3.items.map((x) => x.name), ['b.png']);
+    // 删除：deleteImage 同样失效缓存
+    const del = await svc2.deleteImage(r3.items[0].path, async (p) => fs.unlinkSync(p));
+    assert.equal(del.ok, true);
+    const r4 = await svc2.listFolder(dir);
+    assert.deepEqual(r4.items, []);
+    // 手动失效（确保即使 mtime 精度不足也能强制刷新）
+    touch(dir, 'c.png', 'c');
+    svc2.invalidateFolderCache(dir);
+    const r5 = await svc2.listFolder(dir);
+    assert.deepEqual(r5.items.map((x) => x.name), ['c.png']);
+    // 目录路径指向文件：抛出（主进程会翻译为“不是文件夹”）
+    await assert.rejects(() => svc2.listFolder(r5.items[0].path));
+    svc2.clearFolderCache();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

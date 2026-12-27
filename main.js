@@ -54,6 +54,7 @@ let settingsCache = null;
 let win = null;
 let pendingPaths = [];
 let saveTimer = null;
+let settingsSaveTimer = null;
 
 function settingsFile() {
   return path.join(app.getPath('userData'), 'settings.json');
@@ -112,6 +113,23 @@ function saveSettingsNow() {
   }
 }
 
+/* 偏好写入合并延迟落盘（切换图片时不再每张同步写 settings.json）；退出/关闭/显式 flush 时立即写 */
+function scheduleSaveSettings(delay) {
+  if (settingsSaveTimer) return;
+  settingsSaveTimer = setTimeout(function () {
+    settingsSaveTimer = null;
+    saveSettingsNow();
+  }, delay == null ? 150 : delay);
+}
+
+function flushSettings() {
+  if (settingsSaveTimer) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+  }
+  saveSettingsNow();
+}
+
 function saveWindowState() {
   if (!win || win.isDestroyed()) return;
   const s = loadSettings();
@@ -119,7 +137,7 @@ function saveWindowState() {
     const b = win.getNormalBounds();
     s.window = { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() };
   } catch (e) { /* ignore */ }
-  saveSettingsNow();
+  flushSettings();
 }
 
 function scheduleSaveWindowState() {
@@ -265,7 +283,8 @@ function createWindow(opts) {
   if (settings.alwaysOnTop) browserWindow.setAlwaysOnTop(true);
 
   browserWindow.once('ready-to-show', () => {
-    if (!options.hide) browserWindow.show();
+    /* POT_HIDE_WINDOW=1：基准/自动化验证时窗口始终不显示（不弹前台、不抢焦点） */
+    if (!options.hide && process.env.POT_HIDE_WINDOW !== '1') browserWindow.show();
   });
 
   browserWindow.on('enter-full-screen', () => {
@@ -449,7 +468,7 @@ function setupIpc() {
   ipcMain.handle('win:setAlwaysOnTop', (_event, flag) => {
     const s = loadSettings();
     s.alwaysOnTop = !!flag;
-    saveSettingsNow();
+    scheduleSaveSettings(0);
     if (win) win.setAlwaysOnTop(!!flag);
     return !!flag;
   });
@@ -457,8 +476,28 @@ function setupIpc() {
   ipcMain.handle('prefs:save', (_event, patch) => {
     const s = loadSettings();
     Object.assign(s.prefs, sanitizePrefs(patch));
-    saveSettingsNow();
+    scheduleSaveSettings();
     return Object.assign({}, s.prefs);
+  });
+
+  ipcMain.handle('prefs:flush', () => {
+    flushSettings();
+    return Object.assign({}, loadSettings().prefs);
+  });
+
+  /* 渲染进程首屏可交互：写启动耗时探针文件并退出（供 scripts/bench-startup.js 测量） */
+  ipcMain.on('app:ready', () => {
+    const outFile = process.env.POT_STARTUP_OUT;
+    if (!outFile) return;
+    try {
+      fs.writeFileSync(outFile, JSON.stringify({
+        elapsedMs: Date.now() - PROCESS_START,
+        packaged: app.isPackaged,
+        version: app.getVersion(),
+        platform: process.platform,
+      }), 'utf8');
+    } catch (e) { /* ignore */ }
+    setTimeout(function () { app.quit(); }, 30);
   });
 }
 
@@ -532,5 +571,6 @@ if (!gotLock) {
   app.on('before-quit', () => {
     clearTimeout(saveTimer);
     if (!IS_SELFTEST) saveWindowState();
+    flushSettings();
   });
 }
