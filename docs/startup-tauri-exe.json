@@ -1,0 +1,31 @@
+{
+  "label": "tauri-exe",
+  "time": "2026-12-27T15:26:06.152Z",
+  "exe": "dist\\PotImageViewer-Portable-2.0.0.exe",
+  "runs": [
+    {
+      "wallMs": 784,
+      "elapsedMs": 744
+    },
+    {
+      "wallMs": 793,
+      "elapsedMs": 752
+    },
+    {
+      "wallMs": 781,
+      "elapsedMs": 750
+    },
+    {
+      "wallMs": 784,
+      "elapsedMs": 757
+    },
+    {
+      "wallMs": 811,
+      "elapsedMs": 778
+    }
+  ],
+  "wallMedianMs": 784,
+  "wallMinMs": 781,
+  "elapsedMedianMs": 752,
+  "elapsedMinMs": 744
+}

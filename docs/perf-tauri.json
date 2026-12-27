@@ -1,0 +1,252 @@
+{
+  "backend": "tauri",
+  "checks": [
+    {
+      "detail": {
+        "count": 1200,
+        "rows": 29
+      },
+      "name": "playlist_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "cells": 30
+      },
+      "name": "grid_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "after": 2300,
+        "before": 2300,
+        "visible": true
+      },
+      "name": "long_list_scroll_anchor",
+      "pass": true
+    },
+    {
+      "detail": {
+        "growthMB": 1.2
+      },
+      "name": "memory_growth_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 1554368,
+        "limit": 167772160
+      },
+      "name": "blob_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 0,
+        "limit": 50331648
+      },
+      "name": "thumb_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "folder": "<project>\\test\\.data\\huge"
+      },
+      "name": "rapid_open_latest_wins",
+      "pass": true
+    },
+    {
+      "detail": {
+        "toast": "无法读取文件夹：文件夹不存在或已被移动"
+      },
+      "name": "missing_folder_friendly",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true,
+        "w": 640
+      },
+      "name": "long_path_ok",
+      "pass": true
+    }
+  ],
+  "consoleErrors": [],
+  "meta": {
+    "initElapsedMs": 732,
+    "label": "tauri"
+  },
+  "metrics": {
+    "grid_many": {
+      "cellsInitial": 30,
+      "domNodes": 597,
+      "firstThumbsMs": 206.3,
+      "renderMs": 4.1,
+      "scrollStopsMs": [
+        92.6,
+        96.3,
+        94.8,
+        95.3
+      ]
+    },
+    "ipc": {
+      "listChildrenMedian": 5.6,
+      "listChildrenMs": [
+        5.6,
+        5.5,
+        5.6
+      ],
+      "listImagesMedian": 6.3,
+      "listImagesMs": [
+        5.7,
+        7,
+        7.4,
+        5.9,
+        6.3
+      ]
+    },
+    "large_image": {
+      "coldFirstContentMs": 23.7,
+      "coldFullMs": 23.7,
+      "dims": "8000x6000",
+      "ok": true,
+      "warmFirstContentMs": 11.1,
+      "warmFullMs": 11.1
+    },
+    "long_list_scroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "memory_stress": {
+      "memAfter": {
+        "peakWorkingSetMB": 77.69,
+        "privateMB": 41.76,
+        "workingSetMB": 72.32
+      },
+      "memBefore": {
+        "peakWorkingSetMB": 77.69,
+        "privateMB": 41.15,
+        "workingSetMB": 72.05
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "switchesMs": 665,
+          "totalMs": 701,
+          "workingSetMB": 71.14
+        },
+        {
+          "round": 2,
+          "switchesMs": 618,
+          "totalMs": 658,
+          "workingSetMB": 70.99
+        },
+        {
+          "round": 3,
+          "switchesMs": 648,
+          "totalMs": 694,
+          "workingSetMB": 72.32
+        }
+      ],
+      "workingSetGrowthRound1to3MB": 1.2
+    },
+    "open_many": {
+      "count": 1200,
+      "domNodes": 437,
+      "openMs": 11,
+      "openMsRuns": [
+        118,
+        11,
+        10
+      ],
+      "playlistRenderedRows": 29
+    },
+    "startup": {
+      "toReadyMs": 732
+    },
+    "stats": {
+      "blobCacheBytes": 1554368,
+      "blobCacheEntries": 16,
+      "blobCacheHits": 20,
+      "blobCacheLimitBytes": 167772160,
+      "blobCacheLimitEntries": 16,
+      "blobCacheMisses": 1091,
+      "blobEvictions": 897,
+      "blobFetchBytes": 104922281,
+      "blobFetches": 913,
+      "displayUrlActive": false,
+      "fullFromCache": 20,
+      "fullLoads": 562,
+      "gridDomCells": 30,
+      "gridWindows": 5,
+      "lastBlobWaitMs": 4.2,
+      "lastDecodeMs": 2.4,
+      "lastFirstContentMs": null,
+      "lastFullLoadMs": 6.9,
+      "playlistDomRows": 36,
+      "playlistRowsTotal": 1207,
+      "playlistWindows": 1571,
+      "prefetchSkips": 0,
+      "prefetches": 550,
+      "previewCancelled": 1,
+      "previewFailed": 0,
+      "previewFromBlob": 0,
+      "previewFromThumb": 0,
+      "previewShown": 0,
+      "previewVisible": false,
+      "thumbActive": 0,
+      "thumbCacheBytes": 0,
+      "thumbCacheEntries": 0,
+      "thumbCacheLimitBytes": 50331648,
+      "thumbCacheLimitEntries": 400,
+      "thumbEvictions": 0,
+      "thumbQueueLength": 0,
+      "thumbsCacheHits": 0,
+      "thumbsCanceled": 97,
+      "thumbsDecoded": 96,
+      "thumbsFailed": 0,
+      "thumbsRequested": 185,
+      "treeRowCount": 1207
+    },
+    "switch_random": {
+      "avgMs": 7.2,
+      "worstMs": 12.5
+    },
+    "switch_seq_cold": {
+      "avgMs": 5.71,
+      "runs": [
+        5.46,
+        5.71,
+        6.19
+      ]
+    },
+    "zoom_pan": {
+      "zoom40OpsMs": 2.6
+    }
+  },
+  "ok": true,
+  "summary": {
+    "checksPassed": 9,
+    "checksTotal": 9,
+    "consoleErrors": 0,
+    "gridFirstThumbsMs": 206.3,
+    "gridRenderMs": 4.1,
+    "hugeFirstContentMs": 23.7,
+    "hugeWarmMs": 11.1,
+    "listChildrenMedianMs": 5.6,
+    "listIpcMedianMs": 6.3,
+    "longScroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "openManyMs": 11,
+    "privateMB": 41.76,
+    "startupMs": 732,
+    "switchColdAvgMs": 5.71,
+    "switchRandomAvgMs": 7.2,
+    "workingSetMB": 72.32
+  },
+  "time": "2026-12-27T15:24:21.185Z"
+}

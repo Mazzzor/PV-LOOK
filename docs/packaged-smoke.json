@@ -1,92 +1,84 @@
 {
-  "time": "2026-12-27T12:45:14.792Z",
-  "exe": {
-    "path": "dist/PotImageViewer-Portable-1.3.0.exe",
-    "bytes": 123184640,
-    "MB": 117.48,
-    "sha256": "87c39df20b4322ffa59b77db0244a99121c9bf1d8c7cac53a870081ce01aa759"
+  "alwaysOnTop": false,
+  "bodyClasses": "",
+  "contentState": "shown",
+  "count": 12,
+  "dropVisible": false,
+  "elapsedMs": 5813,
+  "emptyTitle": "打开图片或文件夹开始浏览",
+  "emptyVisible": false,
+  "errorVisible": false,
+  "folder": "<project>\\test\\.data\\sample",
+  "folderName": "sample",
+  "fullscreen": false,
+  "gridCells": 0,
+  "gridCurrent": -1,
+  "gridSelected": 0,
+  "gridVisible": false,
+  "imageSrc": "blob:http://tauri.localhost/ae490961-e0e9-494c-91d5-4161df017f97",
+  "imageState": "ready",
+  "index": 0,
+  "items": [
+    "01-日落山景.png",
+    "02-竖图-海报.png",
+    "03 带 空格 的图片.png",
+    "04-bitmap-位图.bmp",
+    "05-vector-矢量图.svg",
+    "06-tiny.gif",
+    "07-tiny.jpg",
+    "08-tiny.webp",
+    "large-2400x1600.png",
+    "numbered-2.png",
+    "numbered-10.png",
+    "wide-1920x500.png"
+  ],
+  "lastContent": {
+    "kind": "full",
+    "ms": 15.4
   },
-  "packaging": {
-    "format": "自解压便携启动器（.NET csc 编译单文件 exe，内嵌 zip 载荷；首次解压后复用本地缓存）",
-    "payload": "应用目录 286 MB（Electron 40.10.2 x64，仅保留 zh-CN/en-US 语言包），zip 载荷 123.17 MB",
-    "behavior": "首次运行解压到 %LOCALAPPDATA%\\PotImageViewer\\app\\1.3.0-<载荷哈希8位>\\，之后启动直接运行同一缓存目录（不再每次解压）；旧版本缓存目录启动时自动清理",
-    "legacy": "旧 electron-builder NSIS portable 目标保留为 npm run pack:portable-nsis（每次启动重新自解压）"
-  },
-  "smoke": {
-    "note": "两次冒烟均以 POT_HIDE_WINDOW=1 隐藏窗口运行（不弹前台、不抢焦点），结束后自动退出。",
-    "coldEmptyCacheIsolatedUserData": {
-      "args": [
-        "sample-images/02-竖图-海报.png"
-      ],
-      "result": {
-        "ready": true,
-        "folder": "<project>\\sample-images",
-        "count": 12,
-        "index": 1,
-        "name": "02-竖图-海报.png",
-        "imageState": "ready",
-        "dims": [
-          720,
-          1080
-        ],
-        "sidebarVisible": true,
-        "zoomMode": "fit",
-        "statusZoom": "适应 66%",
-        "stage": [
-          988,
-          710
-        ],
-        "toast": "",
-        "emptyVisible": false,
-        "emptyTitle": "打开图片或文件夹开始浏览",
-        "panelTitle": "播放列表",
-        "treeRootCount": 1,
-        "treeRowCount": 13,
-        "elapsedMs": 4056,
-        "packaged": true,
-        "version": "1.3.0"
-      },
-      "screenshot": "docs/screenshot-packaged.png"
-    },
-    "warmCachedDefaultUserData": {
-      "args": [
-        "sample-images"
-      ],
-      "result": {
-        "ready": true,
-        "folder": "<project>\\sample-images",
-        "count": 12,
-        "index": 0,
-        "name": "01-日落山景.png",
-        "imageState": "ready",
-        "dims": [
-          1280,
-          720
-        ],
-        "sidebarVisible": true,
-        "zoomMode": "fit",
-        "statusZoom": "适应 77%",
-        "stage": [
-          988,
-          710
-        ],
-        "toast": "",
-        "emptyVisible": false,
-        "emptyTitle": "打开图片或文件夹开始浏览",
-        "panelTitle": "播放列表",
-        "treeRootCount": 1,
-        "treeRowCount": 13,
-        "elapsedMs": 2659,
-        "packaged": true,
-        "version": "1.3.0"
-      },
-      "settingsFile": "%APPDATA%\\PotImageViewer\\settings.json（含 treeRoots/sortMode/hiddenFolders/window bounds）"
-    }
-  },
-  "startup": {
-    "note": "隐藏窗口模式，详见 docs/startup-exe-*.json",
-    "warmMedianMs": 1015,
-    "coldMs": 3407,
-    "smoke1500MedianMs": 2541
-  }
+  "modalButtons": [],
+  "modalError": null,
+  "modalInput": null,
+  "modalTitle": null,
+  "modalVisible": false,
+  "name": "01-日落山景.png",
+  "naturalH": 720,
+  "naturalW": 1280,
+  "panX": 0,
+  "panY": 0,
+  "panelTitle": "播放列表",
+  "path": "<project>\\test\\.data\\sample\\01-日落山景.png",
+  "playlistCount": 13,
+  "playlistCurrent": 0,
+  "playlistCurrentName": "01-日落山景.png",
+  "previewSource": "",
+  "previewVisible": false,
+  "progressText": "1 / 12",
+  "progressWidth": "8.33%",
+  "ready": true,
+  "rotation": 0,
+  "scale": 0.771875,
+  "searchQuery": "",
+  "sidebarVisible": true,
+  "sidebarWidth": 292,
+  "size": 619092,
+  "slideshowActive": false,
+  "slideshowElapsed": 0,
+  "slideshowInterval": 3000,
+  "sortMode": "name-asc",
+  "stageH": 710,
+  "stageW": 988,
+  "statusDims": "1280 × 720",
+  "statusFileSize": "605 KB",
+  "statusIndex": "1 / 12",
+  "statusName": "01-日落山景.png",
+  "statusZoom": "适应 77%",
+  "toast": "",
+  "transform": "translate(-50%, -50%) scale(0.771875) rotate(0deg)",
+  "treeRootCount": 1,
+  "treeRowCount": 13,
+  "view": "single",
+  "wheelMode": "zoom",
+  "zoomLabel": "77%",
+  "zoomMode": "fit"
 }

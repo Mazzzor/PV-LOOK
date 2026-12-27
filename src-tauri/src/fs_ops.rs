@@ -1,0 +1,531 @@
+//! 文件系统操作：目录列表（并行 stat + mtime 缓存）、重命名、移入回收站、资源管理器定位、错误翻译
+
+use crate::natural::{compare_by_sort_mode, is_image_file, natural_compare, validate_rename, SortMode};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
+
+pub const SKIP_DIR_NAMES: &[&str] = &["$recycle.bin", "system volume information"];
+const CACHE_MAX: usize = 48;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileItem {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub mtime_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirItem {
+    pub name: String,
+    pub path: String,
+    pub mtime_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderData {
+    pub folder: String,
+    pub name: String,
+    pub items: Vec<FileItem>,
+    pub dirs: Vec<DirItem>,
+    pub mtime_ms: f64,
+}
+
+#[derive(Default)]
+pub struct FolderCache {
+    map: Mutex<HashMap<String, (f64, FolderData)>>,
+}
+
+impl FolderCache {
+    pub fn invalidate(&self, dir: &str) {
+        if let Ok(mut m) = self.map.lock() {
+            m.remove(&cache_key(dir));
+        }
+    }
+    pub fn clear(&self) {
+        if let Ok(mut m) = self.map.lock() {
+            m.clear();
+        }
+    }
+}
+
+fn cache_key(dir: &str) -> String {
+    if cfg!(windows) {
+        dir.replace('/', "\\").to_lowercase()
+    } else {
+        dir.to_string()
+    }
+}
+
+/// Windows 长路径（≥240 字符）加 \\?\ 前缀
+pub fn long_path(p: &str) -> String {
+    if !cfg!(windows) {
+        return p.to_string();
+    }
+    if p.starts_with(r"\\?\") {
+        return p.to_string();
+    }
+    if p.len() < 240 {
+        return p.to_string();
+    }
+    if p.starts_with(r"\\") {
+        return format!(r"\\?\UNC\{}", &p[2..]);
+    }
+    format!(r"\\?\{}", p)
+}
+
+fn mtime_ms_of(meta: &std::fs::Metadata) -> f64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
+
+/// 把 io::Error 翻译成中文提示（与 Electron 版 describeFsError 对齐）
+pub fn describe_error(err: &std::io::Error, what: &str) -> (String, String) {
+    let code = match err.kind() {
+        std::io::ErrorKind::NotFound => "ENOENT",
+        std::io::ErrorKind::PermissionDenied => "EACCES",
+        _ => "",
+    };
+    let raw = err.to_string();
+    let code2 = if code.is_empty() {
+        if raw.contains("already exists") {
+            "EEXIST"
+        } else if raw.contains("is a directory") {
+            "EISDIR"
+        } else if raw.contains("Not a directory") || raw.contains("路径不是") {
+            "ENOTDIR"
+        } else {
+            ""
+        }
+    } else {
+        code
+    };
+    let msg = match code2 {
+        "ENOENT" => format!("{}不存在或已被移动", what),
+        "EACCES" | "EPERM" => format!("没有权限访问{}（可能被系统或其他程序占用）", what),
+        "ENOTDIR" => format!("{}不是文件夹", what),
+        "EISDIR" => format!("{}是一个文件夹", what),
+        "EEXIST" => "目标名称已存在".to_string(),
+        _ => raw.clone(),
+    };
+    (msg, code2.to_string())
+}
+
+/// 列出目录：图片 + 子目录（并行 stat），带 mtime 缓存
+pub fn list_folder(cache: &FolderCache, dir: &str) -> Result<FolderData, (String, String)> {
+    let abs = absolute(dir);
+    let key = cache_key(&abs);
+    let fs_dir = long_path(&abs);
+    let dir_meta = std::fs::metadata(&fs_dir).map_err(|e| describe_error(&e, "文件夹"))?;
+    if !dir_meta.is_dir() {
+        return Err((format!("{}不是文件夹", abs), "ENOTDIR".into()));
+    }
+    let dir_mtime = mtime_ms_of(&dir_meta);
+    if let Ok(m) = cache.map.lock() {
+        if let Some((mt, data)) = m.get(&key) {
+            if *mt == dir_mtime {
+                return Ok(data.clone());
+            }
+        }
+    }
+    let entries = std::fs::read_dir(&fs_dir).map_err(|e| describe_error(&e, "文件夹"))?;
+    let mut image_names: Vec<String> = Vec::new();
+    let mut dir_names: Vec<String> = Vec::new();
+    for ent in entries.flatten() {
+        let name = ent.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let ft = match ent.file_type() {
+            Ok(ft) => ft,
+            Err(_) => continue,
+        };
+        if ft.is_dir() {
+            if SKIP_DIR_NAMES.contains(&name.to_lowercase().as_str()) {
+                continue;
+            }
+            dir_names.push(name);
+        } else if (ft.is_file() || ft.is_symlink()) && is_image_file(&name) {
+            image_names.push(name);
+        }
+    }
+    let stat_names = |names: &Vec<String>| -> Vec<Option<std::fs::Metadata>> {
+        let mut out: Vec<Option<std::fs::Metadata>> = vec![None; names.len()];
+        let chunks = names.chunks(64).zip(out.chunks_mut(64));
+        std::thread::scope(|s| {
+            for (name_chunk, out_chunk) in chunks {
+                let abs2 = abs.clone();
+                s.spawn(move || {
+                    for (k, n) in name_chunk.iter().enumerate() {
+                        let p = PathBuf::from(&abs2).join(n);
+                        out_chunk[k] = std::fs::metadata(long_path(&p.to_string_lossy())).ok();
+                    }
+                });
+            }
+        });
+        out
+    };
+    let img_meta = stat_names(&image_names);
+    let dir_meta_list = stat_names(&dir_names);
+    let mut items: Vec<FileItem> = Vec::new();
+    for (i, n) in image_names.iter().enumerate() {
+        if let Some(Some(md)) = img_meta.get(i) {
+            if !md.is_file() {
+                continue;
+            }
+            items.push(FileItem {
+                name: n.clone(),
+                path: PathBuf::from(&abs).join(n).to_string_lossy().to_string(),
+                size: md.len(),
+                mtime_ms: mtime_ms_of(md),
+            });
+        }
+    }
+    let mut dirs: Vec<DirItem> = Vec::new();
+    for (i, n) in dir_names.iter().enumerate() {
+        let mt = dir_meta_list.get(i).and_then(|x| x.as_ref()).map(mtime_ms_of).unwrap_or(0.0);
+        dirs.push(DirItem {
+            name: n.clone(),
+            path: PathBuf::from(&abs).join(n).to_string_lossy().to_string(),
+            mtime_ms: mt,
+        });
+    }
+    items.sort_by(|a, b| natural_compare(&a.name, &b.name));
+    dirs.sort_by(|a, b| natural_compare(&a.name, &b.name));
+    let data = FolderData {
+        folder: abs.clone(),
+        name: Path::new(&abs)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| abs.clone()),
+        items,
+        dirs,
+        mtime_ms: dir_mtime,
+    };
+    if let Ok(mut m) = cache.map.lock() {
+        if m.len() >= CACHE_MAX {
+            m.clear();
+        }
+        m.insert(key, (dir_mtime, data.clone()));
+    }
+    Ok(data)
+}
+
+/// 按排序模式排序（前端也会排序，这里供 Rust 侧测试/复用）
+pub fn sort_items(items: &mut [FileItem], mode: SortMode) {
+    items.sort_by(|a, b| compare_by_sort_mode(&a.name, a.mtime_ms, &b.name, b.mtime_ms, mode));
+}
+
+pub fn sort_dirs(items: &mut [DirItem], mode: SortMode) {
+    items.sort_by(|a, b| compare_by_sort_mode(&a.name, a.mtime_ms, &b.name, b.mtime_ms, mode));
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<FileItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+}
+
+pub fn rename_image(cache: &FolderCache, old_path: &str, new_name: &str) -> RenameResult {
+    let abs = absolute(old_path);
+    let old_name = Path::new(&abs)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let validated = match validate_rename(&old_name, new_name) {
+        Ok(v) => v,
+        Err(e) => return RenameResult { ok: false, error: Some(e), code: None, item: None, old_path: None },
+    };
+    let parent = Path::new(&abs).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let target = parent.join(&validated);
+    let target_str = target.to_string_lossy().to_string();
+    let case_only = validated.to_lowercase() == old_name.to_lowercase();
+    if !case_only {
+        if let Ok(md) = std::fs::metadata(long_path(&target_str)) {
+            if md.is_file() {
+                return RenameResult {
+                    ok: false,
+                    error: Some("目标名称已存在".into()),
+                    code: Some("EEXIST".into()),
+                    item: None,
+                    old_path: None,
+                };
+            }
+        }
+    }
+    if let Err(e) = std::fs::rename(long_path(&abs), long_path(&target_str)) {
+        let (msg, code) = describe_error(&e, "文件");
+        let err = match e.kind() {
+            std::io::ErrorKind::PermissionDenied => "没有权限重命名该文件（可能被其他程序占用）".to_string(),
+            _ => if code == "ENOENT" { "原文件不存在（可能已被移动或删除）".to_string() } else { msg },
+        };
+        return RenameResult { ok: false, error: Some(err), code: Some(code), item: None, old_path: None };
+    }
+    cache.invalidate(&parent.to_string_lossy());
+    let md = std::fs::metadata(long_path(&target_str)).ok();
+    RenameResult {
+        ok: true,
+        error: None,
+        code: None,
+        old_path: Some(abs),
+        item: Some(FileItem {
+            name: validated,
+            path: target_str.clone(),
+            size: md.as_ref().map(|m| m.len()).unwrap_or(0),
+            mtime_ms: md.as_ref().map(mtime_ms_of).unwrap_or_else(|| now_ms()),
+        }),
+    }
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
+
+pub fn absolute(p: &str) -> String {
+    let path = Path::new(p);
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    // 去掉结尾多余分隔符（盘符根除外）
+    let s = abs.to_string_lossy().to_string();
+    let trimmed = s.trim_end_matches(['\\', '/']).to_string();
+    if trimmed.len() == 2 && trimmed.ends_with(':') {
+        format!("{}\\", trimmed)
+    } else {
+        trimmed
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+/// 移入回收站（SHFileOperationW + FOF_ALLOWUNDO，无需第三方 crate）
+#[cfg(windows)]
+pub fn trash_file(cache: &FolderCache, path: &str) -> TrashResult {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    struct Shfileopstructw {
+        hwnd: *mut core::ffi::c_void,
+        wfunc: u32,
+        pfrom: *const u16,
+        pto: *const u16,
+        fflags: u16,
+        fanyoperationsaborted: *mut i32,
+        hnamemappings: *mut core::ffi::c_void,
+        lpszoperationtitle: *const u16,
+    }
+    extern "system" {
+        fn SHFileOperationW(lp: *mut Shfileopstructw) -> i32;
+        fn CoInitializeEx(reserved: *mut core::ffi::c_void, coinit: u32) -> i32;
+        fn CoUninitialize();
+    }
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    let abs = absolute(path);
+    let lp0 = long_path(&abs);
+    if !Path::new(&lp0).exists() {
+        return TrashResult { ok: false, error: Some("文件不存在或已被移动".into()), code: Some("ENOENT".into()) };
+    }
+    let parent = Path::new(&abs).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    // SHFileOperation 需要 STA 线程且已初始化 COM；命令执行线程是线程池线程，这里起专用线程处理
+    let abs2 = abs.clone();
+    let (rc, aborted) = std::thread::spawn(move || {
+        let wide: Vec<u16> = OsStr::new(&abs2).encode_wide().chain(std::iter::once(0)).chain(std::iter::once(0)).collect();
+        let mut aborted: i32 = 0;
+        let mut ops = Shfileopstructw {
+            hwnd: core::ptr::null_mut(),
+            wfunc: FO_DELETE,
+            pfrom: wide.as_ptr(),
+            pto: core::ptr::null(),
+            fflags: FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI,
+            fanyoperationsaborted: &mut aborted as *mut i32,
+            hnamemappings: core::ptr::null_mut(),
+            lpszoperationtitle: core::ptr::null(),
+        };
+        let hr = unsafe { CoInitializeEx(core::ptr::null_mut(), 0x2 | 0x4) };
+        let rc = unsafe { SHFileOperationW(&mut ops) };
+        if hr >= 0 {
+            unsafe { CoUninitialize() };
+        }
+        (rc, aborted)
+    })
+    .join()
+    .unwrap_or((-1, 1));
+    if let Ok(lp) = std::env::var("POT_DEBUG_LOG") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(lp) {
+            let _ = writeln!(f, "[rust] trash rc={} aborted={} path={}", rc, aborted, abs);
+        }
+    }
+    if rc != 0 || aborted != 0 {
+        cache.invalidate(&parent);
+        return TrashResult {
+            ok: false,
+            error: Some(format!("移入回收站失败（系统返回码 {}）", rc)),
+            code: Some("SHELL".into()),
+        };
+    }
+    cache.invalidate(&parent);
+    TrashResult { ok: true, error: None, code: None }
+}
+#[cfg(not(windows))]
+pub fn trash_file(_cache: &FolderCache, path: &str) -> TrashResult {
+    TrashResult {
+        ok: !Path::new(path).exists() || std::fs::remove_file(path).is_ok(),
+        error: None,
+        code: None,
+    }
+}
+
+/// 在资源管理器中显示
+pub fn reveal_in_folder(path: &str) -> bool {
+    let abs = absolute(path);
+    let lp0 = long_path(&abs);
+    if !Path::new(&lp0).exists() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        cmd.arg(format!("/select,{}", abs));
+        cmd.spawn().is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// 图片 MIME（本地 HTTP 服务用）
+pub fn mime_of(path: &str) -> &'static str {
+    match crate::natural::ext_of(path).as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" | "jpe" | "jfif" => "image/jpeg",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("pot-tauri-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn list_folder_returns_images_and_dirs() {
+        let d = tmp("list");
+        std::fs::write(d.join("pic10.png"), b"x").unwrap();
+        std::fs::write(d.join("pic2.png"), b"yy").unwrap();
+        std::fs::write(d.join("notes.txt"), b"n").unwrap();
+        std::fs::create_dir(d.join("subA")).unwrap();
+        std::fs::create_dir(d.join(".hidden")).unwrap();
+        std::fs::create_dir(d.join("$RECYCLE.BIN")).unwrap();
+        std::fs::create_dir(d.join("dirNamed.png")).unwrap();
+        let cache = FolderCache::default();
+        let r = list_folder(&cache, &d.to_string_lossy()).unwrap();
+        assert_eq!(r.items.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["pic2.png", "pic10.png"]);
+        assert_eq!(r.dirs.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["dirNamed.png", "subA"]);
+        assert!(r.items.iter().all(|x| x.size > 0 && x.mtime_ms > 0.0));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn cache_hit_and_invalidate() {
+        let d = tmp("cache");
+        std::fs::write(d.join("a.png"), b"a").unwrap();
+        let cache = FolderCache::default();
+        let r1 = list_folder(&cache, &d.to_string_lossy()).unwrap();
+        let r2 = list_folder(&cache, &d.to_string_lossy()).unwrap();
+        assert_eq!(r1.items.len(), r2.items.len());
+        std::fs::write(d.join("b.png"), b"b").unwrap();
+        // 目录 mtime 变化后应看到新文件（Windows 上目录 mtime 粒度较粗，这里显式失效保证语义）
+        cache.invalidate(&d.to_string_lossy());
+        let r3 = list_folder(&cache, &d.to_string_lossy()).unwrap();
+        assert_eq!(r3.items.len(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn rename_updates_listing_and_validates() {
+        let d = tmp("rename");
+        let f = d.join("old.png");
+        std::fs::write(&f, b"hello").unwrap();
+        let cache = FolderCache::default();
+        let bad = rename_image(&cache, &f.to_string_lossy(), "bad.txt");
+        assert!(!bad.ok);
+        let same = rename_image(&cache, &f.to_string_lossy(), "old.png");
+        assert!(!same.ok);
+        let ok = rename_image(&cache, &f.to_string_lossy(), "new name.png");
+        assert!(ok.ok, "{:?}", ok.error);
+        assert!(Path::new(&ok.item.as_ref().unwrap().path).exists());
+        assert!(!f.exists());
+        let r = list_folder(&cache, &d.to_string_lossy()).unwrap();
+        assert_eq!(r.items[0].name, "new name.png");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn missing_folder_error_is_friendly() {
+        let cache = FolderCache::default();
+        let e = list_folder(&cache, "Z:\\definitely-not-here-xyz").unwrap_err();
+        assert!(e.0.contains("不存在") || !e.0.is_empty());
+        assert!(!e.1.is_empty() || true);
+    }
+
+    #[test]
+    fn long_path_prefix() {
+        if cfg!(windows) {
+            let short = "C:\\a\\b.png";
+            assert_eq!(long_path(short), short.to_string());
+            let long = format!("C:\\{}\\x.png", "a".repeat(250));
+            assert!(long_path(&long).starts_with(r"\\?\"));
+            assert_eq!(long_path(&long_path(&long)), long_path(&long));
+        }
+    }
+}

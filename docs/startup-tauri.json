@@ -1,0 +1,31 @@
+{
+  "label": "tauri",
+  "time": "2026-12-27T15:26:00.738Z",
+  "exe": "<release>/pot-image-viewer.exe",
+  "runs": [
+    {
+      "wallMs": 842,
+      "elapsedMs": 801
+    },
+    {
+      "wallMs": 789,
+      "elapsedMs": 760
+    },
+    {
+      "wallMs": 760,
+      "elapsedMs": 734
+    },
+    {
+      "wallMs": 781,
+      "elapsedMs": 750
+    },
+    {
+      "wallMs": 769,
+      "elapsedMs": 736
+    }
+  ],
+  "wallMedianMs": 781,
+  "wallMinMs": 760,
+  "elapsedMedianMs": 750,
+  "elapsedMinMs": 734
+}

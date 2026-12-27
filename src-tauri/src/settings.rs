@@ -1,0 +1,216 @@
+//! 设置持久化（与 Electron 版 settings.json 同结构，便于迁移）
+
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+pub fn default_settings() -> Value {
+    json!({
+        "window": { "x": null, "y": null, "width": 1280, "height": 820, "maximized": false },
+        "alwaysOnTop": false,
+        "prefs": {
+            "lastFolder": null,
+            "lastFile": null,
+            "slideshowIntervalMs": 3000,
+            "sidebarVisible": true,
+            "wheelMode": "zoom",
+            "sortMode": "name-asc",
+            "treeRoots": [],
+            "hiddenFolders": []
+        }
+    })
+}
+
+pub fn settings_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("POT_USER_DATA") {
+        if !p.is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    let base = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| dirs_fallback());
+    base.join("PotImageViewer")
+}
+
+fn dirs_fallback() -> PathBuf {
+    let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join("AppData").join("Roaming")
+}
+
+pub fn settings_path() -> PathBuf {
+    settings_dir().join("settings.json")
+}
+
+pub fn load() -> Value {
+    let path = settings_path();
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(_) => return default_settings(),
+    };
+    let parsed: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return default_settings(),
+    };
+    sanitize(&parsed)
+}
+
+/// 只接受已知字段，避免损坏/异常数据
+pub fn sanitize(raw: &Value) -> Value {
+    let mut out = default_settings();
+    if let Some(w) = raw.get("window").and_then(|w| w.as_object()) {
+        let ow = out["window"].as_object_mut().unwrap();
+        for k in ["x", "y", "width", "height"] {
+            if let Some(v) = w.get(k).and_then(|v| v.as_f64()) {
+                ow.insert(k.into(), json!(v as i64));
+            }
+        }
+        if let Some(m) = w.get("maximized").and_then(|v| v.as_bool()) {
+            ow.insert("maximized".into(), json!(m));
+        }
+    }
+    if let Some(a) = raw.get("alwaysOnTop").and_then(|v| v.as_bool()) {
+        out["alwaysOnTop"] = json!(a);
+    }
+    if let Some(p) = raw.get("prefs").and_then(|p| p.as_object()) {
+        let op = out["prefs"].as_object_mut().unwrap();
+        for k in ["lastFolder", "lastFile"] {
+            match p.get(k) {
+                Some(Value::String(s)) if !s.is_empty() => {
+                    op.insert(k.into(), json!(s));
+                }
+                Some(Value::Null) => {
+                    op.insert(k.into(), Value::Null);
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = p.get("slideshowIntervalMs").and_then(|v| v.as_f64()) {
+            if (2000.0..=5000.0).contains(&v) {
+                op.insert("slideshowIntervalMs".into(), json!(v as i64));
+            }
+        }
+        if let Some(v) = p.get("sidebarVisible").and_then(|v| v.as_bool()) {
+            op.insert("sidebarVisible".into(), json!(v));
+        }
+        if let Some(v) = p.get("wheelMode").and_then(|v| v.as_str()) {
+            if v == "zoom" || v == "page" {
+                op.insert("wheelMode".into(), json!(v));
+            }
+        }
+        if let Some(v) = p.get("sortMode").and_then(|v| v.as_str()) {
+            if ["name-asc", "name-desc", "time-desc", "time-asc"].contains(&v) {
+                op.insert("sortMode".into(), json!(v));
+            }
+        }
+        for k in ["treeRoots", "hiddenFolders"] {
+            if let Some(arr) = p.get(k).and_then(|v| v.as_array()) {
+                let cleaned: Vec<String> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .filter(|s| !s.is_empty())
+                    .take(if k == "treeRoots" { 50 } else { 500 })
+                    .collect();
+                op.insert(k.into(), json!(cleaned));
+            }
+        }
+    }
+    out
+}
+
+/// 合并 prefs 补丁（前端 debounce 后调用）
+pub fn merge_patch(current: &mut Value, patch: &Value) {
+    let clean = sanitize(&json!({ "prefs": patch }));
+    let src = match clean.get("prefs").cloned().and_then(|v| v.as_object().cloned()) {
+        Some(o) => o,
+        None => return,
+    };
+    let keys: Vec<String> = match patch.as_object() {
+        Some(o) => o.keys().cloned().collect(),
+        None => return,
+    };
+    if let Some(dst) = current.get_mut("prefs").and_then(|p| p.as_object_mut()) {
+        for k in keys {
+            if let Some(v) = src.get(&k) {
+                dst.insert(k, v.clone());
+            }
+        }
+    }
+}
+
+pub fn set_window(current: &mut Value, x: i64, y: i64, width: i64, height: i64, maximized: bool) {
+    let w = current.get_mut("window").and_then(|v| v.as_object_mut());
+    if let Some(w) = w {
+        w.insert("x".into(), json!(x));
+        w.insert("y".into(), json!(y));
+        w.insert("width".into(), json!(width));
+        w.insert("height".into(), json!(height));
+        w.insert("maximized".into(), json!(maximized));
+    }
+}
+
+pub fn write(current: &Value) -> std::io::Result<()> {
+    let path = settings_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(current)?)?;
+    let _ = std::fs::remove_file(&path);
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_keeps_known_keys_only() {
+        let raw = json!({
+            "window": { "x": 10, "y": 20, "width": 1200, "height": 800, "maximized": true, "junk": 1 },
+            "alwaysOnTop": true,
+            "prefs": {
+                "lastFolder": "D:\\pics",
+                "slideshowIntervalMs": 9999,
+                "wheelMode": "page",
+                "sortMode": "time-desc",
+                "treeRoots": ["D:\\pics", 5, ""],
+                "hiddenFolders": ["d:\\x"],
+                "evil": "<script>"
+            },
+            "other": "x"
+        });
+        let s = sanitize(&raw);
+        assert_eq!(s["window"]["x"], 10);
+        assert_eq!(s["alwaysOnTop"], true);
+        assert_eq!(s["prefs"]["lastFolder"], "D:\\pics");
+        assert_eq!(s["prefs"]["slideshowIntervalMs"], 3000); // 越界回落默认
+        assert_eq!(s["prefs"]["wheelMode"], "page");
+        assert_eq!(s["prefs"]["sortMode"], "time-desc");
+        assert_eq!(s["prefs"]["treeRoots"], json!(["D:\\pics"]));
+        assert_eq!(s["prefs"]["hiddenFolders"], json!(["d:\\x"]));
+        assert!(s["prefs"].get("evil").is_none());
+        assert!(s.get("other").is_none());
+        assert!(s["window"].get("junk").is_none());
+    }
+
+    #[test]
+    fn merge_patch_updates_only_given_keys() {
+        let mut cur = default_settings();
+        merge_patch(&mut cur, &json!({ "sortMode": "name-desc", "lastFile": "D:\\a.png" }));
+        assert_eq!(cur["prefs"]["sortMode"], "name-desc");
+        assert_eq!(cur["prefs"]["lastFile"], "D:\\a.png");
+        assert_eq!(cur["prefs"]["slideshowIntervalMs"], 3000);
+        merge_patch(&mut cur, &json!({ "slideshowIntervalMs": 4000 }));
+        assert_eq!(cur["prefs"]["slideshowIntervalMs"], 4000);
+        assert_eq!(cur["prefs"]["sortMode"], "name-desc");
+    }
+
+    #[test]
+    fn default_shape() {
+        let d = default_settings();
+        assert_eq!(d["window"]["width"], 1280);
+        assert_eq!(d["prefs"]["sortMode"], "name-asc");
+        assert_eq!(d["prefs"]["treeRoots"], json!([]));
+    }
+}
