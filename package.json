@@ -1,0 +1,60 @@
+{
+  "name": "potplayer-image-viewer",
+  "productName": "Pot看图",
+  "version": "1.2.0",
+  "description": "仿 PotPlayer 布局的 Windows 图片查看器（Electron 进阶版 · 性能优化 + 资源管理器播放列表面板 + 便携版）",
+  "main": "main.js",
+  "author": "Mazzzor",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "samples": "node scripts/generate-samples.js",
+    "postinstall": "node scripts/ensure-electron.js",
+    "test": "node --test test/core.test.js test/file-service.test.js test/image-meta.test.js",
+    "test:e2e": "electron . --selftest",
+    "test:all": "node --test test/core.test.js test/file-service.test.js test/image-meta.test.js && electron . --selftest",
+    "perf:gen": "node scripts/generate-perf-data.js",
+    "perf:run": "electron . --perf",
+    "perf:compare": "node scripts/perf-compare.js",
+    "test:perf": "electron . --perf",
+    "pack:portable": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "40.10.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.mazzzor.potimageviewer",
+    "productName": "Pot看图",
+    "copyright": "Copyright © 2026 Mazzzor",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "renderer/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "PotImageViewer-Portable-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "PotImageViewer-Portable-${version}.${ext}",
+      "requestExecutionLevel": "user"
+    },
+    "npmRebuild": false
+  }
+}

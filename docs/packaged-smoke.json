@@ -1,0 +1,62 @@
+{
+  "time": "2026-12-27T11:59:48.913Z",
+  "exe": {
+    "path": "dist/PotImageViewer-Portable-1.2.0.exe",
+    "bytes": 94795765,
+    "MB": 90.4,
+    "sha256": "26b675f137e7b0feff6f9504759bed9deb7313fd353c357c829652a3ed4eddd9"
+  },
+  "previousExe": {
+    "path": "dist/PotImageViewer-Portable-1.1.0.exe",
+    "bytes": 94768959,
+    "note": "旧版（未包含 v1.2 目录树面板），保留在本地 dist，不随仓库发布"
+  },
+  "build": {
+    "tool": "electron-builder 26.18.0",
+    "target": "portable (NSIS self-extracting single exe)",
+    "electron": "40.10.2",
+    "arch": "x64",
+    "asar": true,
+    "codeSign": "skipped (no certificate)",
+    "appId": "com.mazzzor.potimageviewer",
+    "author": "Mazzzor"
+  },
+  "smoke": {
+    "isolatedUserData": {
+      "args": [
+        "sample-images/02-竖图-海报.png"
+      ],
+      "result": {
+        "ready": true,
+        "folder": "<project>\\sample-images",
+        "count": 12,
+        "index": 1,
+        "name": "02-竖图-海报.png",
+        "imageState": "ready",
+        "dims": [
+          720,
+          1080
+        ],
+        "sidebarVisible": true,
+        "zoomMode": "fit",
+        "statusZoom": "适应 66%",
+        "stage": [
+          988,
+          710
+        ],
+        "toast": "",
+        "emptyVisible": false,
+        "emptyTitle": "打开图片或文件夹开始浏览",
+        "panelTitle": "播放列表",
+        "treeRootCount": 1,
+        "treeRowCount": 13,
+        "elapsedMs": 4953,
+        "packaged": true,
+        "version": "1.2.0"
+      },
+      "screenshot": "docs/screenshot-packaged.png",
+      "note": "POT_SMOKE_EXIT_MS 自退冒烟：packaged=true、version=1.2.0、panelTitle=播放列表、treeRootCount=1、treeRowCount=13（根目录行 + 12 张图片行）、定位到 02-竖图-海报.png（720×1080，适应 66%），界面渲染正常、settings.json 正确写入。"
+    },
+    "defaultUserData": "默认用户数据目录为 %APPDATA%\\PotImageViewer\\settings.json（包含窗口位置、lastFolder/lastFile、sortMode、treeRoots、hiddenFolders 等）。"
+  }
+}

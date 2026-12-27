@@ -1,0 +1,313 @@
+/* 纯逻辑模块（不依赖 Node / DOM），主进程、渲染进程与单元测试共用 */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.PlayerCore = factory();
+  }
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'jpe', 'jfif', 'png', 'gif', 'bmp', 'webp', 'svg', 'avif', 'ico'];
+  const ZOOM_MIN = 0.02; // 2%
+  const ZOOM_MAX = 64;   // 6400%
+  const SLIDESHOW_MIN_MS = 2000;
+  const SLIDESHOW_MAX_MS = 5000;
+
+  function extOf(name) {
+    const s = String(name == null ? '' : name);
+    const i = s.lastIndexOf('.');
+    if (i <= 0 || i === s.length - 1) return '';
+    return s.slice(i + 1).toLowerCase();
+  }
+
+  function isImageFile(name) {
+    return IMAGE_EXTENSIONS.indexOf(extOf(name)) !== -1;
+  }
+
+  /* 自然排序：数字段按数值比较，大小写不敏感，最后用原始字符串兜底保证确定性 */
+  function naturalCompare(a, b) {
+    const sa = String(a == null ? '' : a);
+    const sb = String(b == null ? '' : b);
+    const ax = sa.toLowerCase();
+    const bx = sb.toLowerCase();
+    let i = 0;
+    let j = 0;
+    while (i < ax.length && j < bx.length) {
+      const ca = ax.charCodeAt(i);
+      const cb = bx.charCodeAt(j);
+      const da = ca >= 48 && ca <= 57;
+      const db = cb >= 48 && cb <= 57;
+      if (da && db) {
+        let i2 = i;
+        while (i2 < ax.length && ax.charCodeAt(i2) >= 48 && ax.charCodeAt(i2) <= 57) i2++;
+        let j2 = j;
+        while (j2 < bx.length && bx.charCodeAt(j2) >= 48 && bx.charCodeAt(j2) <= 57) j2++;
+        const na = ax.slice(i, i2).replace(/^0+(?=\d)/, '');
+        const nb = bx.slice(j, j2).replace(/^0+(?=\d)/, '');
+        // 先比数值长度，再比字典序，避免大数精度丢失
+        if (na.length !== nb.length) return na.length < nb.length ? -1 : 1;
+        if (na !== nb) return na < nb ? -1 : 1;
+        i = i2;
+        j = j2;
+        continue;
+      }
+      if (ca !== cb) return ca < cb ? -1 : 1;
+      i++;
+      j++;
+    }
+    if (i < ax.length) return 1;
+    if (j < bx.length) return -1;
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    return 0;
+  }
+
+  function sortByName(items) {
+    return items.slice().sort(function (x, y) { return naturalCompare(x.name, y.name); });
+  }
+
+  function clamp(v, lo, hi) {
+    return Math.min(hi, Math.max(lo, v));
+  }
+
+  function formatBytes(n) {
+    const v = Number(n);
+    if (!isFinite(v) || v < 0) return '';
+    if (v < 1024) return v + ' B';
+    if (v < 1024 * 1024) return (v / 1024).toFixed(v < 10240 ? 1 : 0) + ' KB';
+    if (v < 1024 * 1024 * 1024) return (v / (1024 * 1024)).toFixed(v < 10 * 1024 * 1024 ? 2 : 1) + ' MB';
+    return (v / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  }
+
+  function normalizeRotation(rotation) {
+    const r = Math.round((Number(rotation) || 0) / 90) * 90;
+    return ((r % 360) + 360) % 360;
+  }
+
+  function rotate(rotation, delta) {
+    return normalizeRotation((Number(rotation) || 0) + (Number(delta) || 0));
+  }
+
+  /* 旋转 90/270 度后，有效宽高互换 */
+  function effectiveSize(width, height, rotation) {
+    const r = normalizeRotation(rotation);
+    return r % 180 === 0 ? { width: width, height: height } : { width: height, height: width };
+  }
+
+  /* 适应窗口的缩放比例（等比，包含旋转后的有效尺寸） */
+  function fitScale(naturalW, naturalH, viewW, viewH, rotation) {
+    if (!(naturalW > 0) || !(naturalH > 0) || !(viewW > 0) || !(viewH > 0)) return 1;
+    const eff = effectiveSize(naturalW, naturalH, rotation || 0);
+    const s = Math.min(viewW / eff.width, viewH / eff.height);
+    return clamp(s, ZOOM_MIN, ZOOM_MAX);
+  }
+
+  function panLimit(effW, effH, scale, viewW, viewH) {
+    return {
+      x: Math.max(0, (effW * scale - viewW) / 2),
+      y: Math.max(0, (effH * scale - viewH) / 2),
+    };
+  }
+
+  function clampPan(panX, panY, effW, effH, scale, viewW, viewH) {
+    const lim = panLimit(effW, effH, scale, viewW, viewH);
+    return { x: clamp(panX, -lim.x, lim.x), y: clamp(panY, -lim.y, lim.y) };
+  }
+
+  /*
+   * 以光标为锚点缩放。
+   * 坐标系：cursorX/cursorY 是相对视口中心的偏移；panX/panY 是图片中心相对视口中心的偏移。
+   * 屏幕坐标 = pan + scale * 图片内坐标，因此保持光标下的点不动：
+   *   newPan = cursor - (cursor - pan) * (newScale / scale)
+   */
+  function zoomAt(state, nextScale, cursorX, cursorY, effW, effH, viewW, viewH) {
+    const scale = clamp(nextScale, ZOOM_MIN, ZOOM_MAX);
+    const ratio = scale / state.scale;
+    let panX = cursorX - (cursorX - state.panX) * ratio;
+    let panY = cursorY - (cursorY - state.panY) * ratio;
+    const p = clampPan(panX, panY, effW, effH, scale, viewW, viewH);
+    return { scale: scale, panX: p.x, panY: p.y };
+  }
+
+  /* 翻页：支持循环与边界夹取 */
+  function nextIndex(index, total, step, wrap) {
+    if (total <= 0) return -1;
+    const st = step == null ? 1 : step;
+    if (wrap === false) return clamp(index + st, 0, total - 1);
+    return (((index + st) % total) + total) % total;
+  }
+
+  /* 进度条：普通模式为 (index+1)/total；幻灯片模式把当前间隔内的进度也算进来 */
+  function progressFraction(params) {
+    const total = params.total || 0;
+    const index = params.index;
+    if (total <= 0 || index < 0) return 0;
+    const ss = params.slideshow;
+    if (ss && ss.active && ss.intervalMs > 0) {
+      const within = clamp(ss.elapsedMs / ss.intervalMs, 0, 1);
+      return clamp((index + within) / total, 0, 1);
+    }
+    return clamp((index + 1) / total, 0, 1);
+  }
+
+  function indexFromProgress(fraction, total) {
+    if (total <= 0) return -1;
+    const f = clamp(fraction, 0, 0.999999);
+    return clamp(Math.floor(f * total), 0, total - 1);
+  }
+
+  function zoomPercent(scale) {
+    return Math.round(scale * 100);
+  }
+
+  const INVALID_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f]/;
+  const RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+  function validateRename(oldName, rawNewName) {
+    const newName = String(rawNewName == null ? '' : rawNewName).trim();
+    if (!newName) return { ok: false, error: '文件名不能为空' };
+    if (newName === oldName) return { ok: false, error: '新名称与原名称相同' };
+    if (newName === '.' || newName === '..') return { ok: false, error: '文件名无效' };
+    if (INVALID_NAME_CHARS.test(newName)) return { ok: false, error: '文件名不能包含 < > : " / \\ | ? *' };
+    if (/[. ]$/.test(newName)) return { ok: false, error: '文件名不能以空格或点结尾' };
+    if (RESERVED_NAMES.test(newName)) return { ok: false, error: '该名称为系统保留名称' };
+    if (newName.length > 200) return { ok: false, error: '文件名过长' };
+    if (!isImageFile(newName)) return { ok: false, error: '新文件名必须保留图片扩展名（如 .png/.jpg）' };
+    return { ok: true, name: newName };
+  }
+
+  function isValidSlideshowInterval(ms) {
+    return typeof ms === 'number' && isFinite(ms) && ms >= SLIDESHOW_MIN_MS && ms <= SLIDESHOW_MAX_MS;
+  }
+
+  /* 渐进加载判定：像素数或文件体积超过阈值时，先显示低清预览再换原图 */
+  const PREVIEW_PIXEL_THRESHOLD = 20000000;   // 2000 万像素
+  const PREVIEW_BYTE_THRESHOLD = 8 * 1024 * 1024; // 8MB
+
+  function needsProgressivePreview(info) {
+    const width = info && info.width > 0 ? info.width : 0;
+    const height = info && info.height > 0 ? info.height : 0;
+    const bytes = info && info.bytes > 0 ? info.bytes : 0;
+    if (width && height) return width * height > PREVIEW_PIXEL_THRESHOLD || bytes > PREVIEW_BYTE_THRESHOLD;
+    return bytes > PREVIEW_BYTE_THRESHOLD;
+  }
+
+  /* 虚拟列表：根据滚动位置计算需要渲染的行区间 [start, end)，单位 = 行（或项） */
+  function virtualWindow(params) {
+    const total = params.total || 0;
+    if (total <= 0) return { start: 0, end: 0 };
+    const rowH = params.rowH > 0 ? params.rowH : 1;
+    const overscan = params.overscan > 0 ? params.overscan : 0;
+    const scrollTop = Math.max(0, params.scrollTop || 0);
+    const viewH = Math.max(0, params.viewH || 0);
+    const start = clamp(Math.floor(scrollTop / rowH) - overscan, 0, total);
+    const end = clamp(Math.ceil((scrollTop + viewH) / rowH) + overscan, 0, total);
+    return { start: start, end: Math.max(start, end) };
+  }
+
+  /* 让第 index 行滚动到可见区域所需的最小 scrollTop 调整 */
+  function scrollTopToShow(params) {
+    const total = params.total || 0;
+    if (total <= 0) return 0;
+    const rowH = params.rowH > 0 ? params.rowH : 1;
+    const viewH = Math.max(rowH, params.viewH || 0);
+    const maxScroll = Math.max(0, total * rowH - viewH);
+    const cur = clamp(params.scrollTop || 0, 0, maxScroll);
+    const rowTop = clamp(params.index, 0, total - 1) * rowH;
+    let next = cur;
+    if (rowTop < cur) next = rowTop;
+    else if (rowTop + rowH > cur + viewH) next = rowTop + rowH - viewH;
+    return clamp(next, 0, maxScroll);
+  }
+
+  /* 播放列表排序模式（名称/时间 × 升/降） */
+  const SORT_MODES = [
+    { id: 'name-asc', label: '名称 ↑' },
+    { id: 'name-desc', label: '名称 ↓' },
+    { id: 'time-desc', label: '时间（新→旧）' },
+    { id: 'time-asc', label: '时间（旧→新）' },
+  ];
+
+  function normalizeSortMode(mode) {
+    for (var i = 0; i < SORT_MODES.length; i++) if (SORT_MODES[i].id === mode) return mode;
+    return 'name-asc';
+  }
+
+  function sortModeLabel(mode) {
+    var id = normalizeSortMode(mode);
+    for (var i = 0; i < SORT_MODES.length; i++) if (SORT_MODES[i].id === id) return SORT_MODES[i].label;
+    return SORT_MODES[0].label;
+  }
+
+  function nextSortMode(mode) {
+    var id = normalizeSortMode(mode);
+    for (var i = 0; i < SORT_MODES.length; i++) {
+      if (SORT_MODES[i].id === id) return SORT_MODES[(i + 1) % SORT_MODES.length].id;
+    }
+    return SORT_MODES[0].id;
+  }
+
+  /* 比较两个条目（{name, mtimeMs}）：名称用自然排序；时间相同/缺失时用名称兜底保证稳定 */
+  function compareBySortMode(a, b, mode) {
+    var id = normalizeSortMode(mode);
+    var na = a && a.name != null ? a.name : '';
+    var nb = b && b.name != null ? b.name : '';
+    var ta = (a && Number.isFinite(a.mtimeMs)) ? a.mtimeMs : 0;
+    var tb = (b && Number.isFinite(b.mtimeMs)) ? b.mtimeMs : 0;
+    var nameCmp = naturalCompare(na, nb);
+    if (id === 'name-asc') return nameCmp;
+    if (id === 'name-desc') return nameCmp === 0 ? 0 : -nameCmp;
+    if (id === 'time-desc') return tb !== ta ? (tb > ta ? 1 : -1) : nameCmp;
+    if (id === 'time-asc') return ta !== tb ? (ta > tb ? 1 : -1) : nameCmp;
+    return nameCmp;
+  }
+
+  function sortByMode(items, mode) {
+    return items.slice().sort(function (x, y) { return compareBySortMode(x, y, mode); });
+  }
+
+  /* 搜索匹配：名称包含关键词（大小写不敏感） */
+  function nameMatches(name, query) {
+    if (!query) return true;
+    return String(name == null ? '' : name).toLowerCase().indexOf(String(query).toLowerCase()) !== -1;
+  }
+
+  return {
+    IMAGE_EXTENSIONS: IMAGE_EXTENSIONS,
+    ZOOM_MIN: ZOOM_MIN,
+    ZOOM_MAX: ZOOM_MAX,
+    SLIDESHOW_MIN_MS: SLIDESHOW_MIN_MS,
+    SLIDESHOW_MAX_MS: SLIDESHOW_MAX_MS,
+    PREVIEW_PIXEL_THRESHOLD: PREVIEW_PIXEL_THRESHOLD,
+    PREVIEW_BYTE_THRESHOLD: PREVIEW_BYTE_THRESHOLD,
+    extOf: extOf,
+    isImageFile: isImageFile,
+    naturalCompare: naturalCompare,
+    sortByName: sortByName,
+    clamp: clamp,
+    formatBytes: formatBytes,
+    normalizeRotation: normalizeRotation,
+    rotate: rotate,
+    effectiveSize: effectiveSize,
+    fitScale: fitScale,
+    panLimit: panLimit,
+    clampPan: clampPan,
+    zoomAt: zoomAt,
+    nextIndex: nextIndex,
+    progressFraction: progressFraction,
+    indexFromProgress: indexFromProgress,
+    zoomPercent: zoomPercent,
+    validateRename: validateRename,
+    isValidSlideshowInterval: isValidSlideshowInterval,
+    needsProgressivePreview: needsProgressivePreview,
+    SORT_MODES: SORT_MODES,
+    normalizeSortMode: normalizeSortMode,
+    sortModeLabel: sortModeLabel,
+    nextSortMode: nextSortMode,
+    compareBySortMode: compareBySortMode,
+    sortByMode: sortByMode,
+    nameMatches: nameMatches,
+    virtualWindow: virtualWindow,
+    scrollTopToShow: scrollTopToShow,
+  };
+});

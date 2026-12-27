@@ -1,0 +1,270 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const core = require('../src/core');
+
+test('isImageFile / extOf 支持常见图片格式并过滤其他文件', () => {
+  for (const name of ['a.jpg', 'b.JPEG', 'c.Png', 'd.gif', 'e.bmp', 'f.webp', 'g.svg', 'h.avif', 'i.ico', 'j.jfif']) {
+    assert.equal(core.isImageFile(name), true, name + ' 应为图片');
+  }
+  for (const name of ['a.txt', 'b.mp4', 'c', '.png', 'note.png.bak', '', null, undefined]) {
+    assert.equal(core.isImageFile(name), false, String(name) + ' 不应为图片');
+  }
+  assert.equal(core.extOf('C:\\dir.with.dots\\file.PNG'), 'png');
+});
+
+test('naturalCompare：数字按数值比较，大小写不敏感', () => {
+  const names = ['10-numbered.png', 'numbered-10.png', 'numbered-2.png', 'IMG_001.png', 'img_2.png', 'a.png', 'B.png', '01.png', '1.png'];
+  const sorted = core.sortByName(names.map((n) => ({ name: n }))).map((x) => x.name);
+  assert.ok(sorted.indexOf('numbered-2.png') < sorted.indexOf('numbered-10.png'), 'numbered-2 应在 numbered-10 前');
+  assert.ok(sorted.indexOf('IMG_001.png') < sorted.indexOf('img_2.png'), '001 数值为 1，应排在 2 前');
+  // 数值：2 < 10 < 100
+  assert.ok(core.naturalCompare('file2', 'file10') < 0);
+  assert.ok(core.naturalCompare('file010', 'file10') === 0 || core.naturalCompare('file010', 'file10') < 0);
+  assert.ok(core.naturalCompare('a1b2', 'a1b10') < 0);
+  // 前导零：01 与 1 数值相等，最后由原始字符串决定，保证稳定
+  assert.equal(core.naturalCompare('01.png', '1.png') < 0, true);
+  // 大小写不敏感且可比较
+  assert.ok(core.naturalCompare('B.png', 'a.png') > 0);
+  assert.equal(core.naturalCompare('same.png', 'same.png'), 0);
+  // 大数不丢精度
+  assert.ok(core.naturalCompare('x9007199254740993', 'x9007199254740992') > 0);
+});
+
+test('sortByName 不修改原数组', () => {
+  const arr = [{ name: 'b' }, { name: 'a' }];
+  const out = core.sortByName(arr);
+  assert.deepEqual(arr.map((x) => x.name), ['b', 'a']);
+  assert.deepEqual(out.map((x) => x.name), ['a', 'b']);
+});
+
+test('rotation 归一化与有效尺寸', () => {
+  assert.equal(core.rotate(0, 90), 90);
+  assert.equal(core.rotate(270, 90), 0);
+  assert.equal(core.rotate(0, -90), 270);
+  assert.equal(core.rotate(90, -180), 270);
+  assert.equal(core.rotate(-90, 0), 270);
+  assert.equal(core.normalizeRotation(360), 0);
+  assert.equal(core.normalizeRotation(450), 90);
+  assert.deepEqual(core.effectiveSize(400, 300, 0), { width: 400, height: 300 });
+  assert.deepEqual(core.effectiveSize(400, 300, 90), { width: 300, height: 400 });
+  assert.deepEqual(core.effectiveSize(400, 300, 180), { width: 400, height: 300 });
+  assert.deepEqual(core.effectiveSize(400, 300, 270), { width: 300, height: 400 });
+});
+
+test('fitScale 适应窗口（含旋转）', () => {
+  // 横图放进 1000x500：min(1000/800=1.25, 500/400=1.25)=1.25
+  assert.equal(core.fitScale(800, 400, 1000, 500, 0), 1.25);
+  // 会放大以填满窗口
+  assert.equal(core.fitScale(400, 200, 800, 400, 0), 2);
+  // 旋转 90 后使用互换尺寸：横图 800x400 旋转后为 400x800
+  assert.ok(Math.abs(core.fitScale(800, 400, 1000, 500, 90) - 0.625) < 1e-9);
+  assert.ok(Math.abs(core.fitScale(800, 400, 500, 1000, 90) - 1.25) < 1e-9);
+  // 未旋转时放进 500x1000：min(500/800, 1000/400) = 0.625
+  assert.ok(Math.abs(core.fitScale(800, 400, 500, 1000, 0) - 0.625) < 1e-9);
+  // 无效输入返回 1
+  assert.equal(core.fitScale(0, 100, 500, 500, 0), 1);
+  assert.equal(core.fitScale(100, 100, 0, 500, 0), 1);
+  // 限制在 ZOOM_MIN..ZOOM_MAX
+  assert.equal(core.fitScale(1, 1, 100000, 100000, 0), core.ZOOM_MAX);
+});
+
+test('clampPan 边界：放大后可平移、缩小后居中', () => {
+  // 图片 2000x1000，scale=1，视口 1000x800：x 限 (2000-1000)/2=500，y 限 max(0,(1000-800)/2)=100
+  assert.deepEqual(core.panLimit(2000, 1000, 1, 1000, 800), { x: 500, y: 100 });
+  assert.deepEqual(core.clampPan(9999, -9999, 2000, 1000, 1, 1000, 800), { x: 500, y: -100 });
+  // 图片比视口小：不允许平移
+  assert.deepEqual(core.clampPan(100, 100, 400, 300, 1, 1000, 800), { x: 0, y: 0 });
+});
+
+test('zoomAt：以光标为锚点缩放且保持光标下的点不动', () => {
+  // 视口 1000x800，图片 2000x1000 scale=1，已向右平移 100
+  const start = { scale: 1, panX: 100, panY: 0 };
+  const cursor = { x: 200, y: 0 }; // 相对视口中心
+  const effW = 2000, effH = 1000, vw = 1000, vh = 800;
+  const pointBefore = (cursor.x - start.panX) / start.scale; // 图片内坐标 100
+  const next = core.zoomAt(start, 2, cursor.x, cursor.y, effW, effH, vw, vh);
+  assert.equal(next.scale, 2);
+  const pointAfter = (cursor.x - next.panX) / next.scale;
+  assert.ok(Math.abs(pointAfter - pointBefore) < 1e-9, '光标下的图片坐标应保持不变');
+  assert.ok(next.panX >= -500 && next.panX <= 500);
+  assert.ok(next.panY >= -100 && next.panY <= 100);
+});
+
+test('zoomAt：缩放上下限 2%~6400%，缩小到居中', () => {
+  const start = { scale: 1, panX: 0, panY: 0 };
+  const tiny = core.zoomAt(start, 0.0001, 300, 200, 2000, 1000, 1000, 800);
+  assert.equal(tiny.scale, core.ZOOM_MIN);
+  assert.equal(tiny.panX, 0);
+  assert.equal(tiny.panY, 0);
+  const huge = core.zoomAt(start, 1000, 100, 100, 2000, 1000, 1000, 800);
+  assert.equal(huge.scale, core.ZOOM_MAX);
+  assert.ok(huge.panX <= Math.max(0, (2000 * 64 - 1000) / 2));
+});
+
+test('nextIndex：循环翻页与边界夹取', () => {
+  assert.equal(core.nextIndex(0, 5, 1, true), 1);
+  assert.equal(core.nextIndex(4, 5, 1, true), 0);
+  assert.equal(core.nextIndex(0, 5, -1, true), 4);
+  assert.equal(core.nextIndex(2, 5, 10, true), 2);
+  assert.equal(core.nextIndex(4, 5, 1, false), 4);
+  assert.equal(core.nextIndex(0, 5, -1, false), 0);
+  assert.equal(core.nextIndex(0, 0, 1, true), -1);
+});
+
+test('progressFraction / indexFromProgress：普通与幻灯片进度', () => {
+  // 普通模式第 2 张 / 共 10 张 -> 0.3
+  assert.ok(Math.abs(core.progressFraction({ index: 1, total: 10, slideshow: { active: false } }) - 0.2) < 1e-9);
+  assert.ok(Math.abs(core.progressFraction({ index: 2, total: 5, slideshow: { active: false } }) - 0.6) < 1e-9);
+  // 幻灯片进行到间隔一半：第 1 张(0-based 0) + 0.5 -> (0.5)/4
+  const f = core.progressFraction({ index: 0, total: 4, slideshow: { active: true, elapsedMs: 1500, intervalMs: 3000 } });
+  assert.ok(Math.abs(f - 0.125) < 1e-9);
+  // 上限 1
+  assert.equal(core.progressFraction({ index: 3, total: 4, slideshow: { active: true, elapsedMs: 9999, intervalMs: 3000 } }), 1);
+  assert.equal(core.progressFraction({ index: -1, total: 0 }), 0);
+  // 反向：点击进度条
+  assert.equal(core.indexFromProgress(0, 10), 0);
+  assert.equal(core.indexFromProgress(0.31, 10), 3);
+  assert.equal(core.indexFromProgress(0.9999, 10), 9);
+  assert.equal(core.indexFromProgress(1, 10), 9);
+  assert.equal(core.indexFromProgress(0.5, 0), -1);
+});
+
+test('validateRename 校验重命名', () => {
+  assert.equal(core.validateRename('a.png', 'b.png').ok, true);
+  assert.equal(core.validateRename('a.png', '  新名字.JPG ').ok, true);
+  assert.equal(core.validateRename('a.png', '').ok, false);
+  assert.equal(core.validateRename('a.png', 'a.png').ok, false);
+  assert.equal(core.validateRename('a.png', 'b.txt').ok, false, '必须保留图片扩展名');
+  assert.equal(core.validateRename('a.png', 'b').ok, false);
+  assert.equal(core.validateRename('a.png', 'a/b.png').ok, false);
+  assert.equal(core.validateRename('a.png', 'a\\b.png').ok, false);
+  assert.equal(core.validateRename('a.png', 'a:b.png').ok, false);
+  assert.equal(core.validateRename('a.png', 'a?.png').ok, false);
+  assert.equal(core.validateRename('a.png', 'CON.png').ok, false);
+  assert.equal(core.validateRename('a.png', 'trail.png ').ok, true, '尾部空格会被 trim');
+  assert.equal(core.validateRename('a.png', 'dot.').ok, false);
+});
+
+test('isValidSlideshowInterval 只接受 2-5 秒', () => {
+  assert.equal(core.isValidSlideshowInterval(2000), true);
+  assert.equal(core.isValidSlideshowInterval(3000), true);
+  assert.equal(core.isValidSlideshowInterval(5000), true);
+  assert.equal(core.isValidSlideshowInterval(1999), false);
+  assert.equal(core.isValidSlideshowInterval(5001), false);
+  assert.equal(core.isValidSlideshowInterval(NaN), false);
+  assert.equal(core.isValidSlideshowInterval('3000'), false);
+});
+
+test('formatBytes 与 zoomPercent', () => {
+  assert.equal(core.formatBytes(512), '512 B');
+  assert.equal(core.formatBytes(2048), '2.0 KB');
+  assert.equal(core.formatBytes(1024 * 1024 * 3), '3.00 MB');
+  assert.equal(core.formatBytes(-1), '');
+  assert.equal(core.zoomPercent(1), 100);
+  assert.equal(core.zoomPercent(0.8333), 83);
+});
+
+test('needsProgressivePreview：仅超大像素或超大体积触发渐进预览', () => {
+  assert.equal(core.needsProgressivePreview({ width: 1920, height: 1080, bytes: 500 * 1024 }), false);
+  assert.equal(core.needsProgressivePreview({ width: 2400, height: 1600, bytes: 800 * 1024 }), false);
+  // 8000x6000 = 4800 万像素 > 2000 万
+  assert.equal(core.needsProgressivePreview({ width: 8000, height: 6000, bytes: 1024 }), true);
+  // 恰好 2000 万像素不触发（严格大于）
+  assert.equal(core.needsProgressivePreview({ width: 5000, height: 4000, bytes: 1024 }), false);
+  // 体积 > 8MB 触发
+  assert.equal(core.needsProgressivePreview({ width: 100, height: 100, bytes: 9 * 1024 * 1024 }), true);
+  // 尺寸未知时只按体积判断
+  assert.equal(core.needsProgressivePreview({ width: 0, height: 0, bytes: 9 * 1024 * 1024 }), true);
+  assert.equal(core.needsProgressivePreview({ width: 0, height: 0, bytes: 1024 }), false);
+  assert.equal(core.needsProgressivePreview(null), false);
+});
+
+test('virtualWindow：按滚动位置计算渲染窗口（含 overscan 与边界）', () => {
+  // 1200 项，行高 31，视口 500，overscan 6
+  const w0 = core.virtualWindow({ total: 1200, scrollTop: 0, viewH: 500, rowH: 31, overscan: 6 });
+  assert.deepEqual(w0, { start: 0, end: 23 }); // ceil(500/31)=17 + 6 = 23
+  const mid = core.virtualWindow({ total: 1200, scrollTop: 310 * 100, viewH: 500, rowH: 31, overscan: 6 });
+  assert.ok(mid.start === 994 && mid.end === 1023, 'mid ' + JSON.stringify(mid));
+  const bottom = core.virtualWindow({ total: 1200, scrollTop: 31 * 1180, viewH: 500, rowH: 31, overscan: 6 });
+  assert.equal(bottom.end, 1200);
+  assert.ok(bottom.start >= 1170);
+  const tiny = core.virtualWindow({ total: 12, scrollTop: 0, viewH: 500, rowH: 31, overscan: 6 });
+  assert.deepEqual(tiny, { start: 0, end: 12 });
+  assert.deepEqual(core.virtualWindow({ total: 0, scrollTop: 0, viewH: 500, rowH: 31, overscan: 6 }), { start: 0, end: 0 });
+  // 渲染数量远小于总数（虚拟滚动保证）
+  assert.ok(bottom.end - bottom.start <= 30);
+});
+
+test('scrollTopToShow：让目标行进入可视区', () => {
+  const base = { total: 1200, rowH: 31, viewH: 500 };
+  // 目标已在可见区：不变
+  assert.equal(core.scrollTopToShow(Object.assign({ index: 2, scrollTop: 0 }, base)), 0);
+  // 目标在下方：滚动到刚好露出
+  const st = core.scrollTopToShow(Object.assign({ index: 100, scrollTop: 0 }, base));
+  assert.equal(st, 31 + 31 * 100 - 500);
+  // 目标在上方：滚动到行顶
+  assert.equal(core.scrollTopToShow(Object.assign({ index: 10, scrollTop: 31 * 50 }, base)), 31 * 10);
+  // 不超过最大滚动
+  const maxScroll = 31 * 1200 - 500;
+  assert.equal(core.scrollTopToShow(Object.assign({ index: 1199, scrollTop: maxScroll }, base)), maxScroll);
+  assert.ok(core.scrollTopToShow(Object.assign({ index: 1199, scrollTop: 0 }, base)) <= maxScroll);
+  assert.equal(core.scrollTopToShow({ total: 0, rowH: 31, viewH: 500, scrollTop: 100, index: 5 }), 0);
+});
+
+test('排序模式：循环 / 标签 / 归一化', () => {
+  assert.deepEqual(core.SORT_MODES.map((m) => m.id), ['name-asc', 'name-desc', 'time-desc', 'time-asc']);
+  assert.equal(core.normalizeSortMode('time-desc'), 'time-desc');
+  assert.equal(core.normalizeSortMode('bogus'), 'name-asc');
+  assert.equal(core.normalizeSortMode(null), 'name-asc');
+  assert.equal(core.sortModeLabel('name-desc'), '名称 ↓');
+  assert.equal(core.sortModeLabel('time-desc'), '时间（新→旧）');
+  assert.equal(core.nextSortMode('name-asc'), 'name-desc');
+  assert.equal(core.nextSortMode('name-desc'), 'time-desc');
+  assert.equal(core.nextSortMode('time-desc'), 'time-asc');
+  assert.equal(core.nextSortMode('time-asc'), 'name-asc');
+  // 走完一整圈回到起点
+  let m = 'name-asc';
+  for (let i = 0; i < 4; i++) m = core.nextSortMode(m);
+  assert.equal(m, 'name-asc');
+});
+
+test('compareBySortMode / sortByMode：名称与时间，自然排序 + 稳定兜底', () => {
+  const items = [
+    { name: 'img10.png', mtimeMs: 100 },
+    { name: 'img2.png', mtimeMs: 300 },
+    { name: 'img1.png', mtimeMs: 200 },
+    { name: 'IMG3.webp', mtimeMs: 200 },
+  ];
+  // 名称升序（自然排序，数值比较）
+  assert.deepEqual(core.sortByMode(items, 'name-asc').map((x) => x.name), ['img1.png', 'img2.png', 'IMG3.webp', 'img10.png']);
+  // 名称降序
+  assert.deepEqual(core.sortByMode(items, 'name-desc').map((x) => x.name), ['img10.png', 'IMG3.webp', 'img2.png', 'img1.png']);
+  // 时间新→旧
+  const td = core.sortByMode(items, 'time-desc');
+  assert.equal(td[0].name, 'img2.png');
+  assert.equal(td[td.length - 1].name, 'img10.png');
+  // 时间相同时用名称兜底（img1 vs IMG3: 'img1.png' < 'IMG3.webp' 自然排序按字符 1 < 3）
+  assert.deepEqual(td.slice(1, 3).map((x) => x.name), ['img1.png', 'IMG3.webp']);
+  // 时间旧→新
+  const ta = core.sortByMode(items, 'time-asc');
+  assert.equal(ta[0].name, 'img10.png');
+  assert.equal(ta[ta.length - 1].name, 'img2.png');
+  // 不修改原数组
+  assert.equal(items[0].name, 'img10.png');
+  // 缺少 mtimeMs 时按 0 处理不报错
+  assert.equal(core.compareBySortMode({ name: 'a' }, { name: 'b' }, 'time-desc') < 0, true);
+  // 无效模式退回名称升序
+  assert.equal(core.compareBySortMode({ name: 'b' }, { name: 'a' }, 'weird'), 1);
+});
+
+test('nameMatches：大小写不敏感的名称包含匹配（用于播放列表搜索）', () => {
+  assert.equal(core.nameMatches('01-日落山景.png', '日落'), true);
+  assert.equal(core.nameMatches('Photo_2024.JPG', 'photo'), true);
+  assert.equal(core.nameMatches('Photo_2024.JPG', '2024'), true);
+  assert.equal(core.nameMatches('Photo_2024.JPG', 'xyz'), false);
+  assert.equal(core.nameMatches('anything.png', ''), true);
+  assert.equal(core.nameMatches(null, 'a'), false);
+  assert.equal(core.nameMatches(null, ''), true);
+});

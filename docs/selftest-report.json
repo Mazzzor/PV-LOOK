@@ -1,0 +1,344 @@
+{
+  "time": "2026-12-27T10:46:36.790Z",
+  "electron": "40.10.2",
+  "chrome": "144.0.7559.236",
+  "node": "24.15.0",
+  "platform": "win32",
+  "sampleDir": "<project>\\sample-images",
+  "sampleCount": 12,
+  "expectedOrder": [
+    "01-日落山景.png",
+    "02-竖图-海报.png",
+    "03 带 空格 的图片.png",
+    "04-bitmap-位图.bmp",
+    "05-vector-矢量图.svg",
+    "06-tiny.gif",
+    "07-tiny.jpg",
+    "08-tiny.webp",
+    "large-2400x1600.png",
+    "numbered-2.png",
+    "numbered-10.png",
+    "wide-1920x500.png"
+  ],
+  "total": 18,
+  "passed": 18,
+  "failed": 0,
+  "consoleErrors": [],
+  "results": [
+    {
+      "name": "app_ready",
+      "pass": true,
+      "ms": 4,
+      "detail": {
+        "title": "Pot 看图",
+        "viewport": "988x710"
+      }
+    },
+    {
+      "name": "open_folder",
+      "pass": true,
+      "ms": 39,
+      "detail": {
+        "count": 12,
+        "expected": 12,
+        "first": "01-日落山景.png",
+        "stage": "988x710",
+        "fitScale": 0.7719
+      }
+    },
+    {
+      "name": "all_formats_load",
+      "pass": true,
+      "ms": 176,
+      "detail": [
+        {
+          "name": "01-日落山景.png",
+          "ok": true,
+          "dims": "1280x720"
+        },
+        {
+          "name": "02-竖图-海报.png",
+          "ok": true,
+          "dims": "720x1080"
+        },
+        {
+          "name": "03 带 空格 的图片.png",
+          "ok": true,
+          "dims": "800x600"
+        },
+        {
+          "name": "04-bitmap-位图.bmp",
+          "ok": true,
+          "dims": "480x320"
+        },
+        {
+          "name": "05-vector-矢量图.svg",
+          "ok": true,
+          "dims": "640x480"
+        },
+        {
+          "name": "06-tiny.gif",
+          "ok": true,
+          "dims": "1x1"
+        },
+        {
+          "name": "07-tiny.jpg",
+          "ok": true,
+          "dims": "1x1"
+        },
+        {
+          "name": "08-tiny.webp",
+          "ok": true,
+          "dims": "1x1"
+        },
+        {
+          "name": "large-2400x1600.png",
+          "ok": true,
+          "dims": "2400x1600"
+        },
+        {
+          "name": "numbered-2.png",
+          "ok": true,
+          "dims": "480x360"
+        },
+        {
+          "name": "numbered-10.png",
+          "ok": true,
+          "dims": "480x360"
+        },
+        {
+          "name": "wide-1920x500.png",
+          "ok": true,
+          "dims": "1920x500"
+        }
+      ]
+    },
+    {
+      "name": "navigation",
+      "pass": true,
+      "ms": 171,
+      "detail": {
+        "commands": [
+          "next",
+          "prev",
+          "first",
+          "last"
+        ],
+        "keys": [
+          "ArrowLeft",
+          "ArrowRight",
+          "PageUp",
+          "PageDown",
+          "Home",
+          "End"
+        ],
+        "playlistClick": 3
+      }
+    },
+    {
+      "name": "zoom_and_pan",
+      "pass": true,
+      "ms": 239,
+      "detail": {
+        "fitScale": 0.4117,
+        "fitLabel": "适应 41%",
+        "zoomIn2x": 1.5625,
+        "wheelUp": 1.871,
+        "panLimit": {
+          "x": 1381,
+          "y": 895
+        },
+        "panClamp": true
+      }
+    },
+    {
+      "name": "rotate",
+      "pass": true,
+      "ms": 26,
+      "detail": {
+        "fit0": 0.7719,
+        "fit90": 0.5547,
+        "keys": [
+          "r",
+          "R"
+        ]
+      }
+    },
+    {
+      "name": "tree_explorer_panel",
+      "pass": true,
+      "ms": 2234,
+      "detail": {
+        "panel": "播放列表",
+        "roots": 2,
+        "search": [
+          "pic",
+          "b1(auto-load)",
+          "none"
+        ],
+        "sortModes": 4,
+        "removeRoot": "fallback",
+        "readd": "ok"
+      }
+    },
+    {
+      "name": "grid_view",
+      "pass": true,
+      "ms": 409,
+      "detail": {
+        "cells": 12,
+        "thumbsLoaded": 12,
+        "thumbSizes": [
+          "320x180",
+          "320x480",
+          "320x240",
+          "320x214",
+          "320x240",
+          "320x320",
+          "320x320",
+          "320x320",
+          "320x214",
+          "320x240",
+          "320x240",
+          "320x84"
+        ]
+      }
+    },
+    {
+      "name": "sidebar_toggle",
+      "pass": true,
+      "ms": 429,
+      "detail": {
+        "stageWide": "988 -> 1280 -> 988",
+        "refitScale": 0.9861
+      }
+    },
+    {
+      "name": "slideshow",
+      "pass": true,
+      "ms": 9365,
+      "detail": {
+        "autoAdvance": true,
+        "pauseResume": true,
+        "gridPauses": true,
+        "seekIndex": 9
+      }
+    },
+    {
+      "name": "rename",
+      "pass": true,
+      "ms": 343,
+      "detail": {
+        "from": "01-日落山景.png",
+        "to": "renamed-测试.png",
+        "newIndex": 10,
+        "restored": true
+      }
+    },
+    {
+      "name": "delete_to_recycle_bin",
+      "pass": true,
+      "ms": 755,
+      "detail": {
+        "trashed": "to-delete.png",
+        "cancelKept": true,
+        "emptyAfterLast": true
+      }
+    },
+    {
+      "name": "error_and_empty_states",
+      "pass": true,
+      "ms": 212,
+      "detail": {
+        "corrupt": true,
+        "emptyFolder": true,
+        "openByFile": "05-vector-矢量图.svg"
+      }
+    },
+    {
+      "name": "stability_and_cache",
+      "pass": true,
+      "ms": 262,
+      "detail": {
+        "raceDiscarded": true,
+        "corruptThenGood": true,
+        "longPathLen": 261,
+        "cache": {
+          "thumbs": 0,
+          "blobMB": 2.03
+        }
+      }
+    },
+    {
+      "name": "menus_and_dialogs",
+      "pass": true,
+      "ms": 741,
+      "detail": {
+        "menus": [
+          "file",
+          "view",
+          "play",
+          "help"
+        ],
+        "shortcutRows": 27,
+        "alwaysOnTop": true
+      }
+    },
+    {
+      "name": "fullscreen",
+      "pass": true,
+      "ms": 1638,
+      "detail": {
+        "dblclick": true,
+        "escExit": true,
+        "f11Toggle": true
+      }
+    },
+    {
+      "name": "settings_persistence",
+      "pass": true,
+      "ms": 142,
+      "detail": {
+        "settingsPath": "<project>\\test\\.selftest-userdata\\settings.json",
+        "prefs": {
+          "lastFolder": "<project>\\sample-images",
+          "lastFile": "<project>\\sample-images\\01-日落山景.png",
+          "slideshowIntervalMs": 3000,
+          "sidebarVisible": true,
+          "wheelMode": "zoom",
+          "sortMode": "name-asc",
+          "treeRoots": [
+            "<project>\\test\\.selftest-tmp",
+            "<project>\\sample-images",
+            "<project>\\sample-images-corrupt"
+          ],
+          "hiddenFolders": []
+        },
+        "window": {
+          "x": 640,
+          "y": 286,
+          "width": 1280,
+          "height": 820,
+          "maximized": false
+        }
+      }
+    },
+    {
+      "name": "screenshots",
+      "pass": true,
+      "ms": 1736,
+      "detail": {
+        "main": {
+          "file": "docs/screenshot-main.png",
+          "size": "1280x820",
+          "kb": 198
+        },
+        "grid": {
+          "file": "docs/screenshot-grid.png",
+          "size": "1280x820",
+          "kb": 275
+        }
+      }
+    }
+  ]
+}
