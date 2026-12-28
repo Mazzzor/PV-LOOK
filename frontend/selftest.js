@@ -464,7 +464,7 @@
       s = await snap();
       assert(s.subtitleCueCount >= 1 && s.subtitleLabel.indexOf('内嵌') !== -1, 'embedded loaded ' + JSON.stringify({ label: s.subtitleLabel, cues: s.subtitleCueCount }));
       pot().videoSeek(0.5);
-      await sleep(200);
+      await waitUntil(async () => { const x = await snap(); return x.subtitleVisible === true && x.subtitleText.indexOf('内嵌字幕') !== -1; }, 9000, 'embedded cue visible after seek');
       s = await snap();
       assert(s.subtitleVisible === true && s.subtitleText.indexOf('内嵌字幕') !== -1, 'embedded cue visible ' + JSON.stringify(s.subtitleText));
       /* 转封装产物有缓存：切走再回来应很快（cached 命中） */
@@ -1070,6 +1070,29 @@
       s = await snap();
       assert(!s.modalVisible, 'about closed');
       return { ok: true };
+    });
+
+    await step('window_top_edge_gap', async () => {
+      if (!api.windowProbe || !api.windowMoveToTop) return { skipped: true, reason: 'no window api' };
+      const before = await api.windowProbe();
+      assert(before && before.ok === true, 'probe before ' + JSON.stringify(before));
+      assert(before.borderPx > 0, 'border px ' + before.borderPx);
+      /* 把窗口外框顶边放到屏幕上边缘下方 2px（模拟贴顶拖动后的位置） */
+      const moved = await api.windowMoveToTop(2);
+      assert(moved && moved.ok === true, 'move to top ' + JSON.stringify(moved));
+      await sleep(260);
+      const p = await api.windowProbe();
+      assert(p.ok === true && p.maximized === false && p.fullscreen === false, 'probe after ' + JSON.stringify(p));
+      assert(Math.abs(p.outerY - (p.monitorTop - p.borderPx)) <= 1, 'outerY compensated ' + JSON.stringify({ outerY: p.outerY, monitorTop: p.monitorTop, border: p.borderPx }));
+      assert(Math.abs(p.visibleTopGap) <= 1, 'visible top gap should be ~0, got ' + JSON.stringify({ vgap: p.visibleTopGap, outerY: p.outerY, monitorTop: p.monitorTop, border: p.borderPx }));
+      /* 远离顶部时不干预 */
+      const far = await api.windowMoveTo(p.monitorLeft + 120, p.monitorTop + 160);
+      assert(far && far.ok === true, 'move far');
+      await sleep(240);
+      const q = await api.windowProbe();
+      assert(Math.abs(q.outerY - (q.monitorTop + 160)) <= 1, 'far position kept ' + JSON.stringify({ outerY: q.outerY, want: q.monitorTop + 160 }));
+      assert(q.visibleTopGap >= 100, 'far position untouched ' + JSON.stringify({ vgap: q.visibleTopGap, outerY: q.outerY }));
+      return { borderPx: p.borderPx, vgapAfterSnap: p.visibleTopGap, vgapFar: q.visibleTopGap };
     });
 
     await step('settings_persistence', async () => {

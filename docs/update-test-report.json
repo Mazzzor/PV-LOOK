@@ -1,0 +1,227 @@
+{
+  "time": "2026-12-28T13:00:54.007Z",
+  "exe": "<project>\\dist\\PVLOOK-Portable-2.3.0.exe",
+  "ok": true,
+  "total": 9,
+  "passed": 9,
+  "phases": [
+    {
+      "phase": "ui_flow",
+      "scenario": "new",
+      "ok": true,
+      "ms": 3279,
+      "exitCode": 0,
+      "checks": [
+        "status_update",
+        "title_new_version",
+        "notes_shown",
+        "asset_info",
+        "buttons_offer",
+        "progress_mid",
+        "cancelled_state",
+        "downloaded_ok",
+        "apply_prompt"
+      ],
+      "detail": {
+        "bytes": 3145728,
+        "checks": [
+          "status_update",
+          "title_new_version",
+          "notes_shown",
+          "asset_info",
+          "buttons_offer",
+          "progress_mid",
+          "cancelled_state",
+          "downloaded_ok",
+          "apply_prompt"
+        ],
+        "file": "<localappdata>\\PVLOOK\\update\\PVLOOK-Portable-9.9.9.exe",
+        "ok": true,
+        "phase": "ui_flow",
+        "sha256": "",
+        "total": 3145728
+      }
+    },
+    {
+      "phase": "bad_digest",
+      "scenario": "badsha",
+      "ok": true,
+      "ms": 3017,
+      "exitCode": 0,
+      "checks": [
+        "status_update",
+        "verify_failed",
+        "retry_buttons"
+      ],
+      "detail": {
+        "checks": [
+          "status_update",
+          "verify_failed",
+          "retry_buttons"
+        ],
+        "error": "校验失败：下载文件的 SHA256 与 Release 不一致（期望 000000000000…，实际 bfe74807c87a…），已放弃替换",
+        "ok": true,
+        "phase": "bad_digest"
+      }
+    },
+    {
+      "phase": "latest",
+      "scenario": "same",
+      "ok": true,
+      "ms": 1525,
+      "exitCode": 0,
+      "checks": [
+        "phase_latest",
+        "text_is_latest",
+        "status_flag"
+      ],
+      "detail": {
+        "checks": [
+          "phase_latest",
+          "text_is_latest",
+          "status_flag"
+        ],
+        "latest": "2.3.0",
+        "ok": true,
+        "phase": "latest",
+        "status": "latest"
+      }
+    },
+    {
+      "phase": "older",
+      "scenario": "older",
+      "ok": true,
+      "ms": 1402,
+      "exitCode": 0,
+      "checks": [
+        "phase_latest",
+        "text_is_latest",
+        "status_flag"
+      ],
+      "detail": {
+        "checks": [
+          "phase_latest",
+          "text_is_latest",
+          "status_flag"
+        ],
+        "latest": "2.0.0",
+        "ok": true,
+        "phase": "older",
+        "status": "ahead"
+      }
+    },
+    {
+      "phase": "prerelease",
+      "scenario": "prerelease",
+      "ok": true,
+      "ms": 2807,
+      "exitCode": 0,
+      "checks": [
+        "picks_stable",
+        "asset_selected"
+      ],
+      "detail": {
+        "asset": {
+          "digest": "sha256:bfe74807c87a64433433238baa29cb800d0e4b5f3b8c96037ab15b620e9633c5",
+          "name": "PVLOOK-Portable-9.9.8.exe",
+          "size": 3145728,
+          "url": "http://127.0.0.1:10493/scenario/prerelease/assets/PVLOOK-Portable-9.9.8.exe"
+        },
+        "checks": [
+          "picks_stable",
+          "asset_selected"
+        ],
+        "latest": "9.9.8",
+        "ok": true,
+        "phase": "prerelease"
+      }
+    },
+    {
+      "phase": "net_fail",
+      "scenario": "fail500",
+      "ok": true,
+      "ms": 4034,
+      "exitCode": 0,
+      "checks": [
+        "error_modal",
+        "retry_button"
+      ],
+      "detail": {
+        "checks": [
+          "error_modal",
+          "retry_button"
+        ],
+        "error": "无法连接 GitHub 检查更新（已尝试 9 条网络路由）。可在「帮助 → 更新代理设置」中配置代理（如 socks5h://127.0.0.1:10808），或前往 Release 页面手动查看。",
+        "ok": true,
+        "phase": "net_fail"
+      }
+    },
+    {
+      "phase": "startup_silent",
+      "scenario": "new",
+      "ok": true,
+      "ms": 2273,
+      "exitCode": 0,
+      "checks": [
+        "toast_shown",
+        "menu_badge",
+        "no_modal"
+      ],
+      "detail": {
+        "checks": [
+          "toast_shown",
+          "menu_badge",
+          "no_modal"
+        ],
+        "latest": "9.9.9",
+        "ok": true,
+        "phase": "startup_silent"
+      }
+    },
+    {
+      "phase": "replace",
+      "scenario": "real",
+      "ok": true,
+      "ms": 1672,
+      "exitCode": 0,
+      "checks": [
+        "apply_ok",
+        "apply_sync"
+      ],
+      "detail": {
+        "bytes": 8207,
+        "checks": [
+          "apply_ok",
+          "apply_sync"
+        ],
+        "log": "",
+        "mode": "sync",
+        "newFile": "<temp>\\pvupd-replace-Yf3Enl\\new.exe",
+        "ok": true,
+        "phase": "replace",
+        "script": "",
+        "target": "<temp>\\pvupd-replace-Yf3Enl\\PVLOOK.exe"
+      }
+    },
+    {
+      "phase": "replace_fail",
+      "scenario": "real",
+      "ok": true,
+      "ms": 1645,
+      "exitCode": 0,
+      "checks": [
+        "apply_denied"
+      ],
+      "detail": {
+        "checks": [
+          "apply_denied"
+        ],
+        "code": "EACCES",
+        "dir": "Q:\\no-such-dir",
+        "error": "无法写入程序所在目录（可能位于只读位置或需要管理员权限）。请使用「打开所在文件夹」手动替换，或前往 Release 页面下载新版后手动覆盖。",
+        "ok": true,
+        "phase": "replace_fail"
+      }
+    }
+  ]
+}

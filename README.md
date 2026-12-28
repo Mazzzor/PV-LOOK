@@ -1,9 +1,19 @@
-# PV LOOK v2.2.4 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v2.3.0 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题、PotPlayer 风格布局（顶部标题/菜单栏 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条 + 状态栏）的本地图片、视频与音频查看器。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 ffmpeg 9.0.2 静态解码器（zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
+
+**v2.3.0 更新（在线更新 + 贴顶缝隙修复）**：
+- **在线更新（半自动）**：
+  - 启动后延迟 2.5 秒后台静默检查 GitHub Release（`https://api.github.com/repos/Mazzzor/PV-LOOK/releases/latest`，失败回退 releases 列表取最新正式版，忽略 draft/prerelease）；**有新版本才提示**：右下角非模态提示条「发现新版本 vX · 点击查看」+ 帮助菜单红点；无新版/检查失败一律静默，不打扰、不弹窗。
+  - 「帮助 → 检查更新…」手动检查：已是最新 → 提示当前版本与检查时间；发现新版 → 弹窗显示新版本号、发布时间、附件名/大小、完整更新说明；失败 → 显示原因 + 「重试」。
+  - 弹窗按钮：**下载更新** / 前往 Release 页 / 稍后。下载显示实时进度（已下载字节 / 总大小 / 百分比）且**可取消**；完成后按 Release 附件的 `sha256:` digest 校验（无 digest 时校验大小），**校验失败绝不替换**并提示重试。
+  - 校验通过后点「立即重启更新」：程序把自身改名为 `*.old` 备份 → 复制新 exe 到原路径 → 启动新版并退出（改名失败时回退到独立 PowerShell 脚本：等待本进程退出后替换再启动）；目录不可写时给出清晰提示并提供「打开所在文件夹」「前往 Release 页」手动替换。
+- **更新代理设置**（「帮助 → 更新代理设置…」）：`自动`（依次尝试 环境变量 HTTPS_PROXY/ALL_PROXY → Windows 系统代理 → 直连 → 本地常见代理 10808/7890/1080/7897/10809/1087）/ `直连` / `自定义`（如 `socks5h://127.0.0.1:10808`、`http://127.0.0.1:7890`），保存在 `settings.json` 的 `updateProxy`；网络层用系统自带 `curl.exe --ssl-no-revoke`（规避离线 CRL 吊销检查失败），支持超时、多路由重试与取消，并记住上次成功的路由优先复用。
+- **修复窗口化贴顶缝隙**：无边框窗口（`decorations:false` + `shadow:true`）在 Windows 上仍保留不可见 resize/阴影边框，拖到屏幕顶部时菜单栏上方露出几像素缝隙。现在在窗口移动时检测：若窗口顶部落在屏幕上边缘 ±2×边框范围内，则把窗口外框上移 `SM_CYSIZEFRAME + SM_CXPADDEDBORDER`（按 DPI 缩放，本机 7px）让不可见边框藏到屏幕外，菜单栏真正贴住上沿；最大化/全屏不干预，远离顶部时不改动用户位置，常规拖动/缩放/记忆位置不受影响（补偿后的位置照常持久化并在启动时重新应用）。
+- 测试：Rust 单元 **48/48**（新增 `snap_top_y` 几何用例、`sha256`/semver/release 选择/代理候选/文件名清洗用例）、前端逻辑 **27/27**、隐藏 e2e **25/25**（新增 `window_top_edge_gap`：贴顶后 `visibleTopGap ≈ 0`、外框 = 屏幕顶 − 边框；远离顶部不干预）、新增 **`npm run test:update`**（本地 mock GitHub API + 限速假附件）9/9：检测到新版、相同/更旧/预发布忽略、弹窗内容与按钮、下载进度、取消下载、SHA256 校验失败不替换、启动静默提示条+菜单红点且不弹窗、替换脚本演练（临时目录假 exe，校验目标内容/备份清理/日志）、目录不可写拒绝；真实 GitHub API 检查亦通过（发布后另测 v2.2.4 视角能检测到 v2.3.0）。
 
 **v2.2.4 更新（修复：记住上次关闭时的音量/静音）**：
 - **根因（两处）**：① Rust 侧 `settings.rs` 的白名单 `sanitize()` 只放行 lastFolder/lastFile/slideshowIntervalMs/sidebarVisible/wheelMode/sortMode/treeRoots/hiddenFolders，`merge_patch` 与 `load` 都会重新 sanitize → `videoVolume`/`videoMuted`（以及 `videoSpeed`/字幕设置/`videoPositions` 续播位置）在写盘和读盘时被静默丢弃，音量从未真正持久化；② 前端 `savePrefs` 有 200ms 防抖，且自定义关闭按钮 `api.quit()` 只调用了后端 `flush_settings`，没有先把前端 pendingPatch 发出去（`beforeunload` 里的异步 `flushPrefs` 在 WebView 销毁时不可靠）→ 改完音量立刻关窗也会丢。
@@ -22,7 +32,7 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
   - 音频：源为 AAC/MP3 时 `-c:a copy` 直接复用（不重编码），其它源转 AAC 160k；`-map 0:v:0 -map 0:a:0?` 只取首视频+首音频；`-stats_period 0.2` + 前端 60ms 轮询更快感知首片段。
   - 实测硬件解码（`-hwaccel cuda/d3d11va`）反而更慢（2.9s vs 2.0s），未采用。
 - **实测（同一 88 秒 720p30 HEVC hvc1 样片、同机）**：v2.2.1 首次出画面约 **5.76 秒**（探测 131ms + 完整转码 5.50–5.63s + 附加）→ v2.2.2 **0.47 秒**（应用内实测 466–473ms，打包 exe 698ms）→ **约 12×**；完整转码 5.50s → **2.11s（2.6×）**（应用内“加载→缓存写完”2.41s）；缓存重开 0.22s。CPU 回退路径 6.79s → 4.43s（1.53×）。画质 SSIM：nvenc 0.997 vs 基线 0.997；libx264 0.993 vs 基线 0.994。详见 [`docs/perf-report.md`](docs/perf-report.md)。
-- 测试：Rust 单元 **41/41**、前端逻辑 **27/27**、隐藏 e2e **23/23**（新增 `hevc_88s_stream_bench`：冷转码首帧 ≤1.5s 且 streaming=true、边转边播中播放/暂停/seek/非黑帧、完成后 40s 原生 seek、缓存重开 ≤800ms），性能基准检查 **12/12**（新增 `hevc_stream_fast_start`），全部在 release 与打包后的 `PVLOOK-Portable-2.2.4.exe` 上通过。
+- 测试：Rust 单元 **41/41**、前端逻辑 **27/27**、隐藏 e2e **23/23**（新增 `hevc_88s_stream_bench`：冷转码首帧 ≤1.5s 且 streaming=true、边转边播中播放/暂停/seek/非黑帧、完成后 40s 原生 seek、缓存重开 ≤800ms），性能基准检查 **12/12**（新增 `hevc_stream_fast_start`），全部在 release 与打包后的 `PVLOOK-Portable-2.2.2.exe` 上通过。
 
 **v2.2.1 更新（修复 HEVC/H.265 MP4 黑屏）**：
 - **根因**：`.mp4/.mov` 扩展名此前被一律当作可直连交给 WebView2 `<video>`；但 WebView2 对 HEVC（hvc1/hev1）往往**能解析容器（loadedmetadata 正常触发）却解不出画面**——`videoWidth/videoHeight` 为 0、不触发 error 事件，音频照常播放 → 用户看到“有声黑屏”，也不会触发原有的 error 回退。
@@ -34,7 +44,7 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 - 实测（v2.2.0 → v2.2.1）：exe 38,720,000 → **38,727,168 字节（36.93 MB，+7 KB）**；HEVC 3 秒 720p 样片转码首次约 0.55–0.58 秒、缓存重开约 0.1 秒；启动/开目录/切图/视频/音频指标无回退。
 
 **v2.2.0 更新（改名 PV LOOK + 音频支持）**：
-- **改名 PV LOOK**：窗口标题 / 关于 / 快捷键说明 / 状态栏 / 页面标题 / 品牌标识 / 应用标识（`com.mazzzor.pvlook`）/ 便携 exe 文件名（`PVLOOK-Portable-2.2.4.exe`）全部切换为 PV LOOK；设置目录 `%APPDATA%\PVLOOK`（首次启动自动读取旧 `%APPDATA%\PotImageViewer\settings.json` 迁移），解码器与转码缓存目录 `%LOCALAPPDATA%\PVLOOK\`。
+- **改名 PV LOOK**：窗口标题 / 关于 / 快捷键说明 / 状态栏 / 页面标题 / 品牌标识 / 应用标识（`com.mazzzor.pvlook`）/ 便携 exe 文件名（`PVLOOK-Portable-2.2.0.exe`）全部切换为 PV LOOK；设置目录 `%APPDATA%\PVLOOK`（首次启动自动读取旧 `%APPDATA%\PotImageViewer\settings.json` 迁移），解码器与转码缓存目录 `%LOCALAPPDATA%\PVLOOK\`。
 - **音频与图片、视频同一列表混排**：打开文件夹时图片 / 视频 / 音频一起按自然顺序列出；播放列表与目录树用彩色音符图标区分音频；点击即播，上下切换、连续播放/播完自动下一项、搜索、排序、重命名、回收站全部生效。
 - **音频格式**：
   - 原生直连（WebView2 直接播放，零转码）：**mp3、flac、wav、m4a、ogg、oga、opus、weba**；直连失败时自动回退内置解码。
@@ -42,29 +52,29 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 - **PotPlayer 风格播放体验（音频）**：播放/暂停（空格/点击封面）、进度条拖动 seek + 缓冲条 + 时间、音量/静音（滚轮/M）、0.5×–2× 倍速（`[` / `]`）、循环/播完自动下一首、续播记忆（>3 秒自动恢复）、主画面区**封面 + 标题/歌手/专辑**卡片（mp3 ID3v2 内嵌封面、flac PICTURE）、状态栏显示 `音频 MP3 · 192 kbps · 44.1 kHz · 单声道 · 0:06 · 直连/转码`。
 - **元数据读取（纯 Rust，零编解码开销）**：mp3 ID3v2.2/2.3/2.4（标题/歌手/专辑/APIC 封面，UTF-16/UTF-8/GBK 兼容）+ 首帧 MPEG 头（码率/采样率/声道）；flac STREAMINFO + VORBIS_COMMENT + PICTURE；wav fmt/data；其余格式回退文件名。
 - 实测（详见 [`docs/perf-report.md`](docs/perf-report.md)）：音频 mp3 直连首播 **17ms**、wma 转码首次 **354ms**、缓存命中 **86ms**；exe **36.93 MB（38,720,000 字节）**，仅比 v2.1.0 大 29 KB；启动/开目录/切图/视频等指标与 v2.1.0 持平无回退。
-- 测试：Rust 单元 **40/40**（v2.2.1 新增 codec_sniff 4 项）、前端逻辑 **27/27**、隐藏窗口端到端 **22/22**（新增 hevc_mp4_transcode）、性能基准检查 **11/11**，全部在 release 与打包后的 `PVLOOK-Portable-2.2.4.exe` 上通过。
+- 测试：Rust 单元 **40/40**（v2.2.1 新增 codec_sniff 4 项）、前端逻辑 **27/27**、隐藏窗口端到端 **22/22**（新增 hevc_mp4_transcode）、性能基准检查 **11/11**，全部在 release 与打包后的 `PVLOOK-Portable-2.2.1.exe` 上通过。
 
 **v2.1.0 更新（视频）**：图片视频混排；PotPlayer 风格播放（暂停/seek/音量/倍速/续播/自动下一个）；内置 ffmpeg 9.0.2（zstd 内嵌、懒解压）：直连 mp4/m4v/webm/mov/ogv，mkv/flv/ts 等 `-c copy` 转封装，avi/flv1/wmv/hevc 等转码 H.264/AAC（优先 nvenc→qsv→amf，回退 libx264）；外挂 srt/ass/ssa/vtt 与 mkv 内嵌字幕轨；转封装/转码缓存。
 
 **v2.0.0 更新（Tauri 2 重写）**：便携版从 117.48 MB（Electron）降到 3.63 MB、单文件免解压；功能与界面完整对齐 v1.3.0（播放列表树、长列表滚动定位修复、虚拟滚动、网格、幻灯片、重命名/回收站、快捷键、设置持久化）。v1.3.0（Electron）保留在 tag `v1.3.0` 与对应 Release 可回退。
 
-> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.2.4.exe` 直接查看界面。
+> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.3.0.exe` 直接查看界面。
 
 ---
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-2.2.4.exe`（单文件，**38,754,816 字节 = 36.96 MB**，sha256 `cafa243da0656c813f53f8dbe25bc1dc9e5290647bfc17d0c60f8d02efe425e0`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-2.3.0.exe`（单文件，**38,845,440 字节 = 37.05 MB**，sha256 `e820575c6bd0e51c5729acd2f31797de3b14ebe3785c091bf53544348331b16e`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
 - **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除）。
 - **命令行传路径**（图片、视频、音频、文件夹均可）：
   ```bat
-  PVLOOK-Portable-2.2.4.exe "D:\pics\photo.png"
-  PVLOOK-Portable-2.2.4.exe "D:\videos\movie.mkv"
-  PVLOOK-Portable-2.2.4.exe "D:\music\song.flac"
-  PVLOOK-Portable-2.2.4.exe "D:\pics"
+  PVLOOK-Portable-2.3.0.exe "D:\pics\photo.png"
+  PVLOOK-Portable-2.3.0.exe "D:\videos\movie.mkv"
+  PVLOOK-Portable-2.3.0.exe "D:\music\song.flac"
+  PVLOOK-Portable-2.3.0.exe "D:\pics"
   ```
 - **重新打包**：
   ```bash
@@ -73,7 +83,7 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
   ```
   需要 Rust 工具链（rustc/cargo，本机实测 1.100.1）与 Tauri 2 依赖。Windows 上建议设置较短的 `CARGO_TARGET_DIR`（如 `C:\cargo-target\pv-look`）避免长路径链接失败；默认使用 `src-tauri/target`（在 `<project>` 这类短路径下可直接使用）。未提供 `vendor/ffmpeg/ffmpeg.exe` 时仍可构建，但视频/音频解码功能不可用（构建脚本会给出警告）。
 - **体积说明**：v2.0.0 为 3.63 MB；v2.1.0 起内嵌 ffmpeg 9.0.2 essentials 静态构建（105.4 MB，zstd 压缩后 34.4 MB）→ 36.93 MB。代价：启动相对 v2.0.0 慢约 10–13%（见 `docs/perf-report.md`）。
-- **打包后实测**（`docs/packaged-smoke.json` + 打包 exe 上完整 e2e 21/21）：传目录启动 `ready=true`、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`、`count=12`、首图 1280×720；视频与音频混排/播放/转封装/转码/字幕全部通过；自动退出无残留进程。
+- **打包后实测**（`docs/packaged-smoke.json`；打包 exe 上完整 e2e 25/25、音量持久化 4/4、在线更新自测 9/9）：传目录启动 `ready=true`、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`、`count=12`、首图 1280×720；视频/音频混排与转码、字幕、贴顶缝隙补偿全部通过；自动退出无残留进程。
 
 ---
 
@@ -86,7 +96,7 @@ cd <project>
 npm run fetch:ffmpeg                                # 获取内嵌解码器（vendor/ffmpeg 已存在时跳过）
 cargo build --manifest-path src-tauri/Cargo.toml --release
 # 产物：src-tauri/target/release/pv-look.exe（或 $CARGO_TARGET_DIR/release/pv-look.exe）
-./dist/PVLOOK-Portable-2.2.4.exe "D:\pics\photo.png"
+./dist/PVLOOK-Portable-2.3.0.exe "D:\pics\photo.png"
 ```
 
 环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）。
@@ -111,7 +121,8 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
 | 文件操作 | `Delete` 先确认再移入 Windows 回收站（图片/视频/音频均可）；`F2` 重命名（保留图片/视频/音频扩展名均可，校验非法字符/保留名/重名） |
 | 播放列表面板 | 标题「播放列表」+ 关闭按钮、无专辑标签页、底部「添加 / 删除 / 排序」+ 搜索框；资源管理器树形目录 + 媒体条目（目录懒加载、三角展开、黄色文件夹 / 彩色图片 / 蓝色视频 / 橙色音频图标、当前项高亮自动定位、虚拟滚动）；搜索覆盖目录/图片/视频/音频 |
 | 记忆 | 窗口大小/位置/最大化、上次目录与文件、幻灯片间隔、侧栏开关、滚轮模式、排序模式、树根目录、隐藏目录、音量/静音/倍速、字幕开关、音视频续播位置（最多 200 条） |
-| 其他 | 窗口置顶、在资源管理器中显示、快捷键说明（`F1`）、关于对话框、自然排序、损坏媒体错误占位、空文件夹提示、Toast、中文错误提示 |
+| 在线更新 | 启动后台静默检查 GitHub Release（有新版本才提示：提示条 + 帮助菜单红点）；「帮助 → 检查更新…」手动检查并弹窗显示新版本号/发布时间/更新说明/附件信息；「下载更新」带进度与取消，按 SHA256（或大小）校验，校验失败不替换；「立即重启更新」自动备份旧 exe → 替换 → 启动新版；目录不可写时提示并支持打开所在文件夹/Release 页手动替换；「帮助 → 更新代理设置…」可选自动/直连/自定义代理 |
+| 其他 | 窗口置顶、在资源管理器中显示、快捷键说明（`F1`）、关于对话框、自然排序、损坏媒体错误占位、空文件夹提示、Toast、中文错误提示；无边框窗口贴屏幕顶部时自动补偿不可见边框（不再露缝隙） |
 
 ---
 
@@ -216,6 +227,8 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
 ```bash
 npm test               # 前端逻辑单元测试（node --test tests/js/core.test.js）→ 27/27
 npm run test:persist   # 音量/静音跨重启持久化测试（4 个隐藏进程分阶段启动，自动退出）→ 4/4
+npm run test:update      # 在线更新自测（本地 mock GitHub API + 限速假 exe 附件，9 个隐藏进程阶段）→ 9/9
+npm run test:update:real # 真实 GitHub API 检查更新（需可访问 api.github.com，自动尝试代理）
 npm run test:rust      # Rust 单元测试（cargo test --lib）→ 42/42
 npm run test:e2e       # 隐藏窗口端到端自测（scripts/run-selftest.js --full）→ 24/24
 npm run test:perf      # 隐藏窗口性能基准（scripts/run-perf.js）→ 12/12 检查项
@@ -238,6 +251,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 │  ├─ bridge.js              # window.potApi → Tauri invoke / 窗口 API / 本地媒体 HTTP 地址
 │  ├─ app.js                 # 主界面逻辑（图片/视频/音频/网格/树形播放列表/幻灯片/字幕/重命名/删除）
 │  ├─ selftest.js / perf.js  # 隐藏窗口 e2e 与性能基准
+│  ├─ persist.js / update-test.js  # 跨重启音量、在线更新的隐藏自测脚本
 ├─ src-tauri/
 │  ├─ Cargo.toml（package pv-look）/ build.rs（ffmpeg zstd 压缩内嵌）/ tauri.conf.json（productName PV LOOK、identifier com.mazzzor.pvlook）
 │  ├─ capabilities/default.json / icons/icon.ico
@@ -250,13 +264,14 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 │     ├─ codec_sniff.rs      # ISO-BMFF 编码嗅探（mp4/mov 的 stsd fourcc：HEVC 不直连）
 │     ├─ imgserver.rs        # 127.0.0.1 本地 HTTP（/img 图片、/video Range 视频/音频）
 │     ├─ video.rs            # 内嵌 ffmpeg 解压、探测、转封装/转码/音频转码任务（分片 MP4 流式 + 编码器探测 + seek 流）、字幕查找/抽取
+│     ├─ update.rs           # 在线更新：GitHub Release 检查、curl 代理链、下载任务（进度/取消/SHA256）、替换重启脚本
 │     ├─ settings.rs（%APPDATA%\PVLOOK，含旧目录迁移读取）/ pick.rs / capture.rs
-├─ scripts/                  # fixtures / fetch-ffmpeg / run-selftest / run-perf / bench-startup / build-portable / exe-path
+├─ scripts/                  # fixtures / fetch-ffmpeg / run-selftest / run-perf / run-persist / run-update-test / bench-startup / build-portable / exe-path
 ├─ tests/js/core.test.js     # 前端逻辑单元测试
 ├─ vendor/ffmpeg/            # 构建用 ffmpeg.exe（gitignore）
 ├─ docs/                     # perf-report.md、perf-v2.2.json、perf-v2.1.json、perf-tauri.json(v2.0.0)、startup-*.json、selftest-report.json、packaged-smoke.json
 ├─ test/                     # test/.data 测试数据（gitignore）
-├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.2.4.exe、v2.1/v2.0 exe、archive/ 旧 Electron 1.x exe
+├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.3.0.exe、v2.1/v2.0 exe、archive/ 旧 Electron 1.x exe
 ├─ package.json / LICENSE / README.md
 ```
 
@@ -270,6 +285,8 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 - **视频**：缩略图网格中为占位卡片；ASS 只显示纯文本；内嵌图形字幕（PGS/VobSub）不支持；HEVC（hvc1/hev1，含 10-bit Main10）等 WebView2 不能直连解码的编码一律先转码为 H.264/AAC（首次 0.5–1 秒/短片段，缓存后秒开；长片转码时间随长度增长，有进度可取消）。
 - **直连失败回退**：扩展名判断为直连但实际编码不受支持（如 mp4 内 HEVC、m4a 内 ALAC）时自动回退 ffmpeg 探测并转码/转音频。
 - **其他**：未实现二次启动单实例转发；拖入文件、全屏、置顶未纳入静默自动化；exe 未签名（SmartScreen 可能提示未知发布者）；依赖系统 WebView2 Runtime；>260 字符超长路径回收站删除受系统 API 限制可能失败并提示。
+- **在线更新**：需要能访问 `api.github.com` 与 `github.com`（直连不通时在「更新代理设置」里填 `socks5h://127.0.0.1:10808` 等）；依赖系统自带 `curl.exe`（Windows 10 1803+ / Windows 11 自带）；替换发生在程序所在目录，若该目录需要管理员权限（如 Program Files）会提示手动替换；更新提示只在有新版时出现，检查失败静默不打扰。
+- **贴顶缝隙**：补偿量取自系统度量（`SM_CYSIZEFRAME + SM_CXPADDEDBORDER`，随 DPI 缩放，本机 7px）；若第三方工具修改窗口样式或极端 DPI 缩放组合仍出现 1px 级别残差，可在「检查更新」同级菜单反馈。
 - **截图**：见顶部说明（本次未生成新截图）。
 
 ---
@@ -286,6 +303,11 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 | `POT_PERF_OUT` / `POT_PERF_CONFIG` / `POT_PERF_LABEL` | 隐藏窗口性能基准入口与配置 |
 | `POT_DEBUG_LOG=<file>` | Rust 侧阶段日志 + 前端播放器事件日志 |
 | `POT_FFMPEG_PATH=<ffmpeg.exe>` | 覆盖内置/外置解码器路径（构建与运行均可用） |
+| `POT_UPDATE_DISABLE=1` | 禁用启动时的后台检查更新（手动「检查更新」仍可用） |
+| `POT_UPDATE_API_BASE=<url>` | 覆盖 GitHub API 基址（自测 mock 用，默认 `https://api.github.com`） |
+| `POT_UPDATE_CURRENT_VERSION=<ver>` | 覆盖“当前版本”用于自测/排障（默认取构建版本） |
+| `POT_UPDATE_OUT` / `POT_UPDATE_TEST_CONFIG` | 在线更新自测的输出文件与阶段配置 |
+| `POT_PERSIST_OUT` / `POT_PERSIST_CONFIG` | 音量持久化自测的输出文件与阶段配置 |
 
 ---
 

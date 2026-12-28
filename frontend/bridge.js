@@ -222,6 +222,19 @@
       return invoke('video_prepare_seek', { path: String(p), mode: String(mode || 'transcode'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0), startMs: Math.round(Number(startMs) || 0) });
     },
     cleanupSeekTemps: function () { return invoke('cleanup_seek_temps'); },
+    updateCheck: function (proxyPref) { return invoke('update_check', { proxyPref: String(proxyPref || 'auto') }); },
+    updateDownload: function (url, digest, expectedSize, filename, proxyPref) {
+      return invoke('update_download', { url: String(url), digest: String(digest || ''), expectedSize: Number(expectedSize) || 0, filename: String(filename || ''), proxyPref: String(proxyPref || 'auto') });
+    },
+    updateDownloadStatus: function (id) { return invoke('update_download_status', { id: Number(id) }); },
+    updateCancelDownload: function (id) { return invoke('update_cancel_download', { id: Number(id) }); },
+    updateApply: function (newFile, targetOverride) { return invoke('update_apply', { newFile: String(newFile), targetOverride: targetOverride ? String(targetOverride) : null }); },
+    openExternal: function (url) { return invoke('open_external', { url: String(url) }); },
+    windowProbe: function () { return invoke('window_probe'); },
+    windowMoveTo: function (x, y) { return invoke('window_move_to', { x: Number(x) || 0, y: Number(y) || 0 }); },
+    windowMoveToTop: function (offset) { return invoke('window_move_to_top', { offset: offset == null ? 2 : Number(offset) }); },
+    updateTestWrite: function (report) { return invoke('update_test_write', { report: report }); },
+    updateTestFail: function (report) { return invoke('update_test_fail', { report: report }); },
     persistWrite: function (report) { return invoke('persist_write', { report: report }); },
     persistFail: function (report) { return invoke('persist_fail', { report: report }); },
     clearMediaCache: function () { return invoke('clear_media_cache'); },

@@ -1,0 +1,239 @@
+'use strict';
+/* 在线更新自测：本地 mock GitHub API（假 release JSON + 限速假 exe 附件带 sha256）驱动隐藏窗口应用，
+ * 覆盖：检测到新版/相同/更旧/预发布忽略、弹窗内容、下载进度、取消、校验失败不替换、启动静默检查、替换脚本演练、真实 GitHub 检查。
+ * 用法：node scripts/run-update-test.js            # 仅 mock 阶段
+ *       node scripts/run-update-test.js --real     # 追加真实 GitHub API 检查（当前版本 + 伪装 v2.2.4）
+ *       node scripts/run-update-test.js --all      # mock + real
+ * 环境变量 POT_TAURI_EXE 可指定被测 exe（默认取构建产物）。 */
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const http = require('http');
+const cp = require('child_process');
+const crypto = require('crypto');
+const { findExe } = require('./exe-path');
+
+const ROOT = path.join(__dirname, '..');
+const argv = process.argv.slice(2);
+const wantReal = argv.includes('--real') || argv.includes('--all');
+const mockOnly = !wantReal;
+const outPath = path.resolve(ROOT, argVal('--out', path.join('docs', 'update-test-report.json')));
+function argVal(name, dflt) {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : dflt;
+}
+
+const REPO = 'Mazzzor/PV-LOOK';
+const ASSET_MB = 3;
+const assetBytes = Buffer.alloc(ASSET_MB * 1024 * 1024);
+for (let i = 0; i < assetBytes.length; i++) assetBytes[i] = (i * 31 + 7) & 0xff;
+const assetSha = crypto.createHash('sha256').update(assetBytes).digest('hex');
+
+const scenarios = {
+  new: {
+    latest: {
+      tag_name: 'v9.9.9', name: 'v9.9.9', prerelease: false, draft: false,
+      body: '测试更新说明\n- 新增在线更新\n- 修复若干问题',
+      published_at: '2026-12-28T10:00:00Z',
+      html_url: 'https://github.com/' + REPO + '/releases/tag/v9.9.9',
+      assets: [{ name: 'PVLOOK-Portable-9.9.9.exe', size: assetBytes.length, digest: 'sha256:' + assetSha, browser_download_url: '__BASE__/assets/PVLOOK-Portable-9.9.9.exe' }],
+    },
+  },
+  badsha: {
+    latest: {
+      tag_name: 'v9.9.10', name: 'v9.9.10', prerelease: false, draft: false, body: '坏校验测试', published_at: '2026-12-28T10:00:00Z',
+      html_url: 'https://github.com/' + REPO + '/releases/tag/v9.9.10',
+      assets: [{ name: 'PVLOOK-Portable-9.9.10.exe', size: assetBytes.length, digest: 'sha256:' + '0'.repeat(64), browser_download_url: '__BASE__/assets/PVLOOK-Portable-9.9.10.exe' }],
+    },
+  },
+  same: { latest: { tag_name: 'v2.3.0', prerelease: false, draft: false, body: 'same version', published_at: '2026-12-28T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v2.3.0', assets: [] } },
+  older: { latest: { tag_name: 'v2.0.0', prerelease: false, draft: false, body: '旧版本', published_at: '2026-01-01T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v2.0.0', assets: [] } },
+  prerelease: {
+    latest404: true,
+    list: [
+      { tag_name: 'v9.9.9-rc1', prerelease: true, draft: false, body: 'rc', published_at: '2026-12-27T00:00:00Z', html_url: '', assets: [] },
+      { tag_name: 'v10.0.0', prerelease: false, draft: true, body: 'draft', published_at: '2026-12-27T00:00:00Z', html_url: '', assets: [] },
+      { tag_name: 'v9.9.8', prerelease: false, draft: false, body: '稳定版', published_at: '2026-12-26T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v9.9.8', assets: [{ name: 'PVLOOK-Portable-9.9.8.exe', size: assetBytes.length, digest: 'sha256:' + assetSha, browser_download_url: '__BASE__/assets/PVLOOK-Portable-9.9.8.exe' }] },
+    ],
+  },
+  fail500: { error500: true },
+};
+
+function startMockServer() {
+  return new Promise((resolve) => {
+    const srv = http.createServer((req, res) => {
+      const url = req.url || '/';
+      const m = url.match(/^\/scenario\/([a-z0-9]+)(\/.*)?$/);
+      if (!m) { res.writeHead(404); res.end('nf'); return; }
+      const name = m[1];
+      const rest = m[2] || '';
+      const sc = scenarios[name];
+      if (!sc) { res.writeHead(404); res.end('no scenario'); return; }
+      const base = 'http://127.0.0.1:' + srv.address().port + '/scenario/' + name;
+      const fill = (obj) => JSON.parse(JSON.stringify(obj).replace(/__BASE__/g, base));
+      if (sc.error500) { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end('{"message":"boom"}'); return; }
+      if (rest.startsWith('/assets/')) {
+        const fname = decodeURIComponent(rest.slice('/assets/'.length));
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(assetBytes.length) });
+        let off = 0;
+        const chunk = 64 * 1024;
+        const timer = setInterval(() => {
+          if (off >= assetBytes.length) { clearInterval(timer); res.end(); return; }
+          try { res.write(assetBytes.subarray(off, off + chunk)); } catch (e) { clearInterval(timer); return; }
+          off += chunk;
+        }, 25);
+        req.on('close', () => { clearInterval(timer); try { res.destroy(); } catch (e) {} });
+        void fname;
+        return;
+      }
+      if (rest.includes('/releases/latest')) {
+        if (sc.latest404) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end('{"message":"Not Found"}'); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(fill(sc.latest)));
+        return;
+      }
+      if (rest.includes('/releases')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(fill(sc.list || [])));
+        return;
+      }
+      res.writeHead(404); res.end('nf2');
+    });
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+}
+
+function runPhase(exe, opts) {
+  const { scenario, phase, cfg, extraEnv } = opts;
+  return new Promise((resolve) => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'pvupd-user-'));
+    const outFile = path.join(userData, 'report.json');
+    const env = Object.assign({}, process.env, {
+      POT_HIDE_WINDOW: '1',
+      POT_USER_DATA: userData,
+      POT_UPDATE_OUT: outFile,
+      POT_UPDATE_TEST_CONFIG: JSON.stringify(Object.assign({ phase: phase }, cfg || {})),
+    }, extraEnv || {});
+    if (scenario) env.POT_UPDATE_API_BASE = 'http://127.0.0.1:' + opts.port + '/scenario/' + scenario;
+    else delete env.POT_UPDATE_API_BASE;
+    const t0 = Date.now();
+    const child = cp.spawn(exe, [], { env, stdio: 'ignore', windowsHide: true });
+    let exited = false;
+    let exitCode = null;
+    child.on('exit', (c) => { exited = true; exitCode = c; });
+    const deadline = Date.now() + 120000;
+    let killAt = 0;
+    const timer = setInterval(() => {
+      let report = null;
+      if (fs.existsSync(outFile)) {
+        try { const txt = fs.readFileSync(outFile, 'utf8'); if (txt) report = JSON.parse(txt); } catch (e) { report = null; }
+      }
+      const finish = (r) => {
+        clearInterval(timer);
+        try { if (!exited) child.kill(); } catch (e) { /* ignore */ }
+        setTimeout(() => { try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* ignore */ } }, 300);
+        resolve(Object.assign({ phase: phase, scenario: scenario || 'real', ms: Date.now() - t0, exitCode: exitCode }, r));
+      };
+      if (report && exited) { finish({ ok: report.ok === true, report: report }); return; }
+      if (report && report.ok === false) {
+        if (!killAt) killAt = Date.now() + 1500;
+        if (exited || Date.now() > killAt) finish({ ok: false, report: report });
+        return;
+      }
+      if (Date.now() > deadline) finish({ ok: false, error: 'timeout', report: report });
+    }, 120);
+  });
+}
+
+function shaOf(file) {
+  return new Promise((resolve, reject) => {
+    const h = crypto.createHash('sha256');
+    const s = fs.createReadStream(file);
+    s.on('data', (d) => h.update(d));
+    s.on('end', () => resolve(h.digest('hex')));
+    s.on('error', reject);
+  });
+}
+
+(async () => {
+  const exe = findExe();
+  console.log('exe: ' + exe);
+  const results = [];
+
+  if (mockOnly || argv.includes('--all') || true) {
+    const srv = await startMockServer();
+    const port = srv.address().port;
+    console.log('mock server: http://127.0.0.1:' + port);
+
+    results.push(await runPhase(exe, { port, scenario: 'new', phase: 'ui_flow' }));
+    results.push(await runPhase(exe, { port, scenario: 'badsha', phase: 'bad_digest' }));
+    results.push(await runPhase(exe, { port, scenario: 'same', phase: 'latest' }));
+    results.push(await runPhase(exe, { port, scenario: 'older', phase: 'older' }));
+    results.push(await runPhase(exe, { port, scenario: 'prerelease', phase: 'prerelease' }));
+    results.push(await runPhase(exe, { port, scenario: 'fail500', phase: 'net_fail' }));
+    results.push(await runPhase(exe, { port, scenario: 'new', phase: 'startup_silent', cfg: { allowStartupCheck: true, startupDelayMs: 300 } }));
+
+    /* 替换流程演练：临时目录里的假 exe（-NoStart，不启动新进程） */
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pvupd-replace-'));
+    const target = path.join(work, 'PVLOOK.exe');
+    const newFile = path.join(work, 'new.exe');
+    fs.writeFileSync(target, Buffer.concat([Buffer.from('OLD-EXE-CONTENT'), Buffer.alloc(4096, 3)]));
+    fs.writeFileSync(newFile, Buffer.concat([Buffer.from('NEW-EXE-CONTENT'), Buffer.alloc(8192, 9)]));
+    const newFile2 = path.join(work, 'new2.exe');
+    fs.writeFileSync(newFile2, Buffer.concat([Buffer.from('NEW2-EXE-CONTENT'), Buffer.alloc(6144, 5)]));
+    const newSha = await shaOf(newFile);
+    results.push(await runPhase(exe, { phase: 'replace', cfg: { target: target, newFile: newFile } }));
+    /* 应用退出后等待替换脚本完成 */
+    let replaced = false;
+    const tEnd = Date.now() + 20000;
+    while (Date.now() < tEnd) {
+      try {
+        if (fs.existsSync(newFile)) { await new Promise((r) => setTimeout(r, 250)); continue; }
+        const got = await shaOf(target);
+        if (got === newSha) { replaced = true; break; }
+      } catch (e) { /* retry */ }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const last = results[results.length - 1];
+    last.replaceVerified = replaced;
+    last.oldRemoved = !fs.existsSync(target + '.old');
+    let logText = '';
+    if (last.report && last.report.log && fs.existsSync(last.report.log)) logText = fs.readFileSync(last.report.log, 'utf8');
+    last.logOk = logText.indexOf('OK') !== -1 || (last.report && last.report.mode === 'sync');
+    last.ok = !!(last.ok && replaced && last.logOk);
+    console.log('replace verify: replaced=' + replaced + ' oldRemoved=' + last.oldRemoved + ' mode=' + (last.report && last.report.mode) + ' logOk=' + last.logOk);
+
+    results.push(await runPhase(exe, { phase: 'replace_fail', cfg: { newFile: newFile2, badTarget: 'Q:\\pvupd-no-such-dir\\PVLOOK.exe' } }));
+    try { fs.rmSync(work, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+
+    srv.close();
+  }
+
+  if (wantReal) {
+    results.push(await runPhase(exe, { phase: 'real' }));
+    results.push(await runPhase(exe, { phase: 'real_v224', extraEnv: { POT_UPDATE_CURRENT_VERSION: '2.2.4' } }));
+  }
+
+  for (const r of results) {
+    const rep = r.report || {};
+    if (r.ok) {
+      console.log('UPDATE ' + r.phase + ' PASS (' + r.ms + 'ms) checks=' + ((rep.checks || []).length) + (r.replaceVerified === undefined ? '' : ' replaced=' + r.replaceVerified));
+    } else {
+      console.log('UPDATE ' + r.phase + ' FAIL (' + r.ms + 'ms) exit=' + r.exitCode + ' ' + String(rep.error || r.error || '').split('\n').slice(0, 3).join(' | '));
+    }
+  }
+  const ok = results.every((r) => r.ok);
+  const report = {
+    time: new Date().toISOString(),
+    exe: exe,
+    ok: ok,
+    total: results.length,
+    passed: results.filter((r) => r.ok).length,
+    phases: results.map((r) => ({ phase: r.phase, scenario: r.scenario, ok: r.ok, ms: r.ms, exitCode: r.exitCode, checks: (r.report && r.report.checks) || [], detail: r.report || null, error: r.ok ? undefined : String((r.report && r.report.error) || r.error || '') })),
+  };
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, JSON.stringify(report, null, 2));
+  console.log('UPDATE_SUMMARY ' + JSON.stringify({ ok: ok, passed: report.passed, total: report.total }));
+  console.log('OUT ' + outPath);
+  process.exit(ok ? 0 : 1);
+})();

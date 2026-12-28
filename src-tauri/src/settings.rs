@@ -22,7 +22,8 @@ pub fn default_settings() -> Value {
             "subtitleEnabled": true,
             "subtitleSize": 28,
             "subtitleDelayMs": 0,
-            "videoPositions": {}
+            "videoPositions": {},
+            "updateProxy": "auto"
         }
     })
 }
@@ -163,6 +164,15 @@ pub fn sanitize(raw: &Value) -> Value {
         if let Some(v) = p.get("subtitleDelayMs").and_then(|v| v.as_f64()) {
             if v.is_finite() {
                 op.insert("subtitleDelayMs".into(), json!(v.round().clamp(-10000.0, 10000.0) as i64));
+            }
+        }
+        if let Some(v) = p.get("updateProxy").and_then(|v| v.as_str()) {
+            let t = v.trim();
+            let ok = t.eq_ignore_ascii_case("auto")
+                || t.eq_ignore_ascii_case("direct")
+                || ((t.starts_with("http://") || t.starts_with("https://") || t.starts_with("socks5://") || t.starts_with("socks5h://")) && t.len() <= 200 && !t.chars().any(|c| c.is_whitespace() || c.is_control()));
+            if ok {
+                op.insert("updateProxy".into(), json!(t));
             }
         }
         if let Some(obj) = p.get("videoPositions").and_then(|v| v.as_object()) {

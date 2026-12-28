@@ -234,7 +234,12 @@
     videoWaiters: [],
     prefs: {
       lastFolder: null, lastFile: null, slideshowIntervalMs: 3000, sidebarVisible: true, wheelMode: 'zoom', sortMode: 'name-asc', treeRoots: [], hiddenFolders: [],
-      videoVolume: 100, videoMuted: false, videoSpeed: 1, subtitleEnabled: true, subtitleSize: 28, subtitleDelayMs: 0, videoPositions: {},
+      videoVolume: 100, videoMuted: false, videoSpeed: 1, subtitleEnabled: true, subtitleSize: 28, subtitleDelayMs: 0, videoPositions: {}, updateProxy: 'auto',
+    },
+    update: {
+      status: 'idle', checking: false, checkedAt: 0, current: '', latest: '', release: null, asset: null, error: null, route: '',
+      modalPhase: '', closeModal: null, pollTimer: 0, applying: false, applyError: '', applyDir: '',
+      download: { jobId: 0, state: '', bytes: 0, total: 0, error: '', file: '', route: '' },
     },
     drag: null,
     loadWaiters: [],
@@ -700,6 +705,9 @@
       { label: '5 秒', cmd: 'setInterval:5000', check: () => state.slideshow.intervalMs === 5000 },
     ],
     help: [
+      { label: '检查更新…', cmd: 'checkUpdate' },
+      { label: '更新代理设置…', cmd: 'updateProxySettings' },
+      { sep: true },
       { label: '快捷键说明', accel: 'F1', cmd: 'shortcuts' },
       { label: '关于 PV LOOK', cmd: 'about' },
     ],
@@ -821,6 +829,8 @@
       case 'rename': cmdRename(); break;
       case 'delete': cmdDelete(); break;
       case 'reveal': { const it = currentItem(); if (it) api.reveal(it.path); break; }
+      case 'checkUpdate': checkForUpdates({ manual: true }); break;
+      case 'updateProxySettings': openUpdateProxyDialog(); break;
       case 'shortcuts': showShortcuts(); break;
       case 'about': showAbout(); break;
       case 'quit': api.quit(); break;
@@ -4193,6 +4203,454 @@
     });
   }
 
+  /* ================= 在线更新（检测 GitHub Release → 下载 → 校验 → 替换重启） ================= */
+  function currentVersion() { return (appInfo && appInfo.version) || '0.0.0'; }
+  function proxyPref() {
+    const v = state.prefs && state.prefs.updateProxy;
+    return (typeof v === 'string' && v) ? v : 'auto';
+  }
+  function formatDateTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    const p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function updateBadge(on) {
+    const btn = els.menubar.querySelector('.menu[data-menu="help"] .menu-btn');
+    if (btn) btn.classList.toggle('has-update', !!on);
+  }
+  function hideUpdateToast() {
+    const el = document.getElementById('update-toast');
+    if (el) el.hidden = true;
+  }
+  function showUpdateToast() {
+    const u = state.update;
+    if (!u.latest) return;
+    let el = document.getElementById('update-toast');
+    if (!el) {
+      el = document.createElement('button');
+      el.id = 'update-toast';
+      el.type = 'button';
+      el.className = 'update-toast';
+      el.addEventListener('click', () => { hideUpdateToast(); openUpdateModal('offer'); });
+      document.body.appendChild(el);
+    }
+    el.textContent = '发现新版本 v' + u.latest + ' · 点击查看';
+    el.hidden = false;
+    clearTimeout(showUpdateToast._t);
+    showUpdateToast._t = setTimeout(() => { try { el.hidden = true; } catch (e) { /* ignore */ } }, 15000);
+  }
+
+  async function checkForUpdates(opts) {
+    const o = opts || {};
+    const u = state.update;
+    if (u.checking) return null;
+    u.checking = true;
+    if (o.manual) showToast('正在检查更新…');
+    let r = null;
+    try { r = await api.updateCheck(proxyPref()); } catch (err) { r = { ok: false, error: String((err && err.message) || err) }; }
+    u.checking = false;
+    u.checkedAt = Date.now();
+    if (!r || !r.ok) {
+      u.error = (r && r.error) || '检查更新失败';
+      u.status = 'error';
+      if (o.manual) { updateBadge(false); openUpdateErrorDialog(u.error); }
+      return r;
+    }
+    u.current = r.current || currentVersion();
+    u.latest = r.latest || '';
+    u.release = r.release || null;
+    u.asset = r.asset || null;
+    u.route = r.route || '';
+    u.error = null;
+    u.status = r.status;
+    if (r.status === 'update') {
+      updateBadge(true);
+      if (o.manual) openUpdateModal('offer'); else showUpdateToast();
+    } else {
+      updateBadge(false); hideUpdateToast();
+      if (o.manual) openUpdateLatestDialog();
+    }
+    return r;
+  }
+
+  function openUpdateLatestDialog() {
+    const u = state.update;
+    const content = document.createElement('div');
+    content.className = 'update-body';
+    const p = document.createElement('p');
+    p.className = 'modal-message';
+    p.id = 'upd-latest-text';
+    p.textContent = '当前已是最新版本（v' + (u.current || currentVersion()) + '）。';
+    const sub = document.createElement('p');
+    sub.className = 'modal-sub';
+    sub.textContent = '最新正式版：v' + (u.latest || u.current) + (u.status === 'ahead' ? '（当前为较新的开发版本）' : '') + ' · 检查时间 ' + formatDateTime(new Date(u.checkedAt).toISOString());
+    content.append(p, sub);
+    u.modalPhase = 'latest';
+    openModal({ title: '检查更新', width: 460, content: content, buttons: [{ label: '关闭', kind: 'primary', value: true, id: 'upd-close' }] });
+  }
+
+  function openUpdateErrorDialog(msg) {
+    const content = document.createElement('div');
+    content.className = 'update-body';
+    const p = document.createElement('p');
+    p.className = 'modal-message';
+    p.textContent = '检查更新失败';
+    const e = document.createElement('pre');
+    e.className = 'update-error';
+    e.id = 'upd-error-text';
+    e.textContent = msg || '未知错误';
+    content.append(p, e);
+    state.update.modalPhase = 'error';
+    openModal({
+      title: '检查更新',
+      width: 540,
+      content: content,
+      buttons: [
+        { label: '关闭', value: true, id: 'upd-close' },
+        { label: '重试', kind: 'primary', id: 'upd-retry', onClick: () => { setTimeout(() => checkForUpdates({ manual: true }), 40); return true; } },
+      ],
+    });
+  }
+
+  function updateButtonsForPhase(phase) {
+    const u = state.update;
+    const asset = u.asset;
+    const openRelease = () => {
+      const url = (u.release && u.release.htmlUrl) || ('https://github.com/Mazzzor/PV-LOOK/releases/latest');
+      try { api.openExternal(url); } catch (e) { /* ignore */ }
+      return undefined;
+    };
+    if (phase === 'offer') {
+      return [
+        { label: '稍后', id: 'upd-later', value: undefined },
+        { label: '前往 Release 页', id: 'upd-release', onClick: () => { if (asset && asset.url) { openRelease(); return undefined; } return undefined; } },
+        {
+          label: asset && asset.url ? '下载更新' : '前往下载',
+          kind: 'primary',
+          id: 'upd-download',
+          onClick: () => {
+            if (asset && asset.url) { startUpdateDownload(); return undefined; }
+            const url = (u.release && u.release.htmlUrl) || 'https://github.com/Mazzzor/PV-LOOK/releases/latest';
+            try { api.openExternal(url); } catch (e) { /* ignore */ }
+            return true;
+          },
+        },
+      ];
+    }
+    if (phase === 'downloading') {
+      return [{ label: '取消下载', id: 'upd-cancel', onClick: () => { cancelUpdateDownload(); return undefined; } }];
+    }
+    if (phase === 'downloaded') {
+      return [
+        { label: '稍后', id: 'upd-later', value: undefined },
+        { label: '前往 Release 页', id: 'upd-release', onClick: openRelease },
+        { label: '立即重启更新', kind: 'primary', id: 'upd-apply', onClick: () => { applyUpdateNow(); return undefined; } },
+      ];
+    }
+    if (phase === 'dl-error') {
+      return [
+        { label: '关闭', id: 'upd-close', value: undefined },
+        { label: '重试下载', kind: 'primary', id: 'upd-retry-dl', onClick: () => { startUpdateDownload(); return undefined; } },
+      ];
+    }
+    if (phase === 'apply-error') {
+      return [
+        { label: '关闭', id: 'upd-close', value: undefined },
+        { label: '打开所在文件夹', id: 'upd-folder', onClick: () => { try { api.reveal(u.applyDir || ''); } catch (e) { /* ignore */ } return undefined; } },
+        { label: '前往 Release 页', kind: 'primary', id: 'upd-release', onClick: openRelease },
+      ];
+    }
+    return [{ label: '关闭', id: 'upd-close', value: undefined }];
+  }
+  function openRelease() {
+    const u = state.update;
+    const url = (u.release && u.release.htmlUrl) || 'https://github.com/Mazzzor/PV-LOOK/releases/latest';
+    try { api.openExternal(url); } catch (e) { /* ignore */ }
+  }
+
+  function openUpdateModal(phase) {
+    const u = state.update;
+    if (u.closeModal) { try { u.closeModal(undefined); } catch (e) { /* ignore */ } u.closeModal = null; }
+    const rel = u.release || {};
+    const asset = u.asset;
+    const content = document.createElement('div');
+    content.className = 'update-body';
+    const head = document.createElement('div');
+    const h = document.createElement('div');
+    h.className = 'update-ver';
+    h.id = 'upd-version';
+    h.textContent = '发现新版本 v' + (u.latest || rel.version || '');
+    const cur = document.createElement('div');
+    cur.className = 'update-cur';
+    cur.textContent = '当前版本 v' + (u.current || currentVersion()) + (rel.publishedAt ? ' · 发布于 ' + formatDateTime(rel.publishedAt) : '');
+    head.append(h, cur);
+    const meta = document.createElement('div');
+    meta.className = 'update-meta';
+    meta.id = 'upd-meta';
+    meta.textContent = asset
+      ? ('更新包：' + asset.name + '（' + core.formatBytes(asset.size || 0) + '）' + (asset.digest ? ' · SHA256 校验' : ' · 仅校验大小'))
+      : '该版本未提供 exe 附件，请前往 Release 页面下载';
+    const notesTitle = document.createElement('div');
+    notesTitle.className = 'update-notes-title';
+    notesTitle.textContent = '更新说明';
+    const notes = document.createElement('pre');
+    notes.className = 'update-notes';
+    notes.id = 'upd-notes';
+    notes.textContent = rel.body || '（无更新说明）';
+    content.append(head, meta, notesTitle, notes);
+    /* 下载进度区（downloading） */
+    const progWrap = document.createElement('div');
+    progWrap.className = 'update-progress';
+    progWrap.id = 'upd-progress';
+    progWrap.hidden = phase !== 'downloading';
+    const bar = document.createElement('div');
+    bar.className = 'update-bar';
+    const fill = document.createElement('div');
+    fill.id = 'upd-fill';
+    fill.className = 'update-fill';
+    bar.appendChild(fill);
+    const ptext = document.createElement('div');
+    ptext.id = 'upd-progress-text';
+    ptext.className = 'update-progress-text';
+    ptext.textContent = '准备下载…';
+    progWrap.append(bar, ptext);
+    content.appendChild(progWrap);
+    /* 提示区（各阶段） */
+    const msg = document.createElement('div');
+    msg.className = 'update-msg';
+    msg.id = 'upd-msg';
+    msg.hidden = true;
+    if (phase === 'downloaded') {
+      msg.hidden = false;
+      msg.classList.add('ok');
+      msg.textContent = '下载完成并通过校验（' + core.formatBytes(u.download.total || 0) + '）。是否立即重启并替换为新版本 v' + (u.latest || '') + '？';
+    } else if (phase === 'dl-error') {
+      msg.hidden = false;
+      msg.classList.add('err');
+      msg.textContent = u.download.error || '下载失败';
+    } else if (phase === 'apply-error') {
+      msg.hidden = false;
+      msg.classList.add('err');
+      msg.textContent = (u.applyError || '替换失败') + '（目标：' + (u.applyDir || '当前程序') + '）';
+    } else if (phase === 'downloading') {
+      msg.hidden = false;
+      msg.textContent = '正在下载更新包，并校验 SHA256 与文件大小；可随时取消。';
+    }
+    content.appendChild(msg);
+    u.modalPhase = phase;
+    openModal({
+      title: '发现新版本 v' + (u.latest || ''),
+      width: 560,
+      content: content,
+      buttons: updateButtonsForPhase(phase),
+      onMount: (m) => { u.closeModal = m.close; if (phase === 'downloading') updateDownloadProgressDom(); },
+    });
+  }
+
+  function updateDownloadProgressDom() {
+    const u = state.update;
+    const d = u.download;
+    const fill = document.getElementById('upd-fill');
+    const text = document.getElementById('upd-progress-text');
+    if (!fill || !text) return;
+    const total = d.total || 0;
+    const frac = total > 0 ? core.clamp((d.bytes || 0) / total, 0, 1) : 0;
+    fill.style.width = (frac * 100).toFixed(1) + '%';
+    if (d.state === 'running') {
+      text.textContent = '已下载 ' + core.formatBytes(d.bytes || 0) + ' / ' + core.formatBytes(total) + '（' + Math.round(frac * 100) + '%）';
+    }
+  }
+
+  async function startUpdateDownload() {
+    const u = state.update;
+    const asset = u.asset;
+    if (!asset || !asset.url) { showToast('该版本没有可下载的 exe 附件'); return; }
+    if (u.download.jobId && u.download.state === 'running') return;
+    clearInterval(u.pollTimer);
+    u.pollTimer = 0;
+    let r = null;
+    try { r = await api.updateDownload(asset.url, asset.digest || '', asset.size || 0, asset.name || 'PVLOOK-Update.exe', proxyPref()); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    if (!r || !r.ok) {
+      u.download = { jobId: 0, state: 'error', bytes: 0, total: asset.size || 0, error: (r && r.error) || '无法开始下载', file: '', route: '' };
+      openUpdateModal('dl-error');
+      return;
+    }
+    u.download = { jobId: r.jobId, state: 'running', bytes: 0, total: asset.size || r.total || 0, error: '', file: '', route: '' };
+    openUpdateModal('downloading');
+    startUpdatePoll();
+  }
+
+  function startUpdatePoll() {
+    const u = state.update;
+    clearInterval(u.pollTimer);
+    const jobId = u.download.jobId;
+    const tick = async () => {
+      if (!u.download.jobId || u.download.jobId !== jobId) return;
+      let st = null;
+      try { st = await api.updateDownloadStatus(jobId); } catch (e) { st = null; }
+      if (!st || !st.ok || u.download.jobId !== jobId) return;
+      u.download.bytes = st.bytes || 0;
+      u.download.total = st.total || u.download.total;
+      u.download.state = st.state;
+      u.download.error = st.error || '';
+      u.download.file = st.file || '';
+      u.download.route = st.route || '';
+      u.download.sha256 = st.sha256 || '';
+      updateDownloadProgressDom();
+      if (st.state === 'done') {
+        clearInterval(u.pollTimer); u.pollTimer = 0;
+        openUpdateModal('downloaded');
+      } else if (st.state === 'error') {
+        clearInterval(u.pollTimer); u.pollTimer = 0;
+        openUpdateModal('dl-error');
+      } else if (st.state === 'cancelled') {
+        clearInterval(u.pollTimer); u.pollTimer = 0;
+      }
+    };
+    u.pollTimer = setInterval(tick, 150);
+    tick();
+  }
+
+  async function cancelUpdateDownload() {
+    const u = state.update;
+    const id = u.download.jobId;
+    clearInterval(u.pollTimer); u.pollTimer = 0;
+    if (id) { try { await api.updateCancelDownload(id); } catch (e) { /* ignore */ } }
+    u.download = { jobId: 0, state: 'cancelled', bytes: u.download.bytes || 0, total: u.download.total || 0, error: '', file: '', route: '' };
+    if (u.modalPhase === 'downloading') openUpdateModal('offer');
+  }
+
+  async function applyUpdateNow() {
+    const u = state.update;
+    if (u.applying) return;
+    u.applying = true;
+    u.applyError = '';
+    if (!u.download.file) { u.applying = false; u.applyError = '下载文件不存在，请重新下载'; openUpdateModal('apply-error'); return; }
+    let r = null;
+    try { r = await api.updateApply(u.download.file, null); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    if (!r || !r.ok) {
+      u.applying = false;
+      u.applyError = (r && r.error) || '替换失败';
+      u.applyDir = (r && (r.dir || r.target)) || '';
+      if (r && r.releaseUrl) u.release = Object.assign({}, u.release || {}, { htmlUrl: (u.release && u.release.htmlUrl) || r.releaseUrl });
+      openUpdateModal('apply-error');
+      return;
+    }
+    showToast('正在重启并替换为新版本…');
+    setTimeout(() => { try { api.quit(); } catch (e) { /* ignore */ } }, 260);
+  }
+
+  function openUpdateProxyDialog() {
+    const cur = proxyPref();
+    const isPreset = cur === 'auto' || cur === 'direct';
+    const content = document.createElement('div');
+    content.className = 'update-body';
+    const form = document.createElement('div');
+    form.className = 'proxy-form';
+    const sel = document.createElement('select');
+    sel.id = 'upd-proxy-mode';
+    sel.className = 'modal-input';
+    [['auto', '自动（环境变量/系统代理 → 直连 → 本地常见代理）'], ['direct', '直连（不使用代理）'], ['custom', '自定义代理地址']].forEach(([v, l]) => {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = l;
+      sel.appendChild(o);
+    });
+    sel.value = isPreset ? cur : 'custom';
+    const inp = document.createElement('input');
+    inp.id = 'upd-proxy-url';
+    inp.className = 'modal-input';
+    inp.type = 'text';
+    inp.placeholder = 'socks5h://127.0.0.1:10808 或 http://127.0.0.1:7890';
+    inp.value = isPreset ? '' : cur;
+    const hint = document.createElement('div');
+    hint.className = 'modal-hint';
+    hint.textContent = '自动模式依次尝试：环境变量 HTTPS_PROXY/ALL_PROXY → Windows 系统代理 → 直连 → 本地常见代理（10808 / 7890 / 1080 / 7897 / 10809 / 1087）。';
+    const err = document.createElement('div');
+    err.className = 'modal-error';
+    err.id = 'upd-proxy-error';
+    const sync = () => { inp.disabled = sel.value !== 'custom'; if (inp.disabled) err.textContent = ''; };
+    sel.addEventListener('change', sync);
+    form.append(sel, inp, hint, err);
+    content.appendChild(form);
+    openModal({
+      title: '更新代理设置',
+      width: 520,
+      content: content,
+      buttons: [
+        { label: '取消', value: undefined, id: 'upd-proxy-cancel' },
+        {
+          label: '保存',
+          kind: 'primary',
+          id: 'upd-proxy-save',
+          onClick: () => {
+            let val = sel.value;
+            if (val === 'custom') {
+              const v = inp.value.trim();
+              if (!/^(https?|socks5h?):\/\/[^\s]+$/i.test(v) || v.length > 200) {
+                err.textContent = '请输入有效的代理地址（以 http://、https://、socks5:// 或 socks5h:// 开头）';
+                return undefined;
+              }
+              val = v;
+            }
+            state.prefs.updateProxy = val;
+            try { if (api.savePrefsNow) api.savePrefsNow({ updateProxy: val }); else savePrefs({ updateProxy: val }); } catch (e) { /* ignore */ }
+            showToast('更新代理设置已保存');
+            return true;
+          },
+        },
+      ],
+      onMount: () => { sync(); inp.addEventListener('input', () => { err.textContent = ''; }); },
+    });
+  }
+
+  /* 启动后后台静默检查（延迟执行，不拖慢启动；测试/冒烟/隐藏自动化模式跳过，updateTest 可显式开启） */
+  function scheduleBackgroundUpdateCheck() {
+    const env = window.__potEnv || {};
+    const ut = env.updateTest;
+    if (ut) {
+      if (!ut.allowStartupCheck) return;
+    } else if (env.startupProbe || env.selftest || env.perf || env.persist || env.updateDisabled || (env.smokeMs && env.smokeMs > 0) || env.hideWindow) {
+      return;
+    }
+    const delay = (ut && ut.startupDelayMs) ? Number(ut.startupDelayMs) : 2500;
+    setTimeout(() => { checkForUpdates({ manual: false }); }, delay);
+  }
+
+  function updateStateInfo() {
+    const u = state.update;
+    const modalTitle = els.modalRoot ? els.modalRoot.querySelector('.modal-head h3') : null;
+    const modalBody = els.modalRoot ? els.modalRoot.querySelector('.modal-body') : null;
+    const toastEl = document.getElementById('update-toast');
+    const helpBtn = els.menubar.querySelector('.menu[data-menu="help"] .menu-btn');
+    return {
+      status: u.status,
+      checking: u.checking,
+      checkedAt: u.checkedAt,
+      current: u.current,
+      latest: u.latest,
+      error: u.error,
+      route: u.route,
+      release: u.release ? { tag: u.release.tag, version: u.release.version, name: u.release.name, body: u.release.body, publishedAt: u.release.publishedAt, htmlUrl: u.release.htmlUrl } : null,
+      asset: u.asset,
+      modalPhase: u.modalPhase || '',
+      modalOpen: !!(els.modalRoot && !els.modalRoot.hidden),
+      modalTitle: modalTitle ? modalTitle.textContent : '',
+      modalText: modalBody ? modalBody.textContent : '',
+      buttons: Array.prototype.map.call(els.modalRoot.querySelectorAll('.modal-foot .btn'), (b) => ({ id: b.id, text: b.textContent, disabled: b.disabled })),
+      download: { jobId: u.download.jobId, state: u.download.state, bytes: u.download.bytes, total: u.download.total, error: u.download.error, file: u.download.file, route: u.download.route || '' },
+      applyError: u.applyError || '',
+      applyDir: u.applyDir || '',
+      applying: !!u.applying,
+      proxy: proxyPref(),
+      toastVisible: !!(toastEl && !toastEl.hidden),
+      toastText: toastEl ? toastEl.textContent : '',
+      menuBadge: !!(helpBtn && helpBtn.classList.contains('has-update')),
+    };
+  }
+
   /* ================= 交互事件 ================= */
   function bindClick(el, fn) {
     if (!el) return;
@@ -4658,6 +5116,10 @@
     if (typeof raw.subtitleEnabled === 'boolean') out.subtitleEnabled = raw.subtitleEnabled;
     if (typeof raw.subtitleSize === 'number' && isFinite(raw.subtitleSize)) out.subtitleSize = core.clamp(Math.round(raw.subtitleSize), 12, 72);
     if (typeof raw.subtitleDelayMs === 'number' && isFinite(raw.subtitleDelayMs)) out.subtitleDelayMs = core.clamp(Math.round(raw.subtitleDelayMs), -10000, 10000);
+    if (typeof raw.updateProxy === 'string') {
+      const t = raw.updateProxy.trim();
+      if (t === 'auto' || t === 'direct' || /^(https?|socks5h?):\/\/[^\s]{1,190}$/i.test(t)) out.updateProxy = t;
+    }
     if (raw.videoPositions && typeof raw.videoPositions === 'object' && !Array.isArray(raw.videoPositions)) {
       const vp = {};
       let n = 0;
@@ -4690,7 +5152,7 @@
     const prefs = Object.assign(
       {
         lastFolder: null, lastFile: null, slideshowIntervalMs: 3000, sidebarVisible: true, wheelMode: 'zoom', sortMode: 'name-asc', treeRoots: [], hiddenFolders: [],
-        videoVolume: 100, videoMuted: false, videoSpeed: 1, subtitleEnabled: true, subtitleSize: 28, subtitleDelayMs: 0, videoPositions: {},
+        videoVolume: 100, videoMuted: false, videoSpeed: 1, subtitleEnabled: true, subtitleSize: 28, subtitleDelayMs: 0, videoPositions: {}, updateProxy: 'auto',
       },
       sanitizeClientPrefs(info.prefs)
     );
@@ -4755,6 +5217,7 @@
     relayout();
     window.__potReady = true;
     try { api.signalReady(); } catch (e) { /* 非基准模式无监听，忽略 */ }
+    scheduleBackgroundUpdateCheck();
 
     /* 首屏就绪后再后台加载未加载的历史根，并静默剔除已不存在的根 */
     setTimeout(async () => {
@@ -5103,6 +5566,7 @@
     },
     waitVideo: waitVideo,
     videoState: videoStateInfo,
+    updateState: updateStateInfo,
     videoFrameStats: function () {
       if (!state.video.active || !videoEl.videoWidth) return null;
       try {

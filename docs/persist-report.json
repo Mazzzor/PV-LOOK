@@ -1,6 +1,6 @@
 {
-  "time": "2026-12-28T11:53:15.761Z",
-  "exe": "<project>\\dist\\PVLOOK-Portable-2.2.4.exe",
+  "time": "2026-12-28T13:01:04.922Z",
+  "exe": "<project>\\dist\\PVLOOK-Portable-2.3.0.exe",
   "ok": true,
   "total": 4,
   "passed": 4,
@@ -8,7 +8,7 @@
     {
       "phase": 1,
       "ok": true,
-      "ms": 788,
+      "ms": 1235,
       "exitCode": 0,
       "checks": [
         "default_100_unmuted",
@@ -19,7 +19,7 @@
     {
       "phase": 2,
       "ok": true,
-      "ms": 786,
+      "ms": 1544,
       "exitCode": 0,
       "checks": [
         "restored_37_state",
@@ -31,7 +31,7 @@
     {
       "phase": 3,
       "ok": true,
-      "ms": 798,
+      "ms": 1105,
       "exitCode": 0,
       "checks": [
         "restored_muted_state",
@@ -44,7 +44,7 @@
     {
       "phase": 4,
       "ok": true,
-      "ms": 782,
+      "ms": 1533,
       "exitCode": 0,
       "checks": [
         "restored_zero_state",

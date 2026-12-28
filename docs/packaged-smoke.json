@@ -13,7 +13,7 @@
   "contentState": "shown",
   "count": 12,
   "dropVisible": false,
-  "elapsedMs": 995,
+  "elapsedMs": 1238,
   "embeddedSubs": 0,
   "emptyTitle": "打开图片或文件夹开始浏览",
   "emptyVisible": false,
@@ -25,7 +25,7 @@
   "gridCurrent": -1,
   "gridSelected": 0,
   "gridVisible": false,
-  "imageSrc": "blob:http://tauri.localhost/726786a1-7fcd-4801-9994-1d3038c17158",
+  "imageSrc": "blob:http://tauri.localhost/77caf642-9fdf-4b51-bb6f-fd0ee8f77ce7",
   "imageState": "ready",
   "index": 0,
   "items": [
@@ -44,7 +44,7 @@
   ],
   "lastContent": {
     "kind": "full",
-    "ms": 13.2
+    "ms": 17.7
   },
   "mediaKind": "",
   "modalButtons": [],

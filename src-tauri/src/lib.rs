@@ -7,6 +7,7 @@ mod imgserver;
 mod natural;
 mod pick;
 mod settings;
+mod update;
 mod video;
 
 use fs_ops::FolderCache;
@@ -32,6 +33,8 @@ pub struct AppState {
     pub perf_config: Option<Value>,
     pub persist_out: Option<PathBuf>,
     pub persist_config: Option<Value>,
+    pub update_out: Option<PathBuf>,
+    pub update_config: Option<Value>,
     pub argv_paths: Vec<String>,
     pub always_on_top: Mutex<bool>,
     pub ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -83,6 +86,9 @@ fn app_init(state: State<AppState>) -> Value {
         "selftest": state.selftest_config.clone(),
         "perf": state.perf_config.clone(),
         "persist": state.persist_config.clone(),
+        "updateTest": state.update_config.clone(),
+        "startupProbe": state.startup_out.is_some(),
+        "updateDisabled": env_flag("POT_UPDATE_DISABLE"),
     })
 }
 
@@ -425,6 +431,113 @@ fn emit_open_paths(app: AppHandle, paths: Vec<String>) {
     let _ = app.emit("open-paths", paths);
 }
 
+// ---------------------------------------------------------------- 窗口贴顶缝隙补偿
+
+/// 计算贴顶补偿后的窗口外框 Y：把无边框窗口保留的不可见 resize/阴影边框推到屏幕外，
+/// 使菜单栏在窗口化贴顶时真正贴住屏幕上沿。仅当窗口顶部落在屏幕上边缘 ±2×边框范围内才补偿。
+pub fn snap_top_y(monitor_top: i32, outer_y: i32, border: i32) -> Option<i32> {
+    if border <= 0 {
+        return None;
+    }
+    if outer_y >= monitor_top - border * 2 && outer_y < monitor_top + border {
+        let want = monitor_top - border;
+        if outer_y != want {
+            return Some(want);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn invisible_border_y(scale: f64) -> i32 {
+    extern "system" {
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const SM_CYSIZEFRAME: i32 = 33;
+    const SM_CXPADDEDBORDER: i32 = 92;
+    let a = unsafe { GetSystemMetrics(SM_CYSIZEFRAME) };
+    let b = unsafe { GetSystemMetrics(SM_CXPADDEDBORDER) };
+    let px = (((a + b) as f64) * scale).round() as i32;
+    if px < 0 {
+        0
+    } else {
+        px
+    }
+}
+
+#[cfg(not(windows))]
+fn invisible_border_y(_scale: f64) -> i32 {
+    0
+}
+
+fn fix_top_edge_gap(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    if w.is_maximized().unwrap_or(false) || w.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let border = invisible_border_y(scale);
+    if border <= 0 {
+        return;
+    }
+    let Ok(Some(m)) = w.current_monitor() else { return };
+    let Ok(pos) = w.outer_position() else { return };
+    if let Some(want) = snap_top_y(m.position().y, pos.y, border) {
+        let _ = w.set_position(tauri::PhysicalPosition::new(pos.x, want));
+    }
+}
+
+#[tauri::command]
+fn window_probe(app: AppHandle) -> Value {
+    let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let border = invisible_border_y(scale);
+    let outer = w.outer_position().ok();
+    let inner = w.inner_position().ok();
+    let mon = w.current_monitor().ok().flatten();
+    let mt = mon.as_ref().map(|m| m.position().y).unwrap_or(0);
+    let ml = mon.as_ref().map(|m| m.position().x).unwrap_or(0);
+    let ih = inner.map(|p| p.y).unwrap_or(0);
+    let ix = inner.map(|p| p.x).unwrap_or(0);
+    json!({
+        "ok": true,
+        "borderPx": border,
+        "scaleFactor": (scale * 100.0).round() / 100.0,
+        "outerX": outer.map(|p| p.x).unwrap_or(0),
+        "outerY": outer.map(|p| p.y).unwrap_or(0),
+        "innerX": ix,
+        "innerY": ih,
+        "monitorTop": mt,
+        "monitorLeft": ml,
+        "monitorHeight": mon.as_ref().map(|m| m.size().height as i64).unwrap_or(0),
+        "maximized": w.is_maximized().unwrap_or(false),
+        "fullscreen": w.is_fullscreen().unwrap_or(false),
+        "clientTopGap": ih - mt,
+        /* 用户可见缝隙：窗口外框 Y + 不可见边框 - 屏幕上边缘（贴顶补偿后应 ≈ 0） */
+        "visibleTopGap": outer.map(|p| p.x).unwrap_or(0) * 0 + (outer.map(|p| p.y).unwrap_or(0) + border - mt),
+    })
+}
+
+#[tauri::command]
+fn window_move_to(app: AppHandle, x: i32, y: i32) -> Value {
+    let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    json!({ "ok": true, "x": x, "y": y })
+}
+
+#[tauri::command]
+fn window_move_to_top(app: AppHandle, offset: Option<i32>) -> Value {
+    let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
+    let Ok(Some(m)) = w.current_monitor() else { return json!({ "ok": false }) };
+    let off = offset.unwrap_or(2);
+    let pos = m.position();
+    let x = w.outer_position().map(|p| p.x).unwrap_or(pos.x);
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, pos.y + off));
+    // 有些平台/隐藏窗口不会派发 Moved 事件，这里主动补偿一次
+    fix_top_edge_gap(&app);
+    json!({ "ok": true, "monitorTop": pos.y, "movedTo": pos.y + off })
+}
+
 // ---------------------------------------------------------------- video / subtitles
 
 #[tauri::command]
@@ -477,6 +590,61 @@ fn subtitle_read(path: String) -> Value {
 #[tauri::command]
 fn subtitle_extract(path: String, index: usize) -> Value {
     video::subtitle_extract(&path, index)
+}
+
+#[tauri::command]
+fn update_test_write(state: State<AppState>, report: Value) -> bool {
+    if let Some(out) = &state.update_out {
+        if let Some(dir) = out.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
+        true
+    } else {
+        false
+    }
+}
+
+#[tauri::command]
+fn update_test_fail(state: State<AppState>, report: Value) {
+    let _ = update_test_write(state, report);
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    std::process::exit(1);
+}
+
+#[tauri::command]
+async fn update_check(proxy_pref: Option<String>) -> Value {
+    let pref = proxy_pref.unwrap_or_else(|| "auto".into());
+    match tauri::async_runtime::spawn_blocking(move || update::check_update(&pref)).await {
+        Ok(v) => v,
+        Err(e) => json!({ "ok": false, "error": format!("检查更新失败：{}", e) }),
+    }
+}
+
+#[tauri::command]
+fn update_download(url: String, digest: Option<String>, expected_size: Option<u64>, filename: String, proxy_pref: Option<String>) -> Value {
+    update::start_download(&url, digest.as_deref().unwrap_or(""), expected_size.unwrap_or(0), &filename, &proxy_pref.unwrap_or_else(|| "auto".into()))
+}
+
+#[tauri::command]
+fn update_download_status(id: u32) -> Value {
+    update::download_status(id)
+}
+
+#[tauri::command]
+fn update_cancel_download(id: u32) -> bool {
+    update::cancel_download(id);
+    true
+}
+
+#[tauri::command]
+fn update_apply(new_file: String, target_override: Option<String>) -> Value {
+    update::apply_update(&new_file, target_override)
+}
+
+#[tauri::command]
+fn open_external(url: String) -> bool {
+    update::open_external(&url)
 }
 
 #[tauri::command]
@@ -538,6 +706,8 @@ pub fn run() {
         perf_config: env_json("POT_PERF_CONFIG"),
         persist_out: env_path("POT_PERSIST_OUT"),
         persist_config: env_json("POT_PERSIST_CONFIG"),
+        update_out: env_path("POT_UPDATE_OUT"),
+        update_config: env_json("POT_UPDATE_TEST_CONFIG"),
         argv_paths: argv_paths(),
         always_on_top: Mutex::new(false),
         ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -579,6 +749,7 @@ pub fn run() {
                     *app.state::<AppState>().always_on_top.lock().unwrap() = true;
                 }
                 let _ = w.set_title("PV LOOK");
+                fix_top_edge_gap(app.handle());
             }
             Ok(())
         })
@@ -603,6 +774,17 @@ pub fn run() {
             media_codecs,
             persist_write,
             persist_fail,
+            update_test_write,
+            update_test_fail,
+            update_check,
+            update_download,
+            update_download_status,
+            update_cancel_download,
+            update_apply,
+            open_external,
+            window_probe,
+            window_move_to,
+            window_move_to_top,
             rename_image,
             trash_image,
             reveal,
@@ -626,6 +808,9 @@ pub fn run() {
         .run(move |app, event| {
             if let tauri::RunEvent::WindowEvent { label, event, .. } = &event {
                 if label == "main" {
+                    if let tauri::WindowEvent::Moved(_) = event {
+                        fix_top_edge_gap(app);
+                    }
                     if let tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed = event {
                         let snapshot = app.state::<AppState>().settings.lock().unwrap().clone();
                         let _ = settings::write(&snapshot);
@@ -637,4 +822,28 @@ pub fn run() {
                 let _ = settings::write(&snapshot);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snap_top_y;
+
+    #[test]
+    fn snap_top_y_only_near_edge() {
+        // 贴顶（在边框范围内）→ 外框上移到屏幕外，藏住不可见边框
+        assert_eq!(snap_top_y(0, 0, 8), Some(-8));
+        assert_eq!(snap_top_y(0, 2, 8), Some(-8));
+        assert_eq!(snap_top_y(0, 7, 8), Some(-8));
+        // 已补偿过 → 不再动（避免抖动）
+        assert_eq!(snap_top_y(0, -8, 8), None);
+        // 远离顶部（正常位置）→ 不干预
+        assert_eq!(snap_top_y(0, 40, 8), None);
+        assert_eq!(snap_top_y(0, 1080, 8), None);
+        // 多显示器顶部为负坐标同样适用
+        assert_eq!(snap_top_y(-1080, -1078, 8), Some(-1088));
+        // 无不可见边框（非 Windows/已关闭阴影）→ 不干预
+        assert_eq!(snap_top_y(0, 0, 0), None);
+        // 过度拖出屏幕（超出 2 倍边框）→ 尊重用户位置
+        assert_eq!(snap_top_y(0, -40, 8), None);
+    }
 }
