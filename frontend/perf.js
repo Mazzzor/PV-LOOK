@@ -22,6 +22,8 @@
 
     async function main() {
       metrics.startup = { toReadyMs: (window.__potEnv.initElapsedMs || 0) || Math.round(performance.now()) };
+      /* 性能基准在目录树标签下测量虚拟滚动/长列表定位（默认标签为默认专辑） */
+      if (pot().setSideTab) { pot().setSideTab('tree'); await sleep(120); }
 
       /* 打开 1200 张目录（3 次中位数） */
       const manyRuns = [];

@@ -1,5 +1,5 @@
 'use strict';
-/* 端到端自测：准备测试数据 → 隐藏窗口启动 exe → 读取 JSON 报告 */
+/* 端到端自测：准备测试数据 → 隐藏窗口启动 exe → 读取 JSON 报告 → 同 userData 重启校验（专辑重启清空） */
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -19,46 +19,86 @@ const dataRoot = path.join(ROOT, 'test', '.data');
 const cfg = prepare(dataRoot, { full: full });
 const exe = findExe();
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'pot-tauri-st-'));
-const outFile = path.join(userData, 'report.json');
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
-try { fs.unlinkSync(outFile); } catch (e) { /* ignore */ }
-const env = Object.assign({}, process.env, {
-  POT_HIDE_WINDOW: '1',
-  POT_USER_DATA: userData,
-  POT_SELFTEST_OUT: outFile,
-  POT_SELFTEST_CONFIG: JSON.stringify(cfg),
-});
 const t0 = Date.now();
-const child = cp.spawn(exe, [], { env, stdio: 'ignore', windowsHide: true });
-let exited = false;
-child.on('exit', () => { exited = true; });
-const deadline = Date.now() + 180000;
-function finish(code) {
-  try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
-  process.exit(code);
+
+function runPhase(phase, extraCfg, waitMs) {
+  return new Promise((resolve) => {
+    const outFile = path.join(userData, 'report-' + phase + '.json');
+    try { fs.unlinkSync(outFile); } catch (e) { /* ignore */ }
+    const env = Object.assign({}, process.env, {
+      POT_HIDE_WINDOW: '1',
+      POT_USER_DATA: userData,
+      POT_SELFTEST_OUT: outFile,
+      POT_SELFTEST_CONFIG: JSON.stringify(Object.assign({}, cfg, extraCfg || {})),
+    });
+    const child = cp.spawn(exe, [], { env, stdio: 'ignore', windowsHide: true });
+    let exited = false;
+    let settled = false;
+    child.on('exit', () => { exited = true; });
+    const deadline = Date.now() + waitMs;
+    const settle = (report) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(timer);
+      try { if (!exited) child.kill(); } catch (e) { /* ignore */ }
+      if (exited) { resolve({ report: report }); return; }
+      let waited = false;
+      const done = () => { if (waited) return; waited = true; resolve({ report: report }); };
+      child.once('exit', done);
+      setTimeout(done, 3000);
+    };
+    const timer = setInterval(() => {
+      if (fs.existsSync(outFile)) {
+        let text = '';
+        try { text = fs.readFileSync(outFile, 'utf8'); } catch (e) { return; }
+        if (!text) return;
+        let report;
+        try { report = JSON.parse(text); } catch (e) { return; }
+        settle(report);
+      } else if (Date.now() > deadline || (exited && !fs.existsSync(outFile))) {
+        settle(null);
+      }
+    }, 200);
+  });
 }
-const timer = setInterval(() => {
-  if (fs.existsSync(outFile)) {
-    clearInterval(timer);
-    let text = '';
-    try { text = fs.readFileSync(outFile, 'utf8'); } catch (e) { /* retry */ return; }
-    if (!text) return;
-    let report;
-    try { report = JSON.parse(text); } catch (e) { return; }
-    fs.writeFileSync(outPath, JSON.stringify(report, null, 2));
-    for (const r of report.results || []) {
-      console.log('SELFTEST ' + (r.pass ? 'PASS' : 'FAIL') + ' ' + r.name + ' (' + r.ms + 'ms)');
-      if (!r.pass) console.log('  ' + String(r.error || '').split('\n').slice(0, 3).join('\n  '));
-    }
-    console.log('SELFTEST_SUMMARY ' + JSON.stringify({ total: report.total, passed: report.passed, failed: report.failed, consoleErrors: (report.consoleErrors || []).length }));
-    if ((report.consoleErrors || []).length) console.log('SELFTEST_CONSOLE_ERRORS ' + JSON.stringify(report.consoleErrors.slice(0, 6)));
-    console.log('OUT ' + outPath + '  (' + (Date.now() - t0) + 'ms)');
-    try { if (!exited) child.kill(); } catch (e) { /* ignore */ }
-    finish(report.ok ? 0 : 1);
-  } else if (Date.now() > deadline || (exited && !fs.existsSync(outFile))) {
-    clearInterval(timer);
+
+function cleanup() {
+  try { fs.rmSync(userData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+}
+
+(async () => {
+  const main = await runPhase('main', {}, 180000);
+  const report = main.report;
+  if (!report) {
     console.error('自测超时或未产生报告');
-    try { child.kill(); } catch (e) { /* ignore */ }
-    finish(2);
+    cleanup();
+    process.exit(2);
   }
-}, 200);
+  /* 重启校验：同一 userData 再启动一次，验证默认专辑纯内存（重启清空）且启动恢复不写入专辑 */
+  if (report.ok) {
+    const restart = await runPhase('restart', { restartCheckOnly: true }, 60000);
+    if (restart.report && Array.isArray(restart.report.results)) {
+      for (const r of restart.report.results) report.results.push(r);
+      if (Array.isArray(restart.report.consoleErrors) && restart.report.consoleErrors.length) {
+        report.consoleErrors = (report.consoleErrors || []).concat(restart.report.consoleErrors);
+      }
+    } else {
+      report.results.push({ name: 'album_restart_clear', pass: false, ms: 0, error: 'restart phase produced no report' });
+    }
+    report.total = report.results.length;
+    report.passed = report.results.filter((r) => r.pass).length;
+    report.failed = report.total - report.passed;
+    report.ok = report.failed === 0 && (report.consoleErrors || []).length === 0;
+  }
+  fs.writeFileSync(outPath, JSON.stringify(report, null, 2));
+  for (const r of report.results || []) {
+    console.log('SELFTEST ' + (r.pass ? 'PASS' : 'FAIL') + ' ' + r.name + ' (' + r.ms + 'ms)');
+    if (!r.pass) console.log('  ' + String(r.error || '').split('\n').slice(0, 3).join('\n  '));
+  }
+  console.log('SELFTEST_SUMMARY ' + JSON.stringify({ total: report.total, passed: report.passed, failed: report.failed, consoleErrors: (report.consoleErrors || []).length }));
+  if ((report.consoleErrors || []).length) console.log('SELFTEST_CONSOLE_ERRORS ' + JSON.stringify(report.consoleErrors.slice(0, 6)));
+  console.log('OUT ' + outPath + '  (' + (Date.now() - t0) + 'ms)');
+  cleanup();
+  process.exit(report.ok ? 0 : 1);
+})();

@@ -434,7 +434,7 @@ body {
   position: relative;
   z-index: 10;
 }
-body.no-sidebar #sidebar { display: none; }
+body.no-sidebar #sidebar { display: none !important; }
 
 /* ===== 侧栏（PotPlayer 风格播放列表面板 + 资源管理器树） ===== */
 #sidebar {
@@ -448,7 +448,7 @@ body.no-sidebar #sidebar { display: none; }
   position: relative;
   z-index: 10;
 }
-body.no-sidebar #sidebar { display: none; }
+body.no-sidebar #sidebar { display: none !important; }
 
 .side-head {
   flex: 0 0 auto;
@@ -461,6 +461,66 @@ body.no-sidebar #sidebar { display: none; }
   border-bottom: 1px solid #2b313b;
 }
 .side-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: #e9edf3; min-width: 0; letter-spacing: 0.3px; }
+
+/* 专辑标签栏（v2.5.0）：默认专辑 + 数量徽标 | 目录树 */
+.side-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 8px 0;
+  background: #1c2129;
+  border-bottom: 1px solid #2b313b;
+}
+.side-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 27px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-tab:hover { color: #eef1f5; background: rgba(255, 255, 255, 0.05); }
+.side-tab.active {
+  color: var(--accent-strong);
+  background: #171b21;
+  border-color: #2b313b;
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.side-tab-badge {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(201, 224, 74, 0.16);
+  color: var(--accent-strong);
+  font-size: 10.5px;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+.side-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.side-pane[hidden] { display: none !important; }
+.side-pane .side-empty { flex: 1 1 auto; }
 .icon-btn {
   width: 26px; height: 26px;
   border: 0; border-radius: 4px;
@@ -955,7 +1015,6 @@ body.video-mode .ctl-zoom,
 body.video-mode .ctl-tools #btn-grid,
 body.video-mode #grid-view { display: none !important; }
 body.video-mode .ctl-video { display: flex; }
-body.video-mode #sidebar { display: flex; }
 .ctl-video { display: none; gap: 6px; }
 
 #video-volume {

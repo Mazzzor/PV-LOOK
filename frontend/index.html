@@ -111,12 +111,26 @@
         </div>
         <button class="icon-btn" id="btn-sidebar-close" data-icon="close" title="隐藏播放列表 (Ctrl+B)"></button>
       </div>
-      <!-- 虚拟滚动目录树：只渲染可视区域行（根目录 → 子目录 → 图片，懒加载） -->
-      <div class="playlist-wrap" id="playlist-wrap">
-        <div id="pl-sticky" hidden></div>
-        <ul id="playlist" class="playlist"></ul>
+      <!-- 专辑标签栏：默认专辑（临时列表）| 目录树 -->
+      <div class="side-tabs" id="side-tabs" role="tablist" aria-label="播放列表面板">
+        <button class="side-tab active" id="tab-album" type="button" role="tab" data-tab="album" aria-selected="true" title="默认专辑（临时列表，重启清空）">默认专辑 <span class="side-tab-badge" id="album-badge">0</span></button>
+        <button class="side-tab" id="tab-tree" type="button" role="tab" data-tab="tree" aria-selected="false" title="目录树">目录树</button>
       </div>
-      <div class="side-empty" id="side-empty">点击下方「添加」选择目录，或打开文件夹开始浏览</div>
+      <div class="side-pane" id="side-tree-pane" hidden>
+        <!-- 虚拟滚动目录树：只渲染可视区域行（根目录 → 子目录 → 图片，懒加载） -->
+        <div class="playlist-wrap" id="playlist-wrap">
+          <div id="pl-sticky" hidden></div>
+          <ul id="playlist" class="playlist"></ul>
+        </div>
+        <div class="side-empty" id="side-empty">点击下方「添加」选择目录，或打开文件夹开始浏览</div>
+      </div>
+      <div class="side-pane" id="side-album-pane">
+        <!-- 默认专辑：平铺临时列表（无目录层级，独立虚拟滚动） -->
+        <div class="playlist-wrap" id="album-wrap">
+          <ul id="album-list" class="playlist"></ul>
+        </div>
+        <div class="side-empty" id="album-empty">打开图片或视频后会出现在这里</div>
+      </div>
       <div class="side-toolbar" id="side-toolbar">
         <button class="side-tool" id="btn-tree-add" type="button" title="添加目录到播放列表…">添加</button>
         <button class="side-tool" id="btn-tree-remove" type="button" title="从列表移除选中的目录（不删除磁盘文件）">删除</button>

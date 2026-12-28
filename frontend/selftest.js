@@ -45,6 +45,32 @@
 
     await waitUntil(() => window.__potReady, 20000, 'renderer ready');
 
+    if (cfg.restartCheckOnly) {
+      await step('album_restart_clear', async () => {
+        const s = await snap();
+        assert(s.sideTab === 'album', 'restart default tab album ' + s.sideTab);
+        assert(s.albumCount === 0 && s.albumBadge === '0', 'album cleared after restart ' + s.albumCount + ' badge ' + s.albumBadge);
+        assert(s.albumEmptyVisible === true && s.albumEmptyText.indexOf('打开图片或视频') !== -1, 'album empty hint after restart ' + s.albumEmptyText);
+        assert(s.count > 0 && s.folder && s.folder.toLowerCase() === cfg.sampleDir.toLowerCase(), 'startup restored folder ' + s.folder + ' count ' + s.count);
+        assert(s.albumCount === 0, 'startup restore did not write album');
+        return { restoredFolder: s.folder, restoredCount: s.count, albumCount: s.albumCount };
+      });
+      const passed = results.filter((r) => r.pass).length;
+      const report = {
+        time: new Date().toISOString(),
+        backend: 'tauri',
+        total: results.length,
+        passed: passed,
+        failed: results.length - passed,
+        consoleErrors: consoleErrors,
+        results: results,
+        ok: passed === results.length && consoleErrors.length === 0,
+      };
+      console.error = origError;
+      await window.potApi.selftestDone(report);
+      return;
+    }
+
     const sampleDir = cfg.sampleDir;
     const tmpDir = cfg.tmpDir;
     const corruptDir = cfg.corruptDir;
@@ -70,7 +96,16 @@
       assert(s.ready === true, 'ready flag');
       assert(s.count === 0 && s.emptyVisible === true, 'initial empty state');
       assert(s.statusName === '未打开图片', 'initial tb-info name ' + s.statusName);
-      return { title: document.title, panel: s.panelTitle };
+      /* v2.5.0：默认激活「默认专辑」标签，空状态提示 + 数量 0；无「新建专辑」按钮 */
+      assert(s.sideTab === 'album' && s.albumPaneVisible === true && s.treePaneVisible === false, 'default album tab active');
+      assert(s.albumCount === 0 && s.albumBadge === '0', 'album initial empty badge ' + s.albumBadge);
+      assert(s.albumEmptyVisible === true && s.albumEmptyText.indexOf('打开图片或视频') !== -1, 'album empty hint ' + s.albumEmptyText);
+      const tabs = Array.from(document.querySelectorAll('#side-tabs .side-tab'));
+      assert(tabs.length === 2, 'two side tabs ' + tabs.length);
+      assert(tabs[0].textContent.indexOf('默认专辑') !== -1 && tabs[0].querySelector('#album-badge'), 'album tab with badge');
+      assert(tabs[1].textContent.indexOf('目录树') !== -1, 'tree tab');
+      assert(document.getElementById('sidebar').textContent.indexOf('新建专辑') === -1, 'no new album button');
+      return { title: document.title, panel: s.panelTitle, tab: s.sideTab };
     });
 
     await step('open_folder', async () => {
@@ -84,10 +119,169 @@
       assert(s.treeRootCount >= 1 && s.panelTitle === '播放列表', 'tree panel');
       assert(s.sidebarVisible && s.sidebarWidth > 200, 'sidebar visible');
       assert(Math.abs(s.scale - core().fitScale(1280, 720, s.stageW, s.stageH, 0)) < 1e-6, 'fit scale');
-      return { count: s.count, stage: s.stageW + 'x' + s.stageH };
+      /* 打开文件夹会整目录收录到默认专辑（顺序与打开后默认排序一致） */
+      assert(s.albumCount === N && s.albumBadge === String(N), 'album collected folder ' + s.albumCount + ' badge ' + s.albumBadge);
+      assert(JSON.stringify(s.albumNames) === JSON.stringify(expectedNames), 'album folder order ' + JSON.stringify(s.albumNames));
+      return { count: s.count, stage: s.stageW + 'x' + s.stageH, album: s.albumCount };
     });
 
     function core() { return window.PlayerCore; }
+
+    await step('album_temp_list', async () => {
+      if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
+      const input = document.getElementById('tree-search');
+      const setSearch = async (q) => { input.value = q; input.dispatchEvent(new Event('input', { bubbles: true })); await sleep(120); };
+      const keyInput = (key) => { input.dispatchEvent(new KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true })); };
+      const clickTab = async (id) => { document.getElementById(id).click(); await sleep(200); };
+      const albumProbe = () => pot().albumProbe();
+      clickTab('tab-album');
+      let s = await snap();
+      assert(s.sideTab === 'album' && s.albumPaneVisible === true && s.treePaneVisible === false, 'album tab active');
+      assert(s.albumCount === cfg.expectedNames.length, 'baseline album count ' + s.albumCount);
+      assert(JSON.stringify(s.albumNames) === JSON.stringify(cfg.expectedNames), 'baseline album order');
+      assert(s.albumBadge === String(cfg.expectedNames.length), 'badge equals count ' + s.albumBadge);
+      const baseCount = s.albumCount;
+      let p = albumProbe();
+      assert(p.rowsRendered > 0 && p.rows.length > 0, 'album rows rendered');
+      assert(p.rows.every((r) => r.title && r.title.indexOf(':') !== -1), 'album rows title full path');
+      assert(p.rows.some((r) => r.icon.indexOf('image') !== -1), 'album image icon');
+      assert(p.rows.some((r) => r.current === true), 'current item highlighted in album');
+      /* 打开文件夹：整目录按顺序追加到末尾 */
+      await pot().openFolder(cfg.tree.rootA);
+      await waitImage();
+      await sleep(160);
+      s = await snap();
+      assert(s.albumCount === baseCount + 2, 'folder open appends all media ' + s.albumCount);
+      assert(s.albumNames.slice(-2).join(',') === 'pic1.png,pic2.png', 'appended order ' + JSON.stringify(s.albumNames.slice(-4)));
+      assert(s.albumBadge === String(s.albumCount), 'badge updated ' + s.albumBadge);
+      const afterRootA = s.albumCount;
+      await pot().openFolder(cfg.tree.rootA);
+      await waitImage();
+      await sleep(140);
+      s = await snap();
+      assert(s.albumCount === afterRootA, 'reopen folder no duplicate ' + s.albumCount);
+      /* 打开单个文件：只追加该文件，不收录同目录其他文件 */
+      await pot().openPaths([cfg.tree.a1]);
+      await waitImage();
+      await sleep(180);
+      s = await snap();
+      assert(s.folder.toLowerCase() === cfg.tree.sub1.toLowerCase(), 'single file view folder ' + s.folder);
+      assert(s.name === 'a1.png', 'single file selected ' + s.name);
+      assert(s.albumCount === afterRootA + 1, 'single file adds only 1: ' + s.albumCount);
+      assert(s.albumNames[s.albumNames.length - 1] === 'a1.png', 'single appended a1');
+      assert(s.albumNames.indexOf('a2.png') === -1, 'sibling a2 not collected');
+      const afterSingle = s.albumCount;
+      await pot().openPaths([cfg.tree.a1]);
+      await waitImage();
+      await sleep(140);
+      s = await snap();
+      assert(s.albumCount === afterSingle, 'repeat single no duplicate ' + s.albumCount);
+      assert(s.sideTab === 'album', 'still album tab');
+      /* 点击跨目录专辑项：切换文件夹并高亮，不重复收录 */
+      assert(pot().albumClick(cfg.expectedNames[0]) === true, 'albumClick sample item');
+      await waitImage();
+      await sleep(180);
+      s = await snap();
+      assert(s.folder.toLowerCase() === cfg.sampleDir.toLowerCase() && s.name === cfg.expectedNames[0], 'album click cross-folder ' + JSON.stringify({ f: s.folder, n: s.name }));
+      assert(s.albumCount === afterSingle, 'album click does not re-collect');
+      p = albumProbe();
+      assert(p.rows.some((r) => r.name === cfg.expectedNames[0] && r.current === true), 'clicked album item current');
+      /* 搜索过滤（按文件名）+ Enter 打开首个匹配 + Esc 清空 */
+      await setSearch('numbered');
+      p = albumProbe();
+      assert(JSON.stringify(p.viewNames) === JSON.stringify(['numbered-2.png', 'numbered-10.png']), 'album search filter ' + JSON.stringify(p.viewNames));
+      assert(p.badge === String(afterSingle), 'badge is unfiltered count ' + p.badge);
+      assert(p.rows.length === 2, 'filtered rows rendered ' + p.rows.length);
+      keyInput('Enter');
+      await waitImage();
+      await sleep(180);
+      s = await snap();
+      assert(s.name === 'numbered-2.png', 'Enter opens first match ' + s.name);
+      assert(s.albumCount === afterSingle, 'search open does not collect');
+      keyInput('Escape');
+      await sleep(140);
+      p = albumProbe();
+      assert(input.value === '' && p.searchQuery === '' && p.viewNames.length === afterSingle, 'Esc clears album search ' + JSON.stringify({ v: input.value, q: p.searchQuery, n: p.viewNames.length }));
+      /* 排序：按当前 sortMode 重排专辑 */
+      const sortBtn = document.getElementById('btn-tree-sort');
+      const mode0 = (await snap()).sortMode;
+      sortBtn.click();
+      await sleep(180);
+      s = await snap();
+      const mode1 = s.sortMode;
+      assert(mode1 !== mode0, 'sort mode changed ' + mode0 + ' -> ' + mode1);
+      const ascNames = core().sortByMode(s.albumNames.map((n) => ({ name: n })), 'name-asc').map((x) => x.name);
+      const descNames = core().sortByMode(s.albumNames.map((n) => ({ name: n })), 'name-desc').map((x) => x.name);
+      assert(JSON.stringify(s.albumNames) === JSON.stringify(mode1 === 'name-desc' ? descNames : ascNames), 'album sorted by ' + mode1);
+      assert(s.albumCount === afterSingle, 'sort keeps count');
+      sortBtn.click(); await sleep(90); sortBtn.click(); await sleep(90); sortBtn.click(); await sleep(160);
+      s = await snap();
+      assert(s.sortMode === 'name-asc', 'sort restored ' + s.sortMode);
+      /* 删除（专辑）：无选中时移除当前项，不删磁盘 */
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      await sleep(140);
+      s = await snap();
+      assert(s.name === cfg.expectedNames[0], 'sample reopened current first ' + s.name);
+      const beforeDel = s.albumCount;
+      document.getElementById('btn-tree-remove').click();
+      await sleep(160);
+      s = await snap();
+      assert(s.albumCount === beforeDel - 1, 'album remove current count ' + s.albumCount);
+      assert(s.albumNames.indexOf(cfg.expectedNames[0]) === -1, 'current removed from album');
+      assert(await api.exists(join(cfg.sampleDir, cfg.expectedNames[0])), 'disk file kept after album remove');
+      assert(s.toast.indexOf('默认专辑') !== -1 && s.toast.indexOf('未删除磁盘文件') !== -1, 'remove toast ' + s.toast);
+      /* 删除（专辑）：选中项优先 */
+      assert(pot().albumClick('pic1.png') === true, 'albumClick pic1');
+      await waitImage();
+      await sleep(160);
+      s = await snap();
+      assert(s.name === 'pic1.png', 'clicked pic1 ' + s.name);
+      const beforeDel2 = s.albumCount;
+      document.getElementById('btn-tree-remove').click();
+      await sleep(160);
+      s = await snap();
+      assert(s.albumCount === beforeDel2 - 1 && s.albumNames.indexOf('pic1.png') === -1, 'selected removed from album');
+      assert(await api.exists(cfg.tree.pic1), 'disk pic1 kept');
+      /* 切到目录树：原功能正常（搜索/行渲染），再切回专辑内容保留 */
+      const albumBeforeTree = (await snap()).albumNames.slice();
+      clickTab('tab-tree');
+      s = await snap();
+      assert(s.sideTab === 'tree' && s.treePaneVisible === true && s.albumPaneVisible === false, 'tree tab active');
+      assert(document.querySelectorAll('#playlist .pl-item').length > 0, 'tree rows rendered');
+      pot().treeSetSearch('pic');
+      await sleep(220);
+      let t = pot().tree();
+      assert(t.flat.some((r) => r.kind === 'image' && r.name.indexOf('pic') === 0), 'tree search still works');
+      pot().treeSetSearch('');
+      await sleep(160);
+      clickTab('tab-album');
+      s = await snap();
+      assert(s.sideTab === 'album' && s.albumPaneVisible === true && s.treePaneVisible === false, 'album tab back');
+      assert(JSON.stringify(s.albumNames) === JSON.stringify(albumBeforeTree), 'album preserved across tab switch');
+      assert(s.albumBadge === String(albumBeforeTree.length), 'badge preserved ' + s.albumBadge);
+      /* 长列表虚拟滚动：打开 150 张目录，专辑追加 150；滚到底部渲染行数仍受控 */
+      const beforeLong = s.albumCount;
+      await pot().openFolder(cfg.longList);
+      await waitImage();
+      await sleep(180);
+      s = await snap();
+      assert(s.albumCount === beforeLong + 150, 'longList appended 150: ' + s.albumCount);
+      assert(s.albumBadge === String(s.albumCount), 'badge long count');
+      const wrap = document.getElementById('album-wrap');
+      wrap.scrollTop = wrap.scrollHeight;
+      wrap.dispatchEvent(new Event('scroll'));
+      await sleep(240);
+      p = albumProbe();
+      assert(p.rowsRendered <= 40 && p.rows.length <= 40, 'album virtual rows bounded ' + p.rowsRendered);
+      assert(p.scrollTop > 1000, 'album scrolled ' + p.scrollTop);
+      /* 恢复测试环境：当前目录回到 sampleDir、目录树只保留 sampleDir 根，标签回到目录树 */
+      await pot().resetTreeRoots([cfg.sampleDir]);
+      await waitImage();
+      pot().setSideTab('tree');
+      await sleep(180);
+      return { baseCount: baseCount, afterRootA: afterRootA, afterSingle: afterSingle, longCount: s.albumCount };
+    });
 
     await step('all_formats_load', async () => {
       const detail = [];
@@ -140,6 +334,8 @@
     });
 
     await step('tree_panel', async () => {
+      pot().setSideTab('tree');
+      await sleep(180);
       const ui = await (async () => {
         const title = document.getElementById('side-title');
         const add = document.getElementById('btn-tree-add');
@@ -1219,12 +1415,15 @@
       s = await snap();
       assert(s.name === target && s.path.toLowerCase().endsWith(target.toLowerCase()), 'renamed state');
       assert((await api.exists(join(sampleDir, target))) && !(await api.exists(join(sampleDir, oldName))), 'disk renamed');
+      assert(s.albumNames.indexOf(target) !== -1 && s.albumNames.indexOf(oldName) === -1, 'album renamed sync ' + JSON.stringify(s.albumNames.slice(0, 4)));
       pot().cmd('rename');
       await sleep(80);
       pot().setRenameValue(oldName);
       pot().clickModalButton('rename-ok');
       await waitUntil(async () => { const x = await snap(); return !x.modalVisible && x.name === oldName; }, 6000, 'renamed back');
       await waitImage();
+      s = await snap();
+      assert(s.albumNames.indexOf(oldName) !== -1 && s.albumNames.indexOf(target) === -1, 'album rename-back sync');
 
       /* 删除：取消保留 → 确认进回收站 */
       const delDir = cfg.delDir;
@@ -1234,6 +1433,7 @@
       assert(s.count === 2, 'del fixture ' + s.count);
       const firstItem = s.name;
       const otherItem = s.items.find((n) => n !== firstItem);
+      assert(s.albumNames.indexOf(firstItem) !== -1 && s.albumNames.indexOf(otherItem) !== -1, 'album collected del dir');
       pot().cmd('delete');
       await sleep(80);
       s = await snap();
@@ -1250,12 +1450,14 @@
       s = await snap();
       assert(!(await api.exists(join(delDir, firstItem))), 'file moved to recycle bin');
       assert(s.items[0] === otherItem && s.toast.indexOf('回收站') !== -1, 'list & toast');
+      assert(s.albumNames.indexOf(firstItem) === -1 && s.albumNames.indexOf(otherItem) !== -1, 'album delete sync removed ' + firstItem);
       pot().cmd('delete');
       await sleep(80);
       pot().clickModalButton('modal-ok');
       await waitUntil(async () => { const x = await snap(); return x.count === 0; }, 10000, 'last deleted');
       s = await snap();
       assert(s.emptyVisible && s.emptyTitle === '该文件夹中没有图片', 'empty state');
+      assert(s.albumNames.indexOf(otherItem) === -1, 'album delete sync removed last ' + otherItem);
       return { ok: true };
     });
 
@@ -1750,6 +1952,121 @@
       await waitImage();
       s = await snap();
       assert(s.name === cfg.expectedNames[0], 'state after restore ' + s.name);
+      return detail;
+    });
+
+    await step('sidebar_close', async () => {
+      if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
+      const sbShown = () => {
+        const el = document.getElementById('sidebar');
+        const r = el.getBoundingClientRect();
+        return getComputedStyle(el).display !== 'none' && r.width > 0 && r.height > 0;
+      };
+      const detail = {};
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      await sleep(140);
+      if (!(await snap()).sidebarVisible) { pot().cmd('toggleSidebar'); await sleep(160); }
+      assert(sbShown() === true, 'sidebar visible before close');
+      /* 图片模式：关闭按钮隐藏，Ctrl+B 重新显示 */
+      document.getElementById('btn-sidebar-close').click();
+      await sleep(160);
+      let s = await snap();
+      assert(s.sidebarVisible === false && sbShown() === false, 'image mode close button hides sidebar');
+      pot().key('b', { ctrlKey: true });
+      await sleep(160);
+      s = await snap();
+      assert(s.sidebarVisible === true && sbShown() === true, 'Ctrl+B shows sidebar');
+      /* 视频模式：Ctrl+B / 关闭按钮都能真正隐藏并可重新显示 */
+      if (cfg.hasVideos) {
+        await pot().openFolder(cfg.mediaDir);
+        await waitImage();
+        pot().clickPlaylist(1);
+        const v = await pot().waitVideo(15000);
+        assert(v.ok, 'video ready for sidebar_close');
+        s = await snap();
+        assert(s.bodyClasses.indexOf('video-mode') !== -1, 'video-mode active');
+        assert(sbShown() === true, 'sidebar visible in video mode before close');
+        pot().key('b', { ctrlKey: true });
+        await sleep(160);
+        s = await snap();
+        assert(s.sidebarVisible === false && sbShown() === false, 'video mode Ctrl+B hides sidebar');
+        pot().key('b', { ctrlKey: true });
+        await sleep(160);
+        s = await snap();
+        assert(s.sidebarVisible === true && sbShown() === true, 'video mode Ctrl+B shows sidebar');
+        document.getElementById('btn-sidebar-close').click();
+        await sleep(160);
+        s = await snap();
+        assert(s.sidebarVisible === false && sbShown() === false, 'video mode close button hides sidebar');
+        pot().cmd('toggleSidebar');
+        await sleep(160);
+        await pot().openFolder(cfg.sampleDir);
+        await waitImage();
+        await sleep(140);
+      }
+      /* 音频模式（若可用） */
+      if (cfg.hasAudio) {
+        await pot().openFolder(cfg.audioDir);
+        await waitImage();
+        pot().loadImage(1);
+        const av = await pot().waitVideo(15000);
+        assert(av.ok, 'audio ready for sidebar_close');
+        s = await snap();
+        assert(s.bodyClasses.indexOf('audio-mode') !== -1, 'audio-mode active');
+        assert(sbShown() === true, 'sidebar visible in audio mode before close');
+        document.getElementById('btn-sidebar-close').click();
+        await sleep(160);
+        s = await snap();
+        assert(s.sidebarVisible === false && sbShown() === false, 'audio mode close button hides sidebar');
+        pot().key('b', { ctrlKey: true });
+        await sleep(160);
+        s = await snap();
+        assert(s.sidebarVisible === true && sbShown() === true, 'audio mode Ctrl+B shows sidebar');
+        await pot().openFolder(cfg.sampleDir);
+        await waitImage();
+        await sleep(140);
+      }
+      /* 全屏：body.fullscreen 隐藏侧栏；Ctrl+B 仍切换状态，退出全屏后恢复 */
+      pot().setFullscreenUi(true);
+      await sleep(120);
+      assert(sbShown() === false, 'fullscreen hides sidebar');
+      pot().key('b', { ctrlKey: true });
+      await sleep(140);
+      s = await snap();
+      assert(s.sidebarVisible === false, 'Ctrl+B in fullscreen toggles sidebar state off');
+      pot().setFullscreenUi(false);
+      await sleep(140);
+      assert(sbShown() === false, 'exiting fullscreen keeps hidden state');
+      pot().key('b', { ctrlKey: true });
+      await sleep(140);
+      s = await snap();
+      assert(s.sidebarVisible === true && sbShown() === true, 'Ctrl+B after fullscreen shows sidebar');
+      /* 窄窗口自动收起 → 强制展开 → 再点真正隐藏 → 再点显示；恢复宽度 */
+      await api.windowSetSize(320, 200);
+      await sleep(420);
+      let L = window.__pot.layoutProbe();
+      assert(L.sidebarShown === false, 'auto hidden at 320x200');
+      pot().cmd('toggleSidebar');
+      await sleep(220);
+      L = window.__pot.layoutProbe();
+      assert(L.sidebarShown === true, 'narrow force-open shows sidebar');
+      pot().cmd('toggleSidebar');
+      await sleep(220);
+      L = window.__pot.layoutProbe();
+      s = await snap();
+      assert(L.sidebarShown === false && s.sidebarVisible === false, 'narrow second toggle really hides sidebar');
+      document.getElementById('btn-sidebar-close');
+      pot().cmd('toggleSidebar');
+      await sleep(220);
+      L = window.__pot.layoutProbe();
+      assert(L.sidebarShown === true, 'narrow toggle shows sidebar again');
+      await api.windowSetSize(1280, 820);
+      await sleep(520);
+      L = window.__pot.layoutProbe();
+      s = await snap();
+      assert(L.sidebarShown === true && s.sidebarVisible === true, 'wide restore keeps sidebar visible');
+      detail.modes = ['image', 'video', 'audio', 'fullscreen', 'narrow'];
       return detail;
     });
 

@@ -45,6 +45,14 @@
     playlist: $('#playlist'),
     plSticky: $('#pl-sticky'),
     sideEmpty: $('#side-empty'),
+    tabAlbum: $('#tab-album'),
+    tabTree: $('#tab-tree'),
+    albumBadge: $('#album-badge'),
+    treePane: $('#side-tree-pane'),
+    albumPane: $('#side-album-pane'),
+    albumWrap: $('#album-wrap'),
+    albumList: $('#album-list'),
+    albumEmpty: $('#album-empty'),
     btnSidebarClose: $('#btn-sidebar-close'),
     btnTreeAdd: $('#btn-tree-add'),
     btnTreeRemove: $('#btn-tree-remove'),
@@ -219,6 +227,10 @@
     wheelMode: 'zoom',
     sortMode: 'name-asc',
     searchQuery: '',
+    sideTab: 'album',
+    album: [],
+    albumSelectedKey: '',
+    albumSearchQuery: '',
     tree: { roots: [], nodes: new Map(), hiddenFolders: new Set() },
     treeFlat: [],
     currentRowIndex: -1,
@@ -898,9 +910,9 @@
       if (!p) continue;
       const info = await api.resolvePath(p);
       if (info && info.kind === 'folder') { await openFolder(info.folder); return true; }
-      if (info && info.kind === 'image') { await openFolder(info.folder, { selectFile: info.file }); return true; }
-      if (info && info.kind === 'video') { await openFolder(info.folder, { selectFile: info.file }); return true; }
-      if (info && info.kind === 'audio') { await openFolder(info.folder, { selectFile: info.file }); return true; }
+      if (info && info.kind === 'image') { await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); return true; }
+      if (info && info.kind === 'video') { await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); return true; }
+      if (info && info.kind === 'audio') { await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); return true; }
       if (info && info.kind === 'unsupported') unsupported = p;
     }
     if (unsupported) showToast('不支持的文件类型：' + unsupported);
@@ -927,6 +939,7 @@
       showToast(res && res.error ? res.error : '无法打开文件夹');
       return false;
     }
+    state.albumSelectedKey = '';
     if (state.slideshow.active) pauseSlideshow();
     const folderChanged = !state.folder || !samePath(state.folder, res.folder);
     state.folder = res.folder;
@@ -956,6 +969,16 @@
       state.items = nodeForFolder.images.slice();
     } else {
       state.items = sortItemsForMode(res.items || []);
+    }
+
+    /* 默认专辑收录（纯内存临时列表）：文件夹=整目录按当前顺序；单文件打开=仅该文件；启动恢复传 collectAlbum:false */
+    if (options.collectAlbum !== false) {
+      if (options.albumSingleFile) {
+        const single = state.items.find((it) => samePath(it.path, options.albumSingleFile)) || { path: options.albumSingleFile, name: baseName(options.albumSingleFile), mtimeMs: 0 };
+        collectAlbum('file', res.folder, single);
+      } else {
+        collectAlbum('folder', res.folder, state.items);
+      }
     }
 
     if (!state.items.length) {
@@ -2477,20 +2500,28 @@
   }
 
   function toggleSidebar() {
-    const autoHidden = document.body.classList.contains('auto-narrow');
-    if (autoHidden && state.sidebarVisible) {
+    const cls = document.body.classList;
+    const autoHidden = cls.contains('auto-narrow');
+    if (autoHidden && !state.sidebarOverride) {
       /* 窄窗口下侧栏是被自动收起的：本次点击视为强制展开 */
       state.sidebarOverride = true;
+      state.sidebarVisible = true;
+      cls.remove('auto-narrow');
     } else {
       state.sidebarOverride = true;
       state.sidebarVisible = !state.sidebarVisible;
     }
-    document.body.classList.toggle('no-sidebar', !state.sidebarVisible);
+    cls.toggle('no-sidebar', !state.sidebarVisible);
     savePrefs({ sidebarVisible: state.sidebarVisible });
     if (state.sidebarVisible) {
-      renderPlaylistWindow();
-      const ri = currentRowIndexNow();
-      if (ri >= 0) ensurePlaylistRowVisible(ri);
+      if (state.sideTab === 'album') {
+        renderAlbumWindow();
+        updateAlbumHighlight(true);
+      } else {
+        renderPlaylistWindow();
+        const ri = currentRowIndexNow();
+        if (ri >= 0) ensurePlaylistRowVisible(ri);
+      }
     }
     relayout();
     updateChrome();
@@ -3101,6 +3132,275 @@
       renderPlaylistWindow();
       updatePlaylistHighlight(false);
     }, 0);
+  }
+
+  /* ================= 默认专辑（临时列表，纯内存，不持久化） ================= */
+  const ALBUM = { rowH: 28, padTop: 4, padBottom: 6, overscan: 6 };
+  const albumRows = new Map(); // viewIndex -> li
+  let albumScrollTimer = 0;
+  let albumView = [];
+  let lastAlbumScrollKey = '';
+
+  function updateAlbumBadge() {
+    if (els.albumBadge) els.albumBadge.textContent = String(state.album.length);
+  }
+
+  function refreshAlbumView() {
+    albumView = core.albumFilter(state.album, state.albumSearchQuery);
+  }
+
+  function albumCurrentKey() {
+    const it = currentItem();
+    return it ? core.albumKey(it.path) : '';
+  }
+
+  function ensureAlbumHeight() {
+    if (els.albumList) els.albumList.style.height = (ALBUM.padTop + albumView.length * ALBUM.rowH + ALBUM.padBottom) + 'px';
+  }
+
+  function createAlbumRow(i) {
+    const item = albumView[i];
+    const li = document.createElement('li');
+    const isVideo = core.isVideoFile(item.name);
+    const isAudio = core.isAudioFile(item.name);
+    li.className = 'pl-item pl-album-item' + (isVideo ? ' pl-album-video' : (isAudio ? ' pl-album-audio' : ' pl-album-image'));
+    li.dataset.row = String(i);
+    li.dataset.path = item.path || '';
+    li.dataset.key = 'album:' + core.albumKey(item.path);
+    li.title = item.path || item.name || '';
+    li.style.top = (ALBUM.padTop + i * ALBUM.rowH) + 'px';
+    li.style.height = ALBUM.rowH + 'px';
+    li.style.paddingLeft = '4px';
+    const arrow = document.createElement('span');
+    arrow.className = 'pl-arrow leaf';
+    const icon = document.createElement('span');
+    icon.className = 'pl-icon ' + (isVideo ? 'video' : (isAudio ? 'audio' : 'image'));
+    icon.appendChild(cloneIcon(isVideo ? 'videoColor' : (isAudio ? 'audioColor' : 'imageColor')));
+    const name = document.createElement('span');
+    name.className = 'pl-name';
+    name.textContent = item.name;
+    li.append(arrow, icon, name);
+    const curKey = albumCurrentKey();
+    if (curKey && core.albumKey(item.path) === curKey) li.classList.add('current');
+    if (state.albumSelectedKey && core.albumKey(item.path) === state.albumSelectedKey) li.classList.add('selected');
+    return li;
+  }
+
+  function resetAlbumWindow(keepScroll) {
+    if (albumScrollTimer) { clearTimeout(albumScrollTimer); albumScrollTimer = 0; }
+    if (!els.albumList) return;
+    const prevScroll = els.albumWrap ? els.albumWrap.scrollTop : 0;
+    els.albumList.innerHTML = '';
+    albumRows.clear();
+    ensureAlbumHeight();
+    if (els.albumWrap) {
+      if (!keepScroll) els.albumWrap.scrollTop = 0;
+      else {
+        const maxSt = Math.max(0, els.albumWrap.scrollHeight - (els.albumWrap.clientHeight || 420));
+        const want = Math.max(0, Math.min(maxSt, prevScroll));
+        if (Math.abs(els.albumWrap.scrollTop - want) > 1) els.albumWrap.scrollTop = want;
+      }
+    }
+    renderAlbumWindow();
+  }
+
+  function renderAlbumWindow() {
+    if (!els.albumList) return;
+    const total = albumView.length;
+    updateAlbumBadge();
+    if (els.albumEmpty) {
+      els.albumEmpty.hidden = total > 0;
+      if (!total) els.albumEmpty.textContent = state.album.length ? '没有匹配的专辑条目' : '打开图片或视频后会出现在这里';
+    }
+    if (els.albumWrap) els.albumWrap.hidden = total === 0;
+    ensureAlbumHeight();
+    if (!total) {
+      if (albumRows.size) { els.albumList.innerHTML = ''; albumRows.clear(); }
+      return;
+    }
+    const scroller = els.albumWrap;
+    const viewH = scroller.clientHeight || 420;
+    const scrollTop = Math.max(0, scroller.scrollTop - ALBUM.padTop);
+    const win = core.virtualWindow({ total: total, scrollTop: scrollTop, viewH: viewH, rowH: ALBUM.rowH, overscan: ALBUM.overscan });
+    const start = win.start;
+    const end = win.end;
+    for (const entry of Array.from(albumRows)) {
+      if (entry[0] < start || entry[0] >= end) {
+        entry[1].remove();
+        albumRows.delete(entry[0]);
+      }
+    }
+    const frag = document.createDocumentFragment();
+    let added = 0;
+    for (let i = start; i < end; i++) {
+      if (albumRows.has(i)) continue;
+      const li = createAlbumRow(i);
+      albumRows.set(i, li);
+      frag.appendChild(li);
+      added++;
+    }
+    if (added) els.albumList.appendChild(frag);
+  }
+
+  function ensureAlbumRowVisible(rowIndex) {
+    if (rowIndex == null || rowIndex < 0 || rowIndex >= albumView.length) return;
+    const scroller = els.albumWrap;
+    if (!scroller) return;
+    const vh = scroller.clientHeight || 420;
+    const maxSt = Math.max(0, albumView.length * ALBUM.rowH + ALBUM.padTop + ALBUM.padBottom - vh);
+    const cur = Math.max(0, Math.min(maxSt, scroller.scrollTop));
+    const rowTop = ALBUM.padTop + rowIndex * ALBUM.rowH;
+    let st = cur;
+    if (rowTop < cur + 2) st = rowTop - 2;
+    else if (rowTop + ALBUM.rowH > cur + vh - 2) st = rowTop + ALBUM.rowH - vh + 2;
+    st = Math.max(0, Math.min(maxSt, st));
+    if (Math.abs(st - scroller.scrollTop) > 1) scroller.scrollTop = st;
+    renderAlbumWindow();
+  }
+
+  function updateAlbumHighlight(scrollIntoView) {
+    const curKey = albumCurrentKey();
+    for (const entry of albumRows) {
+      const item = albumView[entry[0]];
+      const k = item ? core.albumKey(item.path) : '';
+      entry[1].classList.toggle('current', !!curKey && k === curKey);
+      entry[1].classList.toggle('selected', !!state.albumSelectedKey && k === state.albumSelectedKey);
+    }
+    if (scrollIntoView && state.sideTab === 'album' && state.sidebarVisible && curKey && lastAlbumScrollKey !== curKey) {
+      const idx = albumView.findIndex((it) => core.albumKey(it.path) === curKey);
+      if (idx >= 0) {
+        lastAlbumScrollKey = curKey;
+        ensureAlbumRowVisible(idx);
+      }
+    }
+  }
+
+  function onAlbumScroll() {
+    if (albumScrollTimer) return;
+    albumScrollTimer = setTimeout(() => {
+      albumScrollTimer = 0;
+      renderAlbumWindow();
+      updateAlbumHighlight(false);
+    }, 0);
+  }
+
+  function collectAlbum(mode, folder, payload) {
+    const before = state.album.length;
+    state.album = mode === 'file'
+      ? core.albumCollect(state.album, { mode: 'file', folder: folder, file: payload })
+      : core.albumCollect(state.album, { mode: 'folder', folder: folder, items: payload });
+    if (state.album.length !== before) {
+      refreshAlbumView();
+      renderAlbumWindow();
+    } else {
+      updateAlbumBadge();
+    }
+    updateAlbumHighlight(false);
+  }
+
+  async function openAlbumItem(item) {
+    if (!item) return;
+    const key = core.albumKey(item.path);
+    const existing = state.items.findIndex((it) => samePath(it.path, item.path));
+    if (existing >= 0) {
+      state.albumSelectedKey = key;
+      openIndex(existing);
+      updateAlbumHighlight(false);
+      return;
+    }
+    await openFolder(item.folder, { selectFile: item.path, collectAlbum: false });
+    state.albumSelectedKey = key;
+    updateAlbumHighlight(false);
+  }
+
+  function updateSideToolbar() {
+    const album = state.sideTab === 'album';
+    if (els.btnTreeAdd) els.btnTreeAdd.title = album ? '打开文件夹并收录到默认专辑…' : '添加目录到播放列表…';
+    if (els.btnTreeRemove) els.btnTreeRemove.title = album ? '从默认专辑移除选中/当前项（不删除磁盘文件）' : '从列表移除选中的目录（不删除磁盘文件）';
+    if (els.treeSearch) els.treeSearch.title = album ? '搜索默认专辑（Enter 打开首个匹配，Esc 清空）' : '搜索目录与图片（Ctrl+F）';
+  }
+
+  function setSideTab(tab) {
+    if (tab !== 'album' && tab !== 'tree') return state.sideTab;
+    state.sideTab = tab;
+    const isAlbum = tab === 'album';
+    if (els.tabAlbum) { els.tabAlbum.classList.toggle('active', isAlbum); els.tabAlbum.setAttribute('aria-selected', isAlbum ? 'true' : 'false'); }
+    if (els.tabTree) { els.tabTree.classList.toggle('active', !isAlbum); els.tabTree.setAttribute('aria-selected', isAlbum ? 'false' : 'true'); }
+    if (els.treePane) els.treePane.hidden = isAlbum;
+    if (els.albumPane) els.albumPane.hidden = !isAlbum;
+    if (els.sideToolbar) els.sideToolbar.classList.toggle('album-tab', isAlbum);
+    if (els.treeSearch) els.treeSearch.value = isAlbum ? state.albumSearchQuery : state.searchQuery;
+    updateSideToolbar();
+    if (isAlbum) {
+      refreshAlbumView();
+      lastAlbumScrollKey = '';
+      renderAlbumWindow();
+      updateAlbumHighlight(true);
+    } else {
+      renderPlaylistWindow();
+      updatePlaylistHighlight(false);
+    }
+    return state.sideTab;
+  }
+
+  async function cmdAlbumAdd() {
+    let p = null;
+    try { p = await api.openFolderDialog(); } catch (e) { p = null; }
+    if (!p) return;
+    await openFolder(p);
+  }
+
+  function cmdAlbumRemove() {
+    let targetKey = state.albumSelectedKey;
+    let targetName = '';
+    if (targetKey) {
+      const it = state.album.find((x) => core.albumKey(x.path) === targetKey);
+      targetName = it ? it.name : '';
+    } else {
+      const cur = currentItem();
+      if (cur) {
+        targetKey = core.albumKey(cur.path);
+        targetName = cur.name;
+      }
+    }
+    if (!targetKey) { showToast('请先在默认专辑中选择要移除的条目'); return false; }
+    const hit = state.album.find((x) => core.albumKey(x.path) === targetKey);
+    const removed = core.albumRemove(state.album, targetKey);
+    if (removed.length === state.album.length) { showToast('该条目不在默认专辑中'); return false; }
+    state.album = removed;
+    if (state.albumSelectedKey === targetKey) state.albumSelectedKey = '';
+    refreshAlbumView();
+    renderAlbumWindow();
+    updateAlbumHighlight(false);
+    showToast('已从默认专辑移除：' + ((hit && hit.name) || targetName || '条目') + '（未删除磁盘文件）');
+    return true;
+  }
+
+  function cmdAlbumSort() {
+    state.sortMode = core.nextSortMode(state.sortMode);
+    savePrefs({ sortMode: state.sortMode });
+    applySortToTree();
+    resortCurrentItems();
+    state.album = core.albumSort(state.album, state.sortMode);
+    refreshAlbumView();
+    renderTree();
+    renderAlbumWindow();
+    updateSortButton();
+    updateAlbumHighlight(false);
+    showToast('排序：' + core.sortModeLabel(state.sortMode));
+  }
+
+  function onAlbumSearchInput() {
+    state.albumSearchQuery = String(els.treeSearch.value || '').trim();
+    refreshAlbumView();
+    if (els.albumWrap) els.albumWrap.scrollTop = 0;
+    renderAlbumWindow();
+    updateAlbumHighlight(false);
+  }
+
+  function onSideSearchInput() {
+    if (state.sideTab === 'album') onAlbumSearchInput();
+    else onSearchInput();
   }
 
   /* ================= 目录树交互：展开 / 进入目录 / 点击图片 ================= */
@@ -3893,6 +4193,7 @@
     els.btnRotateRight.disabled = !ready;
     els.btnGrid.disabled = !state.items.length;
     updatePlaylistHighlight(true);
+    updateAlbumHighlight(true);
     updateGridHighlight(false);
     updateStatus();
     updateProgress();
@@ -4075,6 +4376,15 @@
   function handleDeleted(deletedPath, name, toastText) {
     invalidatePath(deletedPath);
     removeImageFromTreeNodes(deletedPath);
+    /* 默认专辑同步移除（仅移除专辑条目，不触碰磁盘） */
+    const delAlbumKey = core.albumKey(deletedPath);
+    if (state.album.some((it) => core.albumKey(it.path) === delAlbumKey)) {
+      state.album = core.albumRemove(state.album, deletedPath);
+      if (state.albumSelectedKey === delAlbumKey) state.albumSelectedKey = '';
+      refreshAlbumView();
+      renderAlbumWindow();
+      updateAlbumHighlight(false);
+    }
     const i = state.items.findIndex((it) => samePath(it.path, deletedPath));
     if (i < 0) return;
     const wasCurrent = i === state.index;
@@ -4115,6 +4425,15 @@
     const wasCurrent = i === state.index;
     invalidatePath(oldPath);
     replaceImageInTreeNodes(oldPath, newItem);
+    /* 同步默认专辑中的路径/名称（保持原位置） */
+    const oldAlbumKey = core.albumKey(oldPath);
+    if (state.album.some((it) => core.albumKey(it.path) === oldAlbumKey)) {
+      state.album = core.albumUpdatePath(state.album, oldPath, newItem);
+      if (state.albumSelectedKey === oldAlbumKey) state.albumSelectedKey = core.albumKey(newItem.path);
+      refreshAlbumView();
+      renderAlbumWindow();
+      updateAlbumHighlight(false);
+    }
     state.items[i] = newItem;
     state.items = core.sortByMode(state.items, state.sortMode);
     const newIndex = state.items.findIndex((it) => samePath(it.path, newItem.path));
@@ -5068,22 +5387,40 @@
     els.playlistWrap.addEventListener('scroll', onPlaylistScroll);
     els.gridList.addEventListener('scroll', onGridScroll);
 
-    /* 底部工具条：添加 / 删除 / 排序 / 搜索 */
-    bindClick(els.btnTreeAdd, () => { cmdTreeAdd(); });
-    bindClick(els.btnTreeRemove, () => { cmdTreeRemove(); });
-    bindClick(els.btnTreeSort, () => { cmdTreeSort(); });
-    els.treeSearch.addEventListener('input', onSearchInput);
+    /* 侧栏标签：默认专辑（临时列表）/ 目录树 */
+    if (els.tabAlbum) els.tabAlbum.addEventListener('click', () => setSideTab('album'));
+    if (els.tabTree) els.tabTree.addEventListener('click', () => setSideTab('tree'));
+    if (els.albumWrap) els.albumWrap.addEventListener('scroll', onAlbumScroll);
+    if (els.albumList) els.albumList.addEventListener('click', async (e) => {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      const li = t.closest('.pl-item');
+      if (!li) return;
+      const idx = Number(li.dataset.row);
+      const item = albumView[idx];
+      if (item) await openAlbumItem(item);
+    });
+
+    /* 底部工具条：添加 / 删除 / 排序 / 搜索（按当前标签分派到目录树或默认专辑） */
+    bindClick(els.btnTreeAdd, () => { if (state.sideTab === 'album') cmdAlbumAdd(); else cmdTreeAdd(); });
+    bindClick(els.btnTreeRemove, () => { if (state.sideTab === 'album') cmdAlbumRemove(); else cmdTreeRemove(); });
+    bindClick(els.btnTreeSort, () => { if (state.sideTab === 'album') cmdAlbumSort(); else cmdTreeSort(); });
+    els.treeSearch.addEventListener('input', onSideSearchInput);
     els.treeSearch.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (els.treeSearch.value) { els.treeSearch.value = ''; onSearchInput(); }
+        if (els.treeSearch.value) { els.treeSearch.value = ''; onSideSearchInput(); }
         else { try { els.treeSearch.blur(); } catch (err) { /* ignore */ } }
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        for (let j = 0; j < state.treeFlat.length; j++) {
-          const r = state.treeFlat[j];
-          if (r.kind === 'image') { onTreeImageClick(r); break; }
+        if (state.sideTab === 'album') {
+          if (albumView.length) openAlbumItem(albumView[0]);
+        } else {
+          for (let j = 0; j < state.treeFlat.length; j++) {
+            const r = state.treeFlat[j];
+            if (r.kind === 'image') { onTreeImageClick(r); break; }
+          }
         }
       }
     });
@@ -5500,6 +5837,7 @@
     buildMenus();
     bindEvents();
     renderTree();
+    setSideTab('album');
     updateSortButton();
     updateChrome();
     applyViewVisibility();
@@ -5561,7 +5899,7 @@
     if (info.initialPaths && info.initialPaths.length) {
       try { opened = await openPaths(info.initialPaths); } catch (e) { opened = false; }
     } else if (prefs.lastFolder) {
-      try { opened = await openFolder(prefs.lastFolder, { selectFile: prefs.lastFile }); } catch (e) { opened = false; }
+      try { opened = await openFolder(prefs.lastFolder, { selectFile: prefs.lastFile, collectAlbum: false }); } catch (e) { opened = false; }
     }
     if (!opened) {
       const roots = state.tree.roots.slice();
@@ -5569,7 +5907,7 @@
         const n = state.tree.nodes.get(rk);
         if (!n) continue;
         try {
-          const ok = await openFolder(n.path, { asRoot: false });
+          const ok = await openFolder(n.path, { asRoot: false, collectAlbum: false });
           if (ok) { opened = true; break; }
         } catch (e) { /* try next root */ }
       }
@@ -5695,6 +6033,18 @@
         previewSource: state.previewSource,
         sidebarVisible: state.sidebarVisible,
         sidebarWidth: els.sidebar.getBoundingClientRect().width,
+        sideTab: state.sideTab,
+        albumCount: state.album.length,
+        albumNames: state.album.map((it) => it.name),
+        albumViewNames: albumView.map((it) => it.name),
+        albumBadge: els.albumBadge ? els.albumBadge.textContent : '',
+        albumSelected: state.albumSelectedKey,
+        albumSearchQuery: state.albumSearchQuery,
+        albumEmptyVisible: !!(els.albumEmpty && !els.albumEmpty.hidden),
+        albumEmptyText: els.albumEmpty ? els.albumEmpty.textContent : '',
+        albumPaneVisible: !!(els.albumPane && !els.albumPane.hidden),
+        treePaneVisible: !!(els.treePane && !els.treePane.hidden),
+        albumRowsRendered: albumRows.size,
         slideshowActive: state.slideshow.active,
         slideshowInterval: state.slideshow.intervalMs,
         slideshowElapsed: state.slideshow.elapsedMs,
@@ -5849,6 +6199,56 @@
         playlistRowsRendered: plRows.size,
         normalDomRows: els.playlist.querySelectorAll('.pl-item').length,
       };
+    },
+    setSideTab: function (tab) { return setSideTab(tab); },
+    albumProbe: function () {
+      const rows = Array.prototype.map.call(document.querySelectorAll('#album-list .pl-item'), (li) => ({
+        row: Number(li.dataset.row),
+        name: li.querySelector('.pl-name') ? li.querySelector('.pl-name').textContent : '',
+        title: li.title,
+        current: li.classList.contains('current'),
+        selected: li.classList.contains('selected'),
+        top: Math.round(li.getBoundingClientRect().top),
+        icon: li.querySelector('.pl-icon') ? li.querySelector('.pl-icon').className : '',
+      }));
+      const wrap = els.albumWrap;
+      return {
+        tab: state.sideTab,
+        count: state.album.length,
+        badge: els.albumBadge ? els.albumBadge.textContent : '',
+        names: state.album.map((it) => it.name),
+        viewNames: albumView.map((it) => it.name),
+        selected: state.albumSelectedKey,
+        searchQuery: state.albumSearchQuery,
+        emptyVisible: !!(els.albumEmpty && !els.albumEmpty.hidden),
+        emptyText: els.albumEmpty ? els.albumEmpty.textContent : '',
+        paneVisible: !!(els.albumPane && !els.albumPane.hidden),
+        wrapHidden: !!(wrap && wrap.hidden),
+        scrollTop: wrap ? Math.round(wrap.scrollTop) : 0,
+        scrollHeight: wrap ? wrap.scrollHeight : 0,
+        clientHeight: wrap ? wrap.clientHeight : 0,
+        rowsRendered: albumRows.size,
+        rows: rows,
+      };
+    },
+    albumClick: function (nameOrIndex) {
+      let idx = -1;
+      if (typeof nameOrIndex === 'number') idx = nameOrIndex;
+      else idx = albumView.findIndex((it) => it.name === nameOrIndex || it.path === nameOrIndex);
+      if (idx < 0) return false;
+      ensureAlbumRowVisible(idx);
+      const li = albumRows.get(idx);
+      if (!li) return false;
+      li.click();
+      return true;
+    },
+    albumEnsureVisible: function (index) { ensureAlbumRowVisible(index); return true; },
+    setFullscreenUi: function (flag) {
+      state.fullscreen = !!flag;
+      document.body.classList.toggle('fullscreen', !!flag);
+      updateFullscreenUI();
+      relayout();
+      return state.fullscreen;
     },
     tree: function () {
       return {

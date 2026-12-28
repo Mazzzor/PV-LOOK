@@ -455,3 +455,61 @@ test('stickyFolderRows：吸顶目录链计算（无吸顶/一级/二级/三级/
   ];
   assert.deepEqual(core.stickyFolderRows({ flat: orphanFlat, nodes: {}, scrollTop: 4 + 2 * 28, padTop: 4, rowH: 28, viewH: 400 }), [1], '缺失 parentKey 时链安全终止');
 });
+
+
+test('默认专辑纯函数：去重合并 / 文件夹整目录 / 单文件只加一项 / 过滤 / 排序 / 移除 / 重命名', () => {
+  const dirA = 'C:\\media\\A';
+  const dirB = 'C:\\media\\B';
+  const a = [
+    { path: dirA + '\\01.png', name: '01.png', mtimeMs: 100 },
+    { path: dirA + '\\02.mp4', name: '02.mp4', mtimeMs: 200 },
+  ];
+  const b = [
+    { path: dirB + '\\song.mp3', name: 'song.mp3', mtimeMs: 300 },
+    { path: dirB + '\\z.png', name: 'z.png', mtimeMs: 50 },
+  ];
+  /* 规范化 key：斜杠/大小写/尾斜杠 */
+  assert.equal(core.albumKey('C:/Media/A/01.PNG'), core.albumKey('c:\\media\\a\\01.png\\'));
+  /* 文件夹整目录追加：顺序保留，已存在不重复，新条目追加到末尾，带 folder */
+  let album = core.albumCollect([], { mode: 'folder', folder: dirA, items: a });
+  assert.deepEqual(album.map((x) => x.name), ['01.png', '02.mp4']);
+  assert.equal(album[0].folder, dirA);
+  album = core.albumCollect(album, { mode: 'folder', folder: dirB, items: b });
+  assert.deepEqual(album.map((x) => x.name), ['01.png', '02.mp4', 'song.mp3', 'z.png']);
+  assert.equal(album[2].folder, dirB);
+  /* 重复打开同一目录：位置不变、不重复追加 */
+  const again = core.albumCollect(album, { mode: 'folder', folder: dirA, items: a });
+  assert.deepEqual(again.map((x) => x.name), ['01.png', '02.mp4', 'song.mp3', 'z.png']);
+  /* 重复路径不同大小写/斜杠也不重复 */
+  const dup = core.albumCollect(album, { mode: 'folder', folder: 'c:/media/a', items: [{ path: 'c:/media/a/01.PNG', name: '01.PNG' }] });
+  assert.equal(dup.length, 4);
+  /* 单文件模式：只追加该文件这一项（同目录其他文件不收录） */
+  const single = core.albumCollect([], { mode: 'file', folder: dirA, file: { path: dirA + '\\02.mp4', name: '02.mp4', mtimeMs: 200 } });
+  assert.deepEqual(single.map((x) => x.name), ['02.mp4']);
+  assert.equal(single[0].folder, dirA);
+  const singleDup = core.albumCollect(album, { mode: 'file', folder: dirA, file: { path: dirA + '\\01.png', name: '01.png' } });
+  assert.equal(singleDup.length, 4, '已存在单文件不重复追加');
+  /* 过滤：按文件名匹配（不区分大小写），空查询返回副本 */
+  assert.deepEqual(core.albumFilter(album, 'SONG').map((x) => x.name), ['song.mp3']);
+  assert.deepEqual(core.albumFilter(album, '.png').map((x) => x.name), ['01.png', 'z.png']);
+  assert.deepEqual(core.albumFilter(album, '').map((x) => x.name), ['01.png', '02.mp4', 'song.mp3', 'z.png']);
+  assert.deepEqual(core.albumFilter(album, 'nomatch'), []);
+  /* 排序：名称升/降序，不修改原数组 */
+  const asc = core.albumSort(album, 'name-asc').map((x) => x.name);
+  assert.deepEqual(asc, ['01.png', '02.mp4', 'song.mp3', 'z.png']);
+  const desc = core.albumSort(album, 'name-desc').map((x) => x.name);
+  assert.deepEqual(desc, ['z.png', 'song.mp3', '02.mp4', '01.png']);
+  assert.deepEqual(album.map((x) => x.name), ['01.png', '02.mp4', 'song.mp3', 'z.png'], '原数组不变');
+  /* 移除：按规范路径匹配，返回新数组 */
+  const removed = core.albumRemove(album, 'c:/MEDIA/B/song.mp3');
+  assert.deepEqual(removed.map((x) => x.name), ['01.png', '02.mp4', 'z.png']);
+  assert.equal(album.length, 4);
+  /* 重命名同步：替换匹配项 path/name，保留 folder */
+  const renamed = core.albumUpdatePath(album, dirA + '\\01.png', { path: dirA + '\\01-new.png', name: '01-new.png', mtimeMs: 999 });
+  assert.equal(renamed[0].name, '01-new.png');
+  assert.equal(renamed[0].path, dirA + '\\01-new.png');
+  assert.equal(renamed[0].folder, dirA);
+  assert.equal(renamed[0].mtimeMs, 999);
+  assert.equal(renamed.length, 4);
+  assert.equal(renamed[1].name, '02.mp4');
+});

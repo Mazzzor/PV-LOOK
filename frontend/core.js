@@ -319,6 +319,83 @@
     return out;
   }
 
+  /* ===== 默认专辑（临时列表）纯逻辑（v2.5.0） ===== */
+  /* 规范化路径键：统一斜杠、去尾部斜杠、小写 */
+  function albumKey(p) {
+    return String(p == null ? '' : p).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  }
+
+  /* 去重合并：已有条目保留原位置；新条目按 incoming 顺序追加到末尾 */
+  function albumMerge(existing, incoming) {
+    const out = Array.isArray(existing) ? existing.slice() : [];
+    const seen = new Set();
+    for (let i = 0; i < out.length; i++) {
+      const it = out[i];
+      if (it && it.path) seen.add(albumKey(it.path));
+    }
+    const inc = Array.isArray(incoming) ? incoming : [];
+    for (let i = 0; i < inc.length; i++) {
+      const it = inc[i];
+      if (!it || !it.path) continue;
+      const k = albumKey(it.path);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(it);
+    }
+    return out;
+  }
+
+  /* 收录：mode='folder' 追加整个目录 items；mode='file' 只追加 file 单项；统一带 folder 字段并按路径去重 */
+  function albumCollect(existing, params) {
+    const p = params || {};
+    let incoming = [];
+    if (p.mode === 'file') {
+      if (p.file && p.file.path) {
+        incoming = [Object.assign({}, p.file, { folder: p.file.folder || p.folder || '' })];
+      }
+    } else if (p.mode === 'folder') {
+      const folder = p.folder || '';
+      incoming = (p.items || []).filter(function (it) { return it && it.path; }).map(function (it) {
+        return Object.assign({}, it, { folder: it.folder || folder });
+      });
+    }
+    return albumMerge(existing, incoming);
+  }
+
+  /* 按文件名过滤（复用 nameMatches）；空查询返回副本 */
+  function albumFilter(list, query) {
+    const arr = Array.isArray(list) ? list : [];
+    const q = String(query == null ? '' : query).trim();
+    if (!q) return arr.slice();
+    return arr.filter(function (it) { return !!it && nameMatches(it.name, q); });
+  }
+
+  /* 按当前排序模式重排专辑（返回新数组，不修改原数组） */
+  function albumSort(list, sortMode) {
+    return sortByMode(Array.isArray(list) ? list : [], sortMode);
+  }
+
+  /* 从专辑移除指定路径（返回新数组） */
+  function albumRemove(list, path) {
+    const k = albumKey(path);
+    return (Array.isArray(list) ? list : []).filter(function (it) { return !it || albumKey(it.path) !== k; });
+  }
+
+  /* 重命名后按旧路径同步更新专辑条目（保留原 folder 等字段，应用新条目字段） */
+  function albumUpdatePath(list, oldPath, newItem) {
+    const k = albumKey(oldPath);
+    const arr = Array.isArray(list) ? list : [];
+    if (!newItem || !newItem.path) return arr.slice();
+    return arr.map(function (it) {
+      if (it && albumKey(it.path) === k) {
+        const next = Object.assign({}, it, newItem);
+        if (!next.folder) next.folder = it.folder || '';
+        return next;
+      }
+      return it;
+    });
+  }
+
   /* 播放列表排序模式（名称/时间 × 升/降） */
   const SORT_MODES = [
     { id: 'name-asc', label: '名称 ↑' },
@@ -522,5 +599,12 @@
     virtualWindow: virtualWindow,
     scrollTopToShow: scrollTopToShow,
     stickyFolderRows: stickyFolderRows,
+    albumKey: albumKey,
+    albumMerge: albumMerge,
+    albumCollect: albumCollect,
+    albumFilter: albumFilter,
+    albumSort: albumSort,
+    albumRemove: albumRemove,
+    albumUpdatePath: albumUpdatePath,
   };
 });
