@@ -1,31 +1,31 @@
 {
   "label": "v230-exe",
-  "time": "2026-12-28T13:01:10.054Z",
-  "exe": "dist\\PVLOOK-Portable-2.3.0.exe",
+  "time": "2026-12-28T13:29:50.434Z",
+  "exe": "src-tauri\\target\\release\\pv-look.exe",
   "runs": [
     {
-      "wallMs": 701,
-      "elapsedMs": 640
+      "wallMs": 887,
+      "elapsedMs": 816
     },
     {
-      "wallMs": 729,
-      "elapsedMs": 687
+      "wallMs": 679,
+      "elapsedMs": 631
     },
     {
-      "wallMs": 806,
-      "elapsedMs": 763
+      "wallMs": 680,
+      "elapsedMs": 633
     },
     {
-      "wallMs": 696,
-      "elapsedMs": 654
+      "wallMs": 588,
+      "elapsedMs": 541
     },
     {
       "wallMs": 698,
-      "elapsedMs": 665
+      "elapsedMs": 653
     }
   ],
-  "wallMedianMs": 701,
-  "wallMinMs": 696,
-  "elapsedMedianMs": 665,
-  "elapsedMinMs": 640
+  "wallMedianMs": 680,
+  "wallMinMs": 588,
+  "elapsedMedianMs": 633,
+  "elapsedMinMs": 541
 }

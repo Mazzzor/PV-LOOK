@@ -162,7 +162,7 @@
         const jobId = d.jobId;
         let last = null;
         const t0 = Date.now();
-        while (Date.now() - t0 < 240000) {
+        while (Date.now() - t0 < 900000) {
           await sleep(500);
           last = await api.updateDownloadStatus(jobId);
           if (last && (last.state === 'done' || last.state === 'error' || last.state === 'cancelled')) break;

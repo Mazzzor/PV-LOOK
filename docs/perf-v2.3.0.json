@@ -27,13 +27,13 @@
     },
     {
       "detail": {
-        "directMs": 22,
+        "directMs": 21,
         "directOk": true,
-        "remuxMs": 266,
+        "remuxMs": 268,
         "remuxOk": true,
-        "transcodeCachedMs": 397,
+        "transcodeCachedMs": 124,
         "transcodeCachedOk": true,
-        "transcodeMs": 1137,
+        "transcodeMs": 1278,
         "transcodeOk": true
       },
       "name": "video_playable",
@@ -41,12 +41,12 @@
     },
     {
       "detail": {
-        "mp3DirectMs": 16,
+        "mp3DirectMs": 18,
         "mp3Ok": true,
-        "wmaCachedMs": 120,
+        "wmaCachedMs": 115,
         "wmaCachedOk": true,
         "wmaOk": true,
-        "wmaTranscodeMs": 261
+        "wmaTranscodeMs": 277
       },
       "name": "audio_playable",
       "pass": true
@@ -54,19 +54,19 @@
     {
       "detail": {
         "doneOk": true,
-        "firstFrameMs": 586,
+        "firstFrameMs": 685,
         "firstOk": true,
-        "reopenMs": 298,
+        "reopenMs": 290,
         "reopenOk": true,
         "streamingAtReady": true,
-        "transcodeDoneMs": 2946
+        "transcodeDoneMs": 3148
       },
       "name": "hevc_stream_fast_start",
       "pass": true
     },
     {
       "detail": {
-        "growthMB": 0
+        "growthMB": 0.1
       },
       "name": "memory_growth_bounded",
       "pass": true
@@ -112,53 +112,53 @@
   ],
   "consoleErrors": [],
   "meta": {
-    "initElapsedMs": 899,
+    "initElapsedMs": 601,
     "label": "v230"
   },
   "metrics": {
     "audio": {
-      "mp3DirectMs": 16,
+      "mp3DirectMs": 18,
       "mp3Ok": true,
-      "wmaCachedMs": 120,
+      "wmaCachedMs": 115,
       "wmaCachedOk": true,
       "wmaOk": true,
-      "wmaTranscodeMs": 261
+      "wmaTranscodeMs": 277
     },
     "grid_many": {
       "cellsInitial": 30,
       "domNodes": 641,
-      "firstThumbsMs": 89.6,
-      "renderMs": 6.3,
+      "firstThumbsMs": 239.7,
+      "renderMs": 8.5,
       "scrollStopsMs": [
-        102.5,
-        91.6,
-        96.9,
-        96.1
+        94.7,
+        98.4,
+        92.9,
+        99.9
       ]
     },
     "ipc": {
-      "listChildrenMedian": 6.7,
+      "listChildrenMedian": 5.5,
       "listChildrenMs": [
-        6.7,
-        10,
-        5.7
+        5.5,
+        6.9,
+        4.4
       ],
-      "listImagesMedian": 6.5,
+      "listImagesMedian": 5.8,
       "listImagesMs": [
-        7.6,
-        6.4,
-        10.4,
-        5,
-        6.5
+        5.8,
+        5.9,
+        4.7,
+        7.5,
+        4.9
       ]
     },
     "large_image": {
-      "coldFirstContentMs": 45.8,
-      "coldFullMs": 45.8,
+      "coldFirstContentMs": 41.1,
+      "coldFullMs": 41.1,
       "dims": "8000x6000",
       "ok": true,
-      "warmFirstContentMs": 18.2,
-      "warmFullMs": 18.2
+      "warmFirstContentMs": 16.3,
+      "warmFullMs": 16.4
     },
     "long_list_scroll": {
       "afterScrollTop": 2300,
@@ -167,76 +167,76 @@
     },
     "memory_stress": {
       "memAfter": {
-        "peakWorkingSetMB": 36.21,
-        "privateMB": 6.84,
-        "workingSetMB": 28.23
+        "peakWorkingSetMB": 38.6,
+        "privateMB": 7.2,
+        "workingSetMB": 30.57
       },
       "memBefore": {
-        "peakWorkingSetMB": 36.21,
-        "privateMB": 6.67,
-        "workingSetMB": 28.05
+        "peakWorkingSetMB": 38.6,
+        "privateMB": 7.16,
+        "workingSetMB": 30.43
       },
       "rounds": [
         {
           "round": 1,
-          "switchesMs": 784,
-          "totalMs": 842,
-          "workingSetMB": 28.21
+          "switchesMs": 917,
+          "totalMs": 965,
+          "workingSetMB": 30.49
         },
         {
           "round": 2,
-          "switchesMs": 752,
-          "totalMs": 814,
-          "workingSetMB": 28.21
+          "switchesMs": 932,
+          "totalMs": 1001,
+          "workingSetMB": 30.54
         },
         {
           "round": 3,
-          "switchesMs": 769,
-          "totalMs": 824,
-          "workingSetMB": 28.23
+          "switchesMs": 870,
+          "totalMs": 934,
+          "workingSetMB": 30.57
         }
       ],
-      "workingSetGrowthRound1to3MB": 0
+      "workingSetGrowthRound1to3MB": 0.1
     },
     "open_many": {
       "count": 1200,
       "domNodes": 481,
-      "openMs": 12,
+      "openMs": 57,
       "openMsRuns": [
-        128,
-        10,
-        12
+        109,
+        57,
+        17
       ],
       "playlistRenderedRows": 29
     },
     "startup": {
-      "toReadyMs": 899
+      "toReadyMs": 601
     },
     "stats": {
       "blobCacheBytes": 1554368,
       "blobCacheEntries": 16,
-      "blobCacheHits": 24,
+      "blobCacheHits": 26,
       "blobCacheLimitBytes": 167772160,
       "blobCacheLimitEntries": 16,
-      "blobCacheMisses": 1100,
-      "blobEvictions": 905,
-      "blobFetchBytes": 108662560,
-      "blobFetches": 921,
+      "blobCacheMisses": 1097,
+      "blobEvictions": 903,
+      "blobFetchBytes": 105542379,
+      "blobFetches": 919,
       "displayUrlActive": false,
-      "fullFromCache": 24,
+      "fullFromCache": 26,
       "fullLoads": 571,
       "gridDomCells": 30,
       "gridWindows": 5,
-      "lastBlobWaitMs": 6.8,
-      "lastDecodeMs": 0.8,
+      "lastBlobWaitMs": 5,
+      "lastDecodeMs": 1.8,
       "lastFirstContentMs": null,
-      "lastFullLoadMs": 7.7,
+      "lastFullLoadMs": 7.2,
       "playlistDomRows": 36,
       "playlistRowsTotal": 1232,
-      "playlistWindows": 1667,
+      "playlistWindows": 1669,
       "prefetchSkips": 0,
-      "prefetches": 555,
-      "previewCancelled": 0,
+      "prefetches": 553,
+      "previewCancelled": 1,
       "previewFailed": 0,
       "previewFromBlob": 0,
       "previewFromThumb": 0,
@@ -250,45 +250,45 @@
       "thumbEvictions": 0,
       "thumbQueueLength": 0,
       "thumbsCacheHits": 0,
-      "thumbsCanceled": 115,
-      "thumbsDecoded": 79,
+      "thumbsCanceled": 126,
+      "thumbsDecoded": 71,
       "thumbsFailed": 0,
       "thumbsRequested": 185,
       "treeRowCount": 1232
     },
     "switch_random": {
-      "avgMs": 8.79,
-      "worstMs": 22.3
+      "avgMs": 9.69,
+      "worstMs": 18
     },
     "switch_seq_cold": {
-      "avgMs": 6.36,
+      "avgMs": 6.95,
       "runs": [
-        6.36,
-        6.22,
-        8.08
+        8.26,
+        6.85,
+        6.95
       ]
     },
     "transcode_bench": {
       "doneOk": true,
-      "firstFrameMs": 586,
+      "firstFrameMs": 685,
       "firstOk": true,
-      "reopenMs": 298,
+      "reopenMs": 290,
       "reopenOk": true,
       "streamingAtReady": true,
-      "transcodeDoneMs": 2946
+      "transcodeDoneMs": 3148
     },
     "video": {
-      "directMs": 22,
+      "directMs": 21,
       "directOk": true,
-      "remuxMs": 266,
+      "remuxMs": 268,
       "remuxOk": true,
-      "transcodeCachedMs": 397,
+      "transcodeCachedMs": 124,
       "transcodeCachedOk": true,
-      "transcodeMs": 1137,
+      "transcodeMs": 1278,
       "transcodeOk": true
     },
     "zoom_pan": {
-      "zoom40OpsMs": 3.3
+      "zoom40OpsMs": 6.1
     }
   },
   "ok": true,
@@ -296,23 +296,23 @@
     "checksPassed": 12,
     "checksTotal": 12,
     "consoleErrors": 0,
-    "gridFirstThumbsMs": 89.6,
-    "gridRenderMs": 6.3,
-    "hugeFirstContentMs": 45.8,
-    "hugeWarmMs": 18.2,
-    "listChildrenMedianMs": 6.7,
-    "listIpcMedianMs": 6.5,
+    "gridFirstThumbsMs": 239.7,
+    "gridRenderMs": 8.5,
+    "hugeFirstContentMs": 41.1,
+    "hugeWarmMs": 16.3,
+    "listChildrenMedianMs": 5.5,
+    "listIpcMedianMs": 5.8,
     "longScroll": {
       "afterScrollTop": 2300,
       "beforeScrollTop": 2300,
       "currentVisible": true
     },
-    "openManyMs": 12,
-    "privateMB": 6.84,
-    "startupMs": 899,
-    "switchColdAvgMs": 6.36,
-    "switchRandomAvgMs": 8.79,
-    "workingSetMB": 28.23
+    "openManyMs": 57,
+    "privateMB": 7.2,
+    "startupMs": 601,
+    "switchColdAvgMs": 6.95,
+    "switchRandomAvgMs": 9.69,
+    "workingSetMB": 30.57
   },
-  "time": "2026-12-28T12:59:33.588Z"
+  "time": "2026-12-28T13:29:45.323Z"
 }

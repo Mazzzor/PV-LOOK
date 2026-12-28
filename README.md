@@ -64,7 +64,7 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-2.3.0.exe`（单文件，**38,845,440 字节 = 37.05 MB**，sha256 `e820575c6bd0e51c5729acd2f31797de3b14ebe3785c091bf53544348331b16e`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-2.3.0.exe`（单文件，**38,845,952 字节 = 37.05 MB**，sha256 `3b91856de6a349dcc8191f02cca6d3ac2334740a343c69a89591df347e018846`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。

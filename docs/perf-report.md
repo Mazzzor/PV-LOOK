@@ -1,7 +1,7 @@
 # 性能与体积报告（v2.3.0：在线更新 + 贴顶缝隙修复；性能沿用 v2.2.2 数据）
 
 > **v2.3.0 变更说明（2026-12-28 晚）**：新增在线更新（GitHub Release 检查 → 弹窗 → 下载进度/取消 → SHA256 校验 → 备份替换并重启；帮助菜单红点 + 右下角提示条的非打扰提示；帮助 → 更新代理设置：自动/直连/自定义，网络层用系统 `curl.exe --ssl-no-revoke` 依次尝试 环境变量代理 → 系统代理 → 直连 → 本地常见代理，并记住成功路由）；修复无边框窗口贴屏幕顶部时露出几像素缝隙（按 `SM_CYSIZEFRAME + SM_CXPADDEDBORDER` 在贴顶时把不可见边框推到屏幕外，最大化/全屏不干预）。
-> 性能：启动后台检查延迟 2.5 秒执行，且在冒烟/自测/基准/持久化测试/隐藏自动化模式（`POT_STARTUP_OUT`、`POT_SMOKE_EXIT_MS`、`POT_SELFTEST_*`、`POT_PERF_*`、`POT_PERSIST_*`、`POT_HIDE_WINDOW`）下完全不发起网络请求，因此**启动、开目录、切图、视频/音频转码指标与 v2.2.2 一致**；exe 38,754,816 → 38,845,440 字节（+90,624 字节 ≈ +88 KB，纯 Rust 更新逻辑 + 窗口补偿）。测试：Rust 48/48、前端 27/27、隐藏 e2e 25/25（新增 `window_top_edge_gap`）、`npm run test:update` 9/9（mock GitHub API：检测/比较/弹窗内容/下载进度/取消/校验失败不替换/启动静默提示/替换演练/不可写拒绝）、`npm run test:persist` 4/4、perf 12/12。以下为 v2.2.2 的详细性能报告。
+> 性能：启动后台检查延迟 2.5 秒执行，且在冒烟/自测/基准/持久化测试/隐藏自动化模式（`POT_STARTUP_OUT`、`POT_SMOKE_EXIT_MS`、`POT_SELFTEST_*`、`POT_PERF_*`、`POT_PERSIST_*`、`POT_HIDE_WINDOW`）下完全不发起网络请求，因此**启动、开目录、切图、视频/音频转码指标与 v2.2.2 一致**；exe 38,754,816 → 38,845,952 字节（+91,136 字节 ≈ +89 KB，纯 Rust 更新逻辑 + 窗口补偿）。测试：Rust 48/48、前端 27/27、隐藏 e2e 25/25（新增 `window_top_edge_gap`）、`npm run test:update` 9/9（mock GitHub API：检测/比较/弹窗内容/下载进度/取消/校验失败不替换/启动静默提示/替换演练/不可写拒绝）、`npm run test:persist` 4/4、perf 12/12。以下为 v2.2.2 的详细性能报告。
 
 
 

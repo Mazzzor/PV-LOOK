@@ -121,7 +121,7 @@ function runPhase(exe, opts) {
     let exited = false;
     let exitCode = null;
     child.on('exit', (c) => { exited = true; exitCode = c; });
-    const deadline = Date.now() + 120000;
+    const deadline = Date.now() + (phase === 'real_download' ? 1020000 : 120000);
     let killAt = 0;
     const timer = setInterval(() => {
       let report = null;
@@ -160,7 +160,7 @@ function shaOf(file) {
   console.log('exe: ' + exe);
   const results = [];
 
-  if (mockOnly || argv.includes('--all') || true) {
+  if (!argv.includes('--only-real')) {
     const srv = await startMockServer();
     const port = srv.address().port;
     console.log('mock server: http://127.0.0.1:' + port);

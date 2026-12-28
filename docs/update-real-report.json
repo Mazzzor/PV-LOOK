@@ -1,0 +1,108 @@
+{
+  "time": "2026-12-28T13:27:14.822Z",
+  "exe": "<project>\\dist\\PVLOOK-Portable-2.3.0.exe",
+  "ok": true,
+  "total": 3,
+  "passed": 3,
+  "phases": [
+    {
+      "phase": "real",
+      "scenario": "real",
+      "ok": true,
+      "ms": 5155,
+      "exitCode": 0,
+      "checks": [
+        "real_ok",
+        "real_latest"
+      ],
+      "detail": {
+        "asset": {
+          "digest": "sha256:e820575c6bd0e51c5729acd2f31797de3b14ebe3785c091bf53544348331b16e",
+          "name": "PVLOOK-Portable-2.3.0.exe",
+          "size": 38845440,
+          "url": "https://github.com/Mazzzor/PV-LOOK/releases/download/v2.3.0/PVLOOK-Portable-2.3.0.exe"
+        },
+        "checks": [
+          "real_ok",
+          "real_latest"
+        ],
+        "current": "2.3.0",
+        "latest": "2.3.0",
+        "ok": true,
+        "phase": "real",
+        "route": "http://127.0.0.1:10808",
+        "status": "latest"
+      }
+    },
+    {
+      "phase": "real_v224",
+      "scenario": "real",
+      "ok": true,
+      "ms": 6012,
+      "exitCode": 0,
+      "checks": [
+        "real_ok",
+        "real_detects_new",
+        "real_asset"
+      ],
+      "detail": {
+        "asset": {
+          "digest": "sha256:e820575c6bd0e51c5729acd2f31797de3b14ebe3785c091bf53544348331b16e",
+          "name": "PVLOOK-Portable-2.3.0.exe",
+          "size": 38845440,
+          "url": "https://github.com/Mazzzor/PV-LOOK/releases/download/v2.3.0/PVLOOK-Portable-2.3.0.exe"
+        },
+        "checks": [
+          "real_ok",
+          "real_detects_new",
+          "real_asset"
+        ],
+        "current": "2.2.4",
+        "latest": "2.3.0",
+        "ok": true,
+        "phase": "real_v224",
+        "route": "http://127.0.0.1:10808",
+        "status": "update"
+      }
+    },
+    {
+      "phase": "real_download",
+      "scenario": "real",
+      "ok": true,
+      "ms": 195456,
+      "exitCode": 0,
+      "checks": [
+        "real_check_ok",
+        "real_asset_present",
+        "real_dl_started",
+        "real_dl_done",
+        "real_dl_sha",
+        "real_dl_size"
+      ],
+      "detail": {
+        "asset": {
+          "digest": "sha256:e820575c6bd0e51c5729acd2f31797de3b14ebe3785c091bf53544348331b16e",
+          "name": "PVLOOK-Portable-2.3.0.exe",
+          "size": 38845440,
+          "url": "https://github.com/Mazzzor/PV-LOOK/releases/download/v2.3.0/PVLOOK-Portable-2.3.0.exe"
+        },
+        "bytes": 38845440,
+        "checks": [
+          "real_check_ok",
+          "real_asset_present",
+          "real_dl_started",
+          "real_dl_done",
+          "real_dl_sha",
+          "real_dl_size"
+        ],
+        "file": "<localappdata>\\PVLOOK\\update\\PVLOOK-Portable-2.3.0.exe",
+        "latest": "2.3.0",
+        "ok": true,
+        "phase": "real_download",
+        "route": "http://127.0.0.1:10808",
+        "sha256": "e820575c6bd0e51c5729acd2f31797de3b14ebe3785c091bf53544348331b16e",
+        "status": "latest"
+      }
+    }
+  ]
+}
