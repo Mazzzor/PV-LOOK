@@ -1,0 +1,473 @@
+{
+  "backend": "tauri",
+  "consoleErrors": [],
+  "failed": 0,
+  "ok": true,
+  "passed": 29,
+  "results": [
+    {
+      "detail": {
+        "panel": "播放列表",
+        "title": "PV LOOK"
+      },
+      "ms": 0,
+      "name": "app_ready",
+      "pass": true
+    },
+    {
+      "detail": {
+        "count": 12,
+        "stage": "988x710"
+      },
+      "ms": 28,
+      "name": "open_folder",
+      "pass": true
+    },
+    {
+      "detail": [
+        {
+          "dims": "1280x720",
+          "name": "01-日落山景.png",
+          "ok": true
+        },
+        {
+          "dims": "720x1080",
+          "name": "02-竖图-海报.png",
+          "ok": true
+        },
+        {
+          "dims": "800x600",
+          "name": "03 带 空格 的图片.png",
+          "ok": true
+        },
+        {
+          "dims": "480x320",
+          "name": "04-bitmap-位图.bmp",
+          "ok": true
+        },
+        {
+          "dims": "640x480",
+          "name": "05-vector-矢量图.svg",
+          "ok": true
+        },
+        {
+          "dims": "1x1",
+          "name": "06-tiny.gif",
+          "ok": true
+        },
+        {
+          "dims": "1x1",
+          "name": "07-tiny.jpg",
+          "ok": true
+        },
+        {
+          "dims": "1x1",
+          "name": "08-tiny.webp",
+          "ok": true
+        },
+        {
+          "dims": "2400x1600",
+          "name": "large-2400x1600.png",
+          "ok": true
+        },
+        {
+          "dims": "480x360",
+          "name": "numbered-2.png",
+          "ok": true
+        },
+        {
+          "dims": "480x360",
+          "name": "numbered-10.png",
+          "ok": true
+        },
+        {
+          "dims": "1920x500",
+          "name": "wide-1920x500.png",
+          "ok": true
+        }
+      ],
+      "ms": 92,
+      "name": "all_formats_load",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 15,
+      "name": "navigation",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 84,
+      "name": "zoom_pan_rotate",
+      "pass": true
+    },
+    {
+      "detail": {
+        "roots": 1
+      },
+      "ms": 842,
+      "name": "tree_panel",
+      "pass": true
+    },
+    {
+      "detail": {
+        "after": 2300,
+        "before": 2300
+      },
+      "ms": 985,
+      "name": "long_list_scroll",
+      "pass": true
+    },
+    {
+      "detail": {
+        "count": 9,
+        "duration": 8,
+        "subtitle": "02-clip.srt"
+      },
+      "ms": 92,
+      "name": "video_mixed_list",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 3504,
+      "name": "video_playback_controls",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true,
+        "step": 2
+      },
+      "ms": 1309,
+      "name": "wheel_volume_step",
+      "pass": true
+    },
+    {
+      "detail": {
+        "mode": "remux",
+        "reopenMs": 187
+      },
+      "ms": 804,
+      "name": "video_remux_embedded_sub",
+      "pass": true
+    },
+    {
+      "detail": {
+        "avi": "transcode",
+        "flv": "transcode",
+        "hevc": "transcode",
+        "webm": "direct"
+      },
+      "ms": 3702,
+      "name": "video_formats_transcode",
+      "pass": true
+    },
+    {
+      "detail": {
+        "hev1": "transcode",
+        "hvc1": {
+          "avgLuma": 127.68,
+          "mode": "transcode",
+          "nonBlack": 1
+        },
+        "main10": "transcode"
+      },
+      "ms": 4248,
+      "name": "hevc_mp4_transcode",
+      "pass": true
+    },
+    {
+      "detail": {
+        "doneMs": 3894,
+        "firstMs": 769,
+        "frame40Luma": 127.79,
+        "frameLuma": 127.87,
+        "reopenMs": 400,
+        "streamingAtReady": true,
+        "streamingBeforeSeek": true
+      },
+      "ms": 5509,
+      "name": "hevc_88s_stream_bench",
+      "pass": true
+    },
+    {
+      "detail": {
+        "02-userlike.ts": {
+          "dur": 12.08,
+          "h": 960,
+          "luma": 127.95,
+          "mode": "remux",
+          "w": 720
+        },
+        "03-hevc.ts": {
+          "dur": 2.02,
+          "h": 720,
+          "luma": 127.84,
+          "mode": "transcode",
+          "w": 1280
+        },
+        "04-mpeg2-ac3.ts": {
+          "dur": 2.02,
+          "h": 720,
+          "luma": 127.87,
+          "mode": "transcode",
+          "w": 1280
+        },
+        "05-h264-mp2.ts": {
+          "dur": 2.08,
+          "h": 720,
+          "luma": 127.89,
+          "mode": "remux",
+          "w": 1280
+        },
+        "06-h264-ac3.ts": {
+          "dur": 2.02,
+          "h": 720,
+          "luma": 127.86,
+          "mode": "transcode",
+          "w": 1280
+        },
+        "07-avchd.m2ts": {
+          "dur": 2.02,
+          "h": 720,
+          "luma": 127.86,
+          "mode": "transcode",
+          "w": 1280
+        },
+        "08-avchd.mts": {
+          "dur": 2.1,
+          "h": 720,
+          "luma": 127.89,
+          "mode": "remux",
+          "w": 1280
+        },
+        "09-offset.ts": {
+          "dur": 3.1,
+          "h": 720,
+          "luma": 127.89,
+          "mode": "remux",
+          "w": 1280
+        },
+        "10-discont.ts": {
+          "dur": 4.06,
+          "h": 720,
+          "luma": 127.86,
+          "mode": "remux",
+          "w": 1280
+        },
+        "broken": "无法识别的媒体流或格式不受支持",
+        "offsetDuration": 3.1,
+        "userlikeSeek": 5
+      },
+      "ms": 11314,
+      "name": "ts_variants",
+      "pass": true
+    },
+    {
+      "detail": {
+        "count": 11,
+        "cover": true,
+        "title": "夜曲测试"
+      },
+      "ms": 158,
+      "name": "audio_mixed_list",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 2770,
+      "name": "audio_playback_controls",
+      "pass": true
+    },
+    {
+      "detail": {
+        "aac": "audio",
+        "aacCached": true,
+        "alac": "audio",
+        "m4a": "direct",
+        "ogg": "direct",
+        "opus": "direct",
+        "wav": "direct",
+        "wma": "audio"
+      },
+      "ms": 2205,
+      "name": "audio_formats_transcode",
+      "pass": true
+    },
+    {
+      "detail": {
+        "cells": 30
+      },
+      "ms": 436,
+      "name": "grid_view",
+      "pass": true
+    },
+    {
+      "detail": {
+        "advancedTo": 1
+      },
+      "ms": 3338,
+      "name": "slideshow",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 897,
+      "name": "rename_delete",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 88,
+      "name": "robustness",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 356,
+      "name": "menus_dialogs",
+      "pass": true
+    },
+    {
+      "detail": {
+        "narrow": [
+          320,
+          200
+        ],
+        "normal": {
+          "file": {
+            "items": 6,
+            "rect": [
+              118,
+              29,
+              232,
+              216
+            ]
+          },
+          "help": {
+            "items": 4,
+            "rect": [
+              262,
+              29,
+              232,
+              145
+            ]
+          },
+          "play": {
+            "items": 14,
+            "rect": [
+              214,
+              29,
+              272,
+              481
+            ]
+          },
+          "view": {
+            "items": 11,
+            "rect": [
+              166,
+              29,
+              243,
+              388
+            ]
+          }
+        },
+        "tiny": [
+          240,
+          160
+        ]
+      },
+      "ms": 9620,
+      "name": "menu_dropdown",
+      "pass": true
+    },
+    {
+      "detail": {
+        "at150": [
+          150,
+          110
+        ],
+        "at200": [
+          200,
+          140
+        ],
+        "at320": [
+          320,
+          200
+        ],
+        "minAchieved": [
+          150,
+          110
+        ],
+        "startInner": [
+          1280,
+          820
+        ]
+      },
+      "ms": 2083,
+      "name": "window_min_size",
+      "pass": true
+    },
+    {
+      "detail": {
+        "borderPx": 8,
+        "vgapAfterSnap": 0,
+        "vgapFar": 168
+      },
+      "ms": 542,
+      "name": "window_top_edge_gap",
+      "pass": true
+    },
+    {
+      "detail": {
+        "items": [
+          "属性信息",
+          "打开目标文件夹",
+          "复制文件路径",
+          "重命名…",
+          "移到回收站"
+        ],
+        "revealPath": "F:\\AI\\Cindy\\PV\\test\\.data\\sample\\01-日落山景.png"
+      },
+      "ms": 1834,
+      "name": "context_menu",
+      "pass": true
+    },
+    {
+      "detail": {
+        "privateMB": 40.68,
+        "settingsFile": "%APPDATA%\\PVLOOK\\settings.json",
+        "workingSetMB": 83.86
+      },
+      "ms": 24,
+      "name": "settings_persistence",
+      "pass": true
+    },
+    {
+      "detail": {
+        "folder": "F:\\AI\\Cindy\\PV\\test\\.data\\sample"
+      },
+      "ms": 4,
+      "name": "cleanup",
+      "pass": true
+    }
+  ],
+  "time": "2026-12-28T17:45:31.544Z",
+  "total": 29
+}

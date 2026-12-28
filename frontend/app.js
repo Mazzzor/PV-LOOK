@@ -717,6 +717,21 @@
   };
 
   let openMenuKey = null;
+  /* 下拉面板改为挂到 body 的固定定位 portal：不受 .menubar 的 overflow 裁剪与层叠上下文影响 */
+  let menuDropdownEl = null;
+
+  function ensureMenuDropdown() {
+    if (menuDropdownEl && menuDropdownEl.isConnected) return menuDropdownEl;
+    const dd = document.createElement('div');
+    dd.id = 'menu-dropdown';
+    dd.className = 'dropdown';
+    dd.hidden = true;
+    dd.addEventListener('click', (e) => e.stopPropagation());
+    dd.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.body.appendChild(dd);
+    menuDropdownEl = dd;
+    return dd;
+  }
 
   function buildMenus() {
     els.menubar.innerHTML = '';
@@ -728,33 +743,57 @@
       btn.type = 'button';
       btn.className = 'menu-btn';
       btn.textContent = MENU_TITLES[key];
-      const dd = document.createElement('div');
-      dd.className = 'dropdown';
-      dd.hidden = true;
       btn.addEventListener('click', (e) => { e.stopPropagation(); if (openMenuKey === key) closeMenus(); else openMenu(key); });
       btn.addEventListener('mouseenter', () => { if (openMenuKey && openMenuKey !== key) openMenu(key); });
-      wrap.append(btn, dd);
+      wrap.appendChild(btn);
       els.menubar.appendChild(wrap);
     });
+    ensureMenuDropdown();
+  }
+
+  function positionMenuDropdown(key, dd) {
+    const wrap = els.menubar.querySelector('.menu[data-menu="' + key + '"]');
+    const btn = wrap && wrap.querySelector('.menu-btn');
+    if (!btn || !dd) return;
+    const r = btn.getBoundingClientRect();
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    const margin = 4;
+    dd.style.left = '0px';
+    dd.style.top = '0px';
+    const d = dd.getBoundingClientRect();
+    let left = r.left;
+    if (left + d.width > vw - margin) left = vw - d.width - margin;
+    if (left < margin) left = margin;
+    let top = r.bottom - 2;
+    if (top + d.height > vh - margin) top = vh - d.height - margin;
+    if (top < margin) top = margin;
+    dd.style.left = Math.round(left) + 'px';
+    dd.style.top = Math.round(top) + 'px';
   }
 
   function openMenu(key) {
+    if (!MENUS[key]) return;
     openMenuKey = key;
     document.querySelectorAll('.menu').forEach((m) => {
       const on = m.dataset.menu === key;
-      m.querySelector('.menu-btn').classList.toggle('active', on);
-      const dd = m.querySelector('.dropdown');
-      dd.hidden = !on;
-      if (on) fillDropdown(dd, MENUS[key]);
+      const b = m.querySelector('.menu-btn');
+      if (b) b.classList.toggle('active', on);
     });
+    const dd = ensureMenuDropdown();
+    fillDropdown(dd, MENUS[key]);
+    dd.hidden = false;
+    dd.scrollTop = 0;
+    positionMenuDropdown(key, dd);
   }
 
   function closeMenus() {
     openMenuKey = null;
     document.querySelectorAll('.menu').forEach((m) => {
-      m.querySelector('.menu-btn').classList.remove('active');
-      m.querySelector('.dropdown').hidden = true;
+      const b = m.querySelector('.menu-btn');
+      if (b) b.classList.remove('active');
     });
+    if (menuDropdownEl) menuDropdownEl.hidden = true;
   }
 
   function fillDropdown(dd, items) {
@@ -5057,14 +5096,24 @@
     /* 右键：屏蔽 Edge/WebView2 默认菜单，使用自定义 PotPlayer 风格菜单 */
     document.addEventListener('contextmenu', onContextMenuGlobal, true);
     document.addEventListener('click', () => { if (ctxMenuEl) closeContextMenu(); });
-    window.addEventListener('blur', () => { if (ctxMenuEl) closeContextMenu(); });
-    window.addEventListener('scroll', () => { if (ctxMenuEl) closeContextMenu(); }, true);
+    window.addEventListener('blur', () => { if (ctxMenuEl) closeContextMenu(); if (openMenuKey) closeMenus(); });
+    const scrollInMenu = (e) => {
+      const t = e && e.target;
+      return !!(menuDropdownEl && t && t.nodeType === 1 && (t === menuDropdownEl || menuDropdownEl.contains(t)));
+    };
+    window.addEventListener('scroll', (e) => {
+      if (ctxMenuEl) closeContextMenu();
+      if (openMenuKey && !scrollInMenu(e)) closeMenus();
+    }, true);
+    window.addEventListener('wheel', (e) => {
+      if (openMenuKey && !scrollInMenu(e)) closeMenus();
+    }, { capture: true, passive: true });
 
     /* 点击空白关闭菜单 */
     document.addEventListener('click', () => { if (openMenuKey) closeMenus(); });
 
-    /* 尺寸变化重新布局 */
-    window.addEventListener('resize', relayout);
+    /* 尺寸变化：关闭菜单（避免定位失效）并重新布局 */
+    window.addEventListener('resize', () => { if (openMenuKey) closeMenus(); relayout(); });
     if (typeof ResizeObserver !== 'undefined') {
       let roTimer = 0;
       const ro = new ResizeObserver(() => {
@@ -5783,6 +5832,96 @@
     openMenu: function (key) { openMenu(key); },
     menuItems: function () {
       return Array.prototype.map.call(document.querySelectorAll('.dropdown:not([hidden]) .menu-item'), (b) => ({ label: b.querySelector('.menu-label').textContent, disabled: b.disabled, checked: b.querySelector('.menu-check').textContent }));
+    },
+    menuProbe: function () {
+      const dd = document.querySelector('.dropdown:not([hidden])');
+      if (!dd) return { open: false, key: openMenuKey };
+      const r = dd.getBoundingClientRect();
+      const vw = window.innerWidth || 0;
+      const vh = window.innerHeight || 0;
+      const cs = getComputedStyle(dd);
+      const items = Array.prototype.map.call(dd.querySelectorAll('.menu-item'), (b) => {
+        const br = b.getBoundingClientRect();
+        return {
+          label: b.querySelector('.menu-label').textContent,
+          disabled: b.disabled,
+          checked: b.querySelector('.menu-check').textContent,
+          rect: { x: Math.round(br.left), y: Math.round(br.top), w: Math.round(br.width), h: Math.round(br.height) },
+          inPanel: br.top >= r.top - 1 && br.bottom <= r.bottom + 1 && br.left >= r.left - 1 && br.right <= r.right + 1,
+          inViewport: br.left >= -0.5 && br.top >= -0.5 && br.right <= vw + 0.5 && br.bottom <= vh + 0.5,
+        };
+      });
+      const cx = Math.max(0, Math.min(vw - 1, r.left + r.width / 2));
+      const cy = Math.max(0, Math.min(vh - 1, r.top + Math.min(r.height / 2, 12)));
+      const hit = document.elementFromPoint(cx, cy);
+      const center = document.elementFromPoint(Math.max(0, Math.min(vw - 1, r.left + r.width / 2)), Math.max(0, Math.min(vh - 1, r.top + r.height / 2)));
+      const stage = document.getElementById('stage');
+      return {
+        open: true,
+        key: openMenuKey,
+        rect: { x: r.left, y: r.top, w: r.width, h: r.height },
+        vw: vw, vh: vh,
+        position: cs.position,
+        zIndex: cs.zIndex,
+        parent: dd.parentElement ? dd.parentElement.tagName : '',
+        inViewport: r.left >= -0.5 && r.top >= -0.5 && r.right <= vw + 0.5 && r.bottom <= vh + 0.5,
+        noClipX: dd.scrollWidth <= dd.clientWidth + 1,
+        scrollableY: dd.scrollHeight > dd.clientHeight + 1,
+        hitInMenu: !!(hit && dd.contains(hit)),
+        hitCenterInMenu: !!(center && dd.contains(center)),
+        hitOverStage: !!(hit && stage && stage.contains(hit)),
+        hitTag: hit ? (hit.id || hit.className || hit.tagName) : '',
+        items: items,
+      };
+    },
+    menuScrollItem: function (label) {
+      const dd = document.querySelector('.dropdown:not([hidden])');
+      if (!dd) return null;
+      const b = Array.prototype.find.call(dd.querySelectorAll('.menu-item'), (x) => x.querySelector('.menu-label').textContent === label);
+      if (!b) return null;
+      const dr0 = dd.getBoundingClientRect();
+      const br0 = b.getBoundingClientRect();
+      if (br0.top < dr0.top + 2) dd.scrollTop -= (dr0.top + 2 - br0.top);
+      else if (br0.bottom > dr0.bottom - 2) dd.scrollTop += (br0.bottom - (dr0.bottom - 2));
+      const br = b.getBoundingClientRect();
+      const dr = dd.getBoundingClientRect();
+      const vw = window.innerWidth || 0;
+      const vh = window.innerHeight || 0;
+      const x = Math.max(0, Math.min(vw - 1, br.left + br.width / 2));
+      const y = Math.max(0, Math.min(vh - 1, br.top + br.height / 2));
+      const hit = document.elementFromPoint(x, y);
+      const stage = document.getElementById('stage');
+      return {
+        label: label,
+        rect: { x: br.left, y: br.top, w: br.width, h: br.height },
+        panel: { x: dr.left, y: dr.top, w: dr.width, h: dr.height },
+        inPanel: br.top >= dr.top - 1 && br.bottom <= dr.bottom + 1 && br.left >= dr.left - 1 && br.right <= dr.right + 1,
+        inViewport: br.left >= -0.5 && br.top >= -0.5 && br.right <= vw + 0.5 && br.bottom <= vh + 0.5,
+        hitItem: !!(hit && (hit === b || b.contains(hit))),
+        hitOverStage: !!(hit && stage && stage.contains(hit)),
+        hitTag: hit ? (hit.id || hit.className || hit.tagName) : '',
+      };
+    },
+    menuClickItem: function (label) {
+      const dd = document.querySelector('.dropdown:not([hidden])');
+      if (!dd) return { ok: false, reason: 'no menu open' };
+      const b = Array.prototype.find.call(dd.querySelectorAll('.menu-item'), (x) => x.querySelector('.menu-label').textContent === label);
+      if (!b) return { ok: false, reason: 'item not found: ' + label };
+      const dr0 = dd.getBoundingClientRect();
+      const br0 = b.getBoundingClientRect();
+      if (br0.top < dr0.top + 2) dd.scrollTop -= (dr0.top + 2 - br0.top);
+      else if (br0.bottom > dr0.bottom - 2) dd.scrollTop += (br0.bottom - (dr0.bottom - 2));
+      const br = b.getBoundingClientRect();
+      const vw = window.innerWidth || 0;
+      const vh = window.innerHeight || 0;
+      const x = Math.max(0, Math.min(vw - 1, br.left + br.width / 2));
+      const y = Math.max(0, Math.min(vh - 1, br.top + br.height / 2));
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || !(hit === b || b.contains(hit))) {
+        return { ok: false, reason: 'hit is ' + (hit ? (hit.id || hit.className || hit.tagName) : 'null') };
+      }
+      hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+      return { ok: true, x: x, y: y, hit: hit.className || hit.tagName, disabled: b.disabled };
     },
     key: function (key, opts) {
       const init = Object.assign({ key: key, bubbles: true, cancelable: true }, opts || {});

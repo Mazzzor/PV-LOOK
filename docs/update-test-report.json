@@ -1,5 +1,5 @@
 {
-  "time": "2026-12-28T17:16:19.943Z",
+  "time": "2026-12-28T17:43:46.053Z",
   "exe": "F:\\AI\\Cindy\\PV\\src-tauri\\target\\release\\pv-look.exe",
   "ok": true,
   "total": 9,
@@ -9,7 +9,7 @@
       "phase": "ui_flow",
       "scenario": "new",
       "ok": true,
-      "ms": 4516,
+      "ms": 4396,
       "exitCode": 0,
       "checks": [
         "status_update",
@@ -46,7 +46,7 @@
       "phase": "bad_digest",
       "scenario": "badsha",
       "ok": true,
-      "ms": 4265,
+      "ms": 3522,
       "exitCode": 0,
       "checks": [
         "status_update",
@@ -68,7 +68,7 @@
       "phase": "latest",
       "scenario": "same",
       "ok": true,
-      "ms": 1537,
+      "ms": 1519,
       "exitCode": 0,
       "checks": [
         "phase_latest",
@@ -81,7 +81,7 @@
           "text_is_latest",
           "status_flag"
         ],
-        "latest": "2.3.2",
+        "latest": "2.3.3",
         "ok": true,
         "phase": "latest",
         "status": "latest"
@@ -91,7 +91,7 @@
       "phase": "older",
       "scenario": "older",
       "ok": true,
-      "ms": 1651,
+      "ms": 1396,
       "exitCode": 0,
       "checks": [
         "phase_latest",
@@ -114,7 +114,7 @@
       "phase": "prerelease",
       "scenario": "prerelease",
       "ok": true,
-      "ms": 2151,
+      "ms": 1395,
       "exitCode": 0,
       "checks": [
         "picks_stable",
@@ -125,7 +125,7 @@
           "digest": "sha256:bfe74807c87a64433433238baa29cb800d0e4b5f3b8c96037ab15b620e9633c5",
           "name": "PVLOOK-Portable-9.9.8.exe",
           "size": 3145728,
-          "url": "http://127.0.0.1:4450/scenario/prerelease/assets/PVLOOK-Portable-9.9.8.exe"
+          "url": "http://127.0.0.1:14572/scenario/prerelease/assets/PVLOOK-Portable-9.9.8.exe"
         },
         "checks": [
           "picks_stable",
@@ -140,7 +140,7 @@
       "phase": "net_fail",
       "scenario": "fail500",
       "ok": true,
-      "ms": 2899,
+      "ms": 2260,
       "exitCode": 0,
       "checks": [
         "error_modal",
@@ -160,7 +160,7 @@
       "phase": "startup_silent",
       "scenario": "new",
       "ok": true,
-      "ms": 2769,
+      "ms": 1640,
       "exitCode": 0,
       "checks": [
         "toast_shown",
@@ -182,7 +182,7 @@
       "phase": "replace",
       "scenario": "real",
       "ok": true,
-      "ms": 1269,
+      "ms": 1019,
       "exitCode": 0,
       "checks": [
         "apply_ok",
@@ -196,18 +196,18 @@
         ],
         "log": "",
         "mode": "sync",
-        "newFile": "<temp>\\pvupd-replace-kVpQQW\\new.exe",
+        "newFile": "<temp>\\pvupd-replace-v3aZ0T\\new.exe",
         "ok": true,
         "phase": "replace",
         "script": "",
-        "target": "<temp>\\pvupd-replace-kVpQQW\\PVLOOK.exe"
+        "target": "<temp>\\pvupd-replace-v3aZ0T\\PVLOOK.exe"
       }
     },
     {
       "phase": "replace_fail",
       "scenario": "real",
       "ok": true,
-      "ms": 1653,
+      "ms": 1151,
       "exitCode": 0,
       "checks": [
         "apply_denied"
@@ -217,7 +217,7 @@
           "apply_denied"
         ],
         "code": "EACCES",
-        "dir": "Q:\\no-such-dir",
+        "dir": "Q:\\pvupd-no-such-dir",
         "error": "无法写入程序所在目录（可能位于只读位置或需要管理员权限）。请使用「打开所在文件夹」手动替换，或前往 Release 页面下载新版后手动覆盖。",
         "ok": true,
         "phase": "replace_fail"

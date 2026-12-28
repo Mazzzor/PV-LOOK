@@ -1174,6 +1174,205 @@
       return { ok: true };
     });
 
+    await step('menu_dropdown', async () => {
+      if (!api.windowSetSize) return { skipped: true };
+      const keys = ['file', 'view', 'play', 'help'];
+      const detail = {};
+      const assertPanel = (p, tag) => {
+        assert(p && p.open === true, tag + ': dropdown should be open ' + JSON.stringify(p));
+        assert(p.parent === 'BODY', tag + ': dropdown must be portaled to BODY, got ' + p.parent);
+        assert(p.position === 'fixed', tag + ': dropdown position fixed, got ' + p.position);
+        assert(p.rect.w > 80 && p.rect.h > 20, tag + ': dropdown has size ' + JSON.stringify(p.rect));
+        assert(p.inViewport === true, tag + ': dropdown rect must be fully inside viewport ' + JSON.stringify({ rect: p.rect, vw: p.vw, vh: p.vh }));
+        assert(p.noClipX === true, tag + ': dropdown must not clip horizontally');
+        assert(p.hitInMenu === true, tag + ': elementFromPoint top of dropdown must hit menu, got ' + p.hitTag);
+        assert(p.hitCenterInMenu === true, tag + ': elementFromPoint center must hit menu, got ' + p.hitTag);
+        assert(p.hitOverStage === false, tag + ': dropdown must not be covered by stage/img');
+        assert(p.items.length >= 3, tag + ': menu item count ' + p.items.length);
+      };
+      const checkItems = async (tag, requireAllVisible) => {
+        const p = pot().menuProbe();
+        assertPanel(p, tag);
+        if (requireAllVisible) assert(p.scrollableY === false, tag + ': normal window menu should fit without scrolling');
+        for (const it of p.items) {
+          const r = pot().menuScrollItem(it.label);
+          assert(r && r.inPanel === true, tag + ': item must be inside panel ' + it.label + ' ' + JSON.stringify(r));
+          assert(r.inViewport === true, tag + ': item must be inside viewport ' + it.label + ' ' + JSON.stringify(r));
+          assert(r.hitItem === true, tag + ': elementFromPoint must hit item ' + it.label + ' got ' + r.hitTag);
+          assert(r.hitOverStage === false, tag + ': item must not be covered by stage ' + it.label);
+        }
+        return p;
+      };
+      const openByButton = async (key) => {
+        const bar = document.getElementById('menubar');
+        const btn = document.querySelector('.menu[data-menu="' + key + '"] .menu-btn');
+        assert(btn, 'menu button ' + key);
+        const br = btn.getBoundingClientRect();
+        const rr = bar.getBoundingClientRect();
+        if (br.left < rr.left) bar.scrollLeft -= (rr.left - br.left + 2);
+        else if (br.right > rr.right) bar.scrollLeft += (br.right - rr.right + 2);
+        await sleep(60);
+        btn.click();
+        await sleep(90);
+      };
+      const closeAll = async () => {
+        if (document.querySelector('.dropdown:not([hidden])')) document.body.click();
+        await sleep(50);
+      };
+      const clickItem = async (tag, label) => {
+        const r = pot().menuClickItem(label);
+        assert(r && r.ok === true, tag + ': click item ' + label + ' -> ' + JSON.stringify(r));
+        await sleep(70);
+        assert(pot().menuProbe().open === false, tag + ': menu should close after clicking ' + label);
+        return r;
+      };
+
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      await api.windowSetSize(1280, 820);
+      await sleep(520);
+
+      /* ===== 常规尺寸：4 个菜单全部项可见、命中、可点 ===== */
+      detail.normal = {};
+      for (const key of keys) {
+        await closeAll();
+        await openByButton(key);
+        const p = await checkItems('normal:' + key, true);
+        assert(p.key === key, 'open key ' + key + ' got ' + p.key);
+        if (key === 'view') {
+          assert(p.items.some((i) => i.label === '播放列表' && i.checked === '✓'), 'view menu checked item');
+        }
+        if (key === 'play') {
+          assert(p.items.some((i) => i.label === '3 秒' && i.checked === '✓'), 'play menu checked interval');
+        }
+        detail.normal[key] = { items: p.items.length, rect: [Math.round(p.rect.x), Math.round(p.rect.y), Math.round(p.rect.w), Math.round(p.rect.h)] };
+      }
+
+      /* 能点到菜单项（真实 elementFromPoint 命中后派发 click） */
+      await closeAll();
+      await openByButton('file');
+      await clickItem('normal:file', '重命名…');
+      await waitUntil(async () => { const x = await snap(); return x.modalVisible === true && x.modalTitle === '重命名'; }, 4000, 'file rename modal');
+      pot().key('Escape');
+      await waitUntil(async () => (await snap()).modalVisible === false, 4000, 'rename modal closed');
+
+      await closeAll();
+      await openByButton('view');
+      await clickItem('normal:view', '缩略图网格');
+      await waitUntil(async () => (await snap()).view === 'grid', 3000, 'view grid on');
+      await closeAll();
+      await openByButton('view');
+      await clickItem('normal:view', '缩略图网格');
+      await waitUntil(async () => (await snap()).view === 'single', 3000, 'view grid off');
+
+      await closeAll();
+      await openByButton('play');
+      await clickItem('normal:play', '4 秒');
+      await waitUntil(async () => (await snap()).slideshowInterval === 4000, 3000, 'interval 4000');
+      await closeAll();
+      await openByButton('play');
+      await clickItem('normal:play', '3 秒');
+      await waitUntil(async () => (await snap()).slideshowInterval === 3000, 3000, 'interval 3000');
+
+      await closeAll();
+      await openByButton('help');
+      await clickItem('normal:help', '关于 PV LOOK');
+      await waitUntil(async () => { const x = await snap(); return x.modalVisible === true && x.modalTitle.indexOf('关于') === 0; }, 4000, 'help about modal');
+      pot().key('Escape');
+      await waitUntil(async () => (await snap()).modalVisible === false, 4000, 'about modal closed');
+
+      /* 菜单切换：只保留一个下拉、位置跟随新按钮 */
+      await closeAll();
+      await openByButton('file');
+      assert(pot().menuProbe().key === 'file', 'file open before switch');
+      const vbtn = document.querySelector('.menu[data-menu="view"] .menu-btn');
+      const vbr = vbtn.getBoundingClientRect();
+      vbtn.click();
+      await sleep(90);
+      const sw = pot().menuProbe();
+      assert(sw.open === true && sw.key === 'view', 'switched to view menu: ' + JSON.stringify({ open: sw.open, key: sw.key }));
+      assert(document.querySelectorAll('.dropdown:not([hidden])').length === 1, 'only one dropdown visible after switch');
+      assert(Math.abs(sw.rect.x - vbr.left) <= 2, 'view dropdown aligned to view button: ' + JSON.stringify({ x: sw.rect.x, btn: vbr.left }));
+      assert(sw.items.some((i) => i.label === '播放列表'), 'view items after switch');
+
+      /* 关闭行为：点空白 / Esc / 滚动 / 滚轮 / 窗口尺寸变化 */
+      document.body.click();
+      await sleep(60);
+      assert(pot().menuProbe().open === false, 'body click closes menu');
+      await openByButton('file');
+      pot().key('Escape');
+      await sleep(60);
+      assert(pot().menuProbe().open === false, 'Escape closes menu');
+      await openByButton('file');
+      window.dispatchEvent(new Event('scroll'));
+      await sleep(60);
+      assert(pot().menuProbe().open === false, 'scroll closes menu');
+      await openByButton('file');
+      pot().wheel(120);
+      await sleep(60);
+      assert(pot().menuProbe().open === false, 'wheel closes menu');
+      pot().cmd('fit');
+      await sleep(60);
+      await openByButton('file');
+      await api.windowSetSize(1000, 700);
+      await sleep(420);
+      assert(pot().menuProbe().open === false, 'window resize closes menu');
+      await api.windowSetSize(1280, 820);
+      await sleep(420);
+
+      /* ===== 窄窗口 320×200 ===== */
+      await api.windowSetSize(320, 200);
+      await sleep(420);
+      let wp = await api.windowProbe();
+      detail.narrow = [wp.innerWidth, wp.innerHeight];
+      for (const key of keys) {
+        await closeAll();
+        await openByButton(key);
+        const p = await checkItems('narrow:' + key, false);
+        assert(p.rect.w <= p.vw - 4 + 0.5, 'narrow panel width within viewport ' + key);
+        assert(p.rect.h <= p.vh - 4 + 0.5, 'narrow panel height within viewport ' + key);
+      }
+      await closeAll();
+      await openByButton('view');
+      await clickItem('narrow:view', '缩略图网格');
+      await waitUntil(async () => (await snap()).view === 'grid', 3000, 'narrow grid on');
+      await closeAll();
+      await openByButton('view');
+      await clickItem('narrow:view', '缩略图网格');
+      await waitUntil(async () => (await snap()).view === 'single', 3000, 'narrow grid off');
+
+      /* ===== 极小窗口 240×160 ===== */
+      await api.windowSetSize(240, 160);
+      await sleep(420);
+      wp = await api.windowProbe();
+      detail.tiny = [wp.innerWidth, wp.innerHeight];
+      for (const key of keys) {
+        await closeAll();
+        await openByButton(key);
+        const p = await checkItems('tiny:' + key, false);
+        assert(p.rect.w <= p.vw - 4 + 0.5, 'tiny panel width within viewport ' + key);
+        assert(p.rect.h <= p.vh - 4 + 0.5, 'tiny panel height within viewport ' + key);
+      }
+      await closeAll();
+      await openByButton('play');
+      await clickItem('tiny:play', '4 秒');
+      await waitUntil(async () => (await snap()).slideshowInterval === 4000, 3000, 'tiny interval 4000');
+      await closeAll();
+      await openByButton('play');
+      await clickItem('tiny:play', '3 秒');
+      await waitUntil(async () => (await snap()).slideshowInterval === 3000, 3000, 'tiny interval 3000');
+
+      /* 恢复常规尺寸与状态 */
+      await api.windowSetSize(1280, 820);
+      await sleep(520);
+      pot().cmd('fit');
+      pot().loadImage(0);
+      await waitImage();
+      const s = await snap();
+      assert(s.view === 'single', 'view restored single after menu tests: ' + s.view);
+      return detail;
+    });
+
     await step('window_min_size', async () => {
       if (!api.windowSetSize || !api.windowProbe) return { skipped: true };
       const detail = {};

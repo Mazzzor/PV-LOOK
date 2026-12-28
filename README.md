@@ -1,9 +1,18 @@
-# PV LOOK v2.3.2 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v2.3.3 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题、PotPlayer 风格布局（顶部标题/菜单栏 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条 + 状态栏）的本地图片、视频与音频查看器。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 ffmpeg 9.0.2 静态解码器（zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
+
+**v2.3.3 更新（修复：顶部菜单下拉被图片/画面遮挡或裁剪）**：
+- **根因**：v2.3.2 为极小窗口自适应给 `.menubar` 全局加了 `overflow-x: auto; overflow-y: hidden`，而顶部下拉菜单 `.dropdown` 原本是 `.menubar` 内 `.menu` 的绝对定位子元素——被 overflow 容器裁剪（同时形成新的滚动/层叠上下文），点「文件 / 视图 / 播放 / 帮助」后只露出一小块灰底，其余被图片/画面盖住或裁掉。
+- **修复**：
+  - 下拉面板改为挂到 `document.body` 的固定定位 portal（`position: fixed`，`z-index: 180`）：点击菜单按钮时按按钮 `getBoundingClientRect()` 计算 left/top，超出右/下边缘自动左移/上移并夹取在视口内，面板始终完整显示在图片/视频/网格之上，不再受 `.menubar` 的 overflow 裁剪或层叠上下文影响。
+  - `.menubar` 的横向滚动 overflow 仅保留在窄窗口（`body.narrow`），常规窗口恢复为无 overflow。
+  - 面板宽度/高度限制在视口内（`max-width/max-height: calc(100vw/vh - 8px)`），极小窗口（如 240×160）面板内部可纵向滚动、菜单项自动换行不截断文字；窄窗口缩小快捷键提示占用。
+  - 关闭时机：点击空白、Esc、窗口滚动 / 滚轮缩放、窗口尺寸变化、切换菜单（始终只有一个下拉面板）、窗口失焦。
+- **测试**：新增隐藏 e2e `menu_dropdown`——常规 1280×820 逐个点开 文件/视图/播放/帮助：断言面板挂在 BODY、`position: fixed`、矩形完整在视口内且不横向裁剪、每一项滚动到可见后 `elementFromPoint` 命中菜单项而不是 img/stage，并通过真实命中元素派发 click 验证能点到（重命名弹窗、网格开关、幻灯片间隔、关于弹窗）；窄窗 320×200 与极小窗 240×160 下对 4 个菜单逐项命中/视口内断言并实际点击菜单项；另测菜单切换只保留一个面板且对齐新按钮、点空白 / Esc / 滚动 / 滚轮 / 窗口 resize 均关闭。Rust 单元 51/51、前端 27/27、隐藏 e2e 29/29（release 与打包 exe 均通过）、persist 4/4、update 9/9、perf 12/12。
 
 **v2.3.2 更新（窗口最小宽高不设下限 + 极小窗口自适应）**：
 - **取消最小尺寸限制**：移除 `tauri.conf.json` 的 `minWidth: 780 / minHeight: 520`，恢复上次窗口尺寸的夹取也改为只拒绝明显非法值（≥80×60），前端不再有最小尺寸夹取。实测（隐藏 e2e `window_min_size`）可一路缩到 **150×110**（内尺寸），320×200、200×140 均按请求生效、不再被夹回 780×520。
@@ -83,23 +92,23 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 **v2.0.0 更新（Tauri 2 重写）**：便携版从 117.48 MB（Electron）降到 3.63 MB、单文件免解压；功能与界面完整对齐 v1.3.0（播放列表树、长列表滚动定位修复、虚拟滚动、网格、幻灯片、重命名/回收站、快捷键、设置持久化）。v1.3.0（Electron）保留在 tag `v1.3.0` 与对应 Release 可回退。
 
-> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.3.2.exe` 直接查看界面。
+> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.3.3.exe` 直接查看界面。
 
 ---
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-2.3.2.exe`（单文件，**38,862,336 字节 = 37.06 MB**，sha256 `45dce2d2ddb3cf4c2f713a07a3dc7a02be34aaca40fb04abc3d4dc51db5979dd`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-2.3.3.exe`（单文件，**38,865,920 字节 = 37.07 MB**，sha256 `d9ba54ac7610e06a780dbfb8809d8e6c692d3f1d0a4683b8523a86151e1974c0`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
 - **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除）。
 - **命令行传路径**（图片、视频、音频、文件夹均可）：
   ```bat
-  PVLOOK-Portable-2.3.2.exe "D:\pics\photo.png"
-  PVLOOK-Portable-2.3.2.exe "D:\videos\movie.mkv"
-  PVLOOK-Portable-2.3.2.exe "D:\music\song.flac"
-  PVLOOK-Portable-2.3.2.exe "D:\pics"
+  PVLOOK-Portable-2.3.3.exe "D:\pics\photo.png"
+  PVLOOK-Portable-2.3.3.exe "D:\videos\movie.mkv"
+  PVLOOK-Portable-2.3.3.exe "D:\music\song.flac"
+  PVLOOK-Portable-2.3.3.exe "D:\pics"
   ```
 - **重新打包**：
   ```bash
@@ -108,7 +117,7 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
   ```
   需要 Rust 工具链（rustc/cargo，本机实测 1.100.1）与 Tauri 2 依赖。Windows 上建议设置较短的 `CARGO_TARGET_DIR`（如 `C:\cargo-target\pv-look`）避免长路径链接失败；默认使用 `src-tauri/target`（在 `<project>` 这类短路径下可直接使用）。未提供 `vendor/ffmpeg/ffmpeg.exe` 时仍可构建，但视频/音频解码功能不可用（构建脚本会给出警告）。
 - **体积说明**：v2.0.0 为 3.63 MB；v2.1.0 起内嵌 ffmpeg 9.0.2 essentials 静态构建（105.4 MB，zstd 压缩后 34.4 MB）→ 36.93 MB。代价：启动相对 v2.0.0 慢约 10–13%（见 `docs/perf-report.md`）。
-- **打包后实测**（`docs/packaged-smoke.json`；打包 exe 上完整 e2e 25/25、音量持久化 4/4、在线更新自测 9/9）：传目录启动 `ready=true`、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`、`count=12`、首图 1280×720；视频/音频混排与转码、字幕、贴顶缝隙补偿全部通过；自动退出无残留进程。
+- **打包后实测**（`docs/packaged-smoke.json`、`docs/selftest-report-packaged.json`；打包 exe 上完整 e2e 29/29、音量持久化 4/4、在线更新自测 9/9）：传目录启动 `ready=true`、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`、`count=12`、首图 1280×720；视频/音频混排与转码、字幕、贴顶缝隙补偿全部通过；自动退出无残留进程。
 
 ---
 
@@ -121,7 +130,7 @@ cd <project>
 npm run fetch:ffmpeg                                # 获取内嵌解码器（vendor/ffmpeg 已存在时跳过）
 cargo build --manifest-path src-tauri/Cargo.toml --release
 # 产物：src-tauri/target/release/pv-look.exe（或 $CARGO_TARGET_DIR/release/pv-look.exe）
-./dist/PVLOOK-Portable-2.3.2.exe "D:\pics\photo.png"
+./dist/PVLOOK-Portable-2.3.3.exe "D:\pics\photo.png"
 ```
 
 环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）。
@@ -298,7 +307,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 ├─ vendor/ffmpeg/            # 构建用 ffmpeg.exe（gitignore）
 ├─ docs/                     # perf-report.md、perf-v2.2.json、perf-v2.1.json、perf-tauri.json(v2.0.0)、startup-*.json、selftest-report.json、packaged-smoke.json
 ├─ test/                     # test/.data 测试数据（gitignore）
-├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.3.2.exe、v2.1/v2.0 exe、archive/ 旧 Electron 1.x exe
+├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.3.3.exe、v2.3.2 及更早 exe、archive/ 旧 Electron 1.x exe
 ├─ package.json / LICENSE / README.md
 ```
 
