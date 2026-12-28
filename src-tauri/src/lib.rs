@@ -5,6 +5,7 @@ mod imgserver;
 mod natural;
 mod pick;
 mod settings;
+mod video;
 
 use fs_ops::FolderCache;
 use serde_json::{json, Value};
@@ -133,6 +134,9 @@ fn resolve_path(path: String) -> Value {
     if natural::is_image_file(&name) {
         let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         json!({ "kind": "image", "folder": parent, "file": path })
+    } else if natural::is_video_file(&name) {
+        let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        json!({ "kind": "video", "folder": parent, "file": path })
     } else {
         json!({ "kind": "unsupported" })
     }
@@ -413,6 +417,44 @@ fn emit_open_paths(app: AppHandle, paths: Vec<String>) {
     let _ = app.emit("open-paths", paths);
 }
 
+// ---------------------------------------------------------------- video / subtitles
+
+#[tauri::command]
+fn video_probe(path: String) -> Value {
+    serde_json::to_value(video::probe(&path)).unwrap_or_else(|_| json!({ "ok": false, "error": "探测失败" }))
+}
+
+#[tauri::command]
+fn video_prepare(path: String, mode: String, video_codec: String, duration_ms: u64) -> Value {
+    video::prepare(&path, &mode, &video_codec, duration_ms)
+}
+
+#[tauri::command]
+fn video_job(id: u32) -> Value {
+    video::job_status(id)
+}
+
+#[tauri::command]
+fn video_cancel(id: u32) -> bool {
+    video::cancel(id);
+    true
+}
+
+#[tauri::command]
+fn subtitle_find(path: String) -> Value {
+    Value::Array(video::subtitle_find(&path))
+}
+
+#[tauri::command]
+fn subtitle_read(path: String) -> Value {
+    video::subtitle_read(&path)
+}
+
+#[tauri::command]
+fn subtitle_extract(path: String, index: usize) -> Value {
+    video::subtitle_extract(&path, index)
+}
+
 // ---------------------------------------------------------------- run
 
 pub fn run() {
@@ -491,6 +533,13 @@ pub fn run() {
             list_children,
             resolve_path,
             probe_image,
+            video_probe,
+            video_prepare,
+            video_job,
+            video_cancel,
+            subtitle_find,
+            subtitle_read,
+            subtitle_extract,
             rename_image,
             trash_image,
             reveal,

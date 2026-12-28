@@ -196,6 +196,22 @@
     },
     getPathForFile: function () { return ''; },
 
+    /* ===== 视频 / 字幕（内置 ffmpeg 后端，懒加载） ===== */
+    videoUrl: function (p, v) {
+      let u = base + '/video?token=' + token + '&p=' + encodeURIComponent(String(p));
+      if (v != null && v !== '') u += '&v=' + encodeURIComponent(String(v));
+      return u;
+    },
+    videoProbe: function (p) { return invoke('video_probe', { path: String(p) }); },
+    videoPrepare: function (p, mode, codec, durationMs) {
+      return invoke('video_prepare', { path: String(p), mode: String(mode || 'remux'), videoCodec: String(codec || ''), durationMs: Math.round(Number(durationMs) || 0) });
+    },
+    videoJob: function (id) { return invoke('video_job', { id: Number(id) }); },
+    videoCancel: function (id) { return invoke('video_cancel', { id: Number(id) }); },
+    subtitleFind: function (p) { return invoke('subtitle_find', { path: String(p) }); },
+    subtitleRead: function (p) { return invoke('subtitle_read', { path: String(p) }); },
+    subtitleExtract: function (p, index) { return invoke('subtitle_extract', { path: String(p), index: Number(index) }); },
+
     onOpenPaths: function (cb) {
       openPathListeners.push(cb);
       return function () {};

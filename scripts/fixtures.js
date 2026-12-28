@@ -2,7 +2,68 @@
 /* 测试数据生成（零依赖）：sample / corrupt / longpath / tree / longlist / del（+ 可选 many / huge） */
 const fs = require('fs');
 const path = require('path');
+const cp = require('child_process');
 const { encodePNG, encodeBMP, gradientRow } = require('./pnglib');
+
+function findFfmpeg() {
+  const cands = [
+    process.env.POT_FFMPEG_PATH,
+    path.join(__dirname, '..', 'vendor', 'ffmpeg', 'ffmpeg.exe'),
+    path.join(__dirname, '..', '..', 'vendor', 'ffmpeg', 'ffmpeg.exe'),
+  ].filter(Boolean);
+  for (const c of cands) { try { if (fs.existsSync(c)) return c; } catch (e) { /* ignore */ } }
+  return null;
+}
+
+const SUB_SRT = '1\n00:00:00,100 --> 00:00:01,400\n第一句字幕 First line\n\n2\n00:00:01,600 --> 00:00:03,200\n第二句字幕 Second line\n';
+const SUB_EMB_SRT = '1\n00:00:00,200 --> 00:00:02,800\n内嵌字幕 Embedded subtitle\n';
+
+/* 用 ffmpeg 生成小体积测试视频（320x180 2~3 秒），覆盖直连 / 转封装 / 转码三条播放路径与字幕 */
+function prepareVideos(root, cfg) {
+  const ff = findFfmpeg();
+  cfg.hasVideos = false;
+  if (!ff) return;
+  const M = path.join(root, 'media');
+  fs.mkdirSync(M, { recursive: true });
+  w(M, '01-photo.png', encodePNG(320, 240, gradientRow(320, 240, 0.15)));
+  w(M, '03-photo.png', encodePNG(320, 240, gradientRow(320, 240, 0.35)));
+  w(M, '09-last.png', encodePNG(320, 240, gradientRow(320, 240, 0.55)));
+  w(M, '02-clip.srt', SUB_SRT);
+  w(M, '08-hevc.srt', SUB_SRT);
+  const embSrt = path.join(root, 'tmp', 'embedded.srt');
+  fs.mkdirSync(path.dirname(embSrt), { recursive: true });
+  fs.writeFileSync(embSrt, SUB_EMB_SRT);
+  const run = (args, what) => {
+    const r = cp.spawnSync(ff, ['-y', '-hide_banner', '-loglevel', 'error', '-nostdin'].concat(args), { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: 120000 });
+    if (r.status !== 0) throw new Error('fixture video ' + what + ' failed: ' + String(r.stderr || '').slice(0, 400));
+  };
+  const src = (dur) => ['-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25:duration=' + dur, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=' + dur];
+  // 02: 原生直连 mp4 (h264 + aac)
+  run([].concat(src(8), ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '10', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', '-shortest', path.join(M, '02-clip.mp4')]), 'mp4');
+  // 04: mkv (h264 + aac + 内嵌 subrip 字幕) → 转封装
+  run([].concat(src(3), ['-i', embSrt, '-map', '0:v:0', '-map', '1:a:0', '-map', '2:s:0', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '10', '-c:a', 'aac', '-b:a', '64k', '-c:s', 'srt', '-metadata:s:s:0', 'language=chi', '-metadata:s:s:0', 'title=中文', '-shortest', path.join(M, '04-remux.mkv')]), 'mkv');
+  // 05: webm (vp9 + opus) 原生直连
+  run([].concat(src(2), ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '150k', '-g', '10', '-c:a', 'libopus', '-b:a', '48k', '-shortest', path.join(M, '05-clip.webm')]), 'webm');
+  // 06: avi (mpeg4 + mp3) → 转码
+  run([].concat(src(2), ['-c:v', 'mpeg4', '-q:v', '5', '-g', '10', '-c:a', 'libmp3lame', '-b:a', '64k', '-shortest', path.join(M, '06-legacy.avi')]), 'avi');
+  // 07: flv (flv1 + mp3) → 转码
+  run([].concat(src(2), ['-c:v', 'flv', '-q:v', '5', '-g', '10', '-c:a', 'libmp3lame', '-b:a', '64k', '-shortest', path.join(M, '07-clip.flv')]), 'flv');
+  // 08: mkv (hevc + aac) → 转码
+  run([].concat(src(2), ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p', '-g', '10', '-c:a', 'aac', '-b:a', '64k', '-shortest', path.join(M, '08-hevc.mkv')]), 'hevc');
+  cfg.mediaDir = M;
+  cfg.mediaExpected = ['01-photo.png', '02-clip.mp4', '03-photo.png', '04-remux.mkv', '05-clip.webm', '06-legacy.avi', '07-clip.flv', '08-hevc.mkv', '09-last.png'];
+  cfg.videoFiles = {
+    mp4: path.join(M, '02-clip.mp4'),
+    mkvRemux: path.join(M, '04-remux.mkv'),
+    webm: path.join(M, '05-clip.webm'),
+    avi: path.join(M, '06-legacy.avi'),
+    flv: path.join(M, '07-clip.flv'),
+    mkvHevc: path.join(M, '08-hevc.mkv'),
+    mp4Sub: path.join(M, '02-clip.srt'),
+    hevcSub: path.join(M, '08-hevc.srt'),
+  };
+  cfg.hasVideos = true;
+}
 
 const TINY_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const TINY_JPG = Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==', 'base64');
@@ -116,10 +177,11 @@ function prepare(root, opts) {
     w(huge, 'broken.png', Buffer.from('not a real png', 'utf8'));
     cfg.hugeDir = huge;
   }
+  try { prepareVideos(root, cfg); } catch (e) { cfg.hasVideos = false; cfg.videoError = String(e && e.message || e); }
   return cfg;
 }
 
-module.exports = { prepare, sampleNames };
+module.exports = { prepare, sampleNames, findFfmpeg };
 
 if (require.main === module) {
   const root = path.join(__dirname, '..', 'test', '.data');

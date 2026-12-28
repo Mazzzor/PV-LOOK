@@ -19,6 +19,22 @@ pub fn is_image_file(name: &str) -> bool {
     IMAGE_EXTENSIONS.contains(&e.as_str())
 }
 
+/// 视频扩展名白名单（原生可播 + 经内置 ffmpeg 转封装/转码后可播）
+pub const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "webm", "mov", "mkv", "avi", "flv", "wmv", "ts", "m2ts", "mts", "mpg", "mpeg", "ogv", "3gp", "3g2",
+    "rmvb", "rm", "asf", "vob", "f4v", "divx", "mxf", "m2v",
+];
+
+pub fn is_video_file(name: &str) -> bool {
+    let e = ext_of(name);
+    VIDEO_EXTENSIONS.contains(&e.as_str())
+}
+
+/// 图片或视频（播放列表混排的媒体条目）
+pub fn is_media_file(name: &str) -> bool {
+    is_image_file(name) || is_video_file(name)
+}
+
 /// 自然排序比较：数字段按数值比较，大小写不敏感，最后用原始字符串兜底
 pub fn natural_compare(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -176,8 +192,8 @@ pub fn validate_rename(old_name: &str, raw_new: &str) -> Result<String, String> 
     if new_name.chars().count() > 200 {
         return Err("文件名过长".into());
     }
-    if !is_image_file(new_name) {
-        return Err("新文件名必须保留图片扩展名（如 .png/.jpg）".into());
+    if !is_media_file(new_name) {
+        return Err("新文件名必须保留图片或视频扩展名（如 .png/.jpg/.mp4/.mkv）".into());
     }
     Ok(new_name.to_string())
 }
@@ -193,6 +209,23 @@ mod tests {
         assert!(!is_image_file("notes.txt"));
         assert!(!is_image_file(".png"));
         assert_eq!(ext_of("C:\\dir.x\\file.JPEG"), "jpeg");
+    }
+
+    #[test]
+    fn video_and_media_ext_whitelist() {
+        assert!(is_video_file("movie.MKV"));
+        assert!(is_video_file("clip.mp4"));
+        assert!(is_video_file("legacy.avi"));
+        assert!(is_video_file("a.flv"));
+        assert!(is_video_file("b.mov"));
+        assert!(!is_video_file("pic.png"));
+        assert!(!is_video_file("notes.txt"));
+        assert!(is_media_file("pic.png") && is_media_file("movie.mkv"));
+        assert!(!is_media_file("readme.md"));
+        assert!(validate_rename("a.png", "b.mp4").is_ok());
+        assert!(validate_rename("a.mkv", "a.mkv").is_err());
+        assert!(validate_rename("a.mkv", "b.avi").is_ok());
+        assert!(validate_rename("a.png", "b.txt").is_err());
     }
 
     #[test]

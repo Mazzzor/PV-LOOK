@@ -57,7 +57,7 @@ pub fn pick_file(default_path: Option<&str>) -> Option<String> {
             _ => String::new(),
         };
         let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; $o=New-Object System.Windows.Forms.OpenFileDialog; $o.Title='打开图片'; $o.Filter='图片文件|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.svg;*.avif;*.ico|所有文件|*.*'; $o.CheckFileExists=$true; $o.Multiselect=$false; {}; if($o.ShowDialog()-eq [System.Windows.Forms.DialogResult]::OK){{[Console]::Out.Write($o.FileName)}}",
+            "Add-Type -AssemblyName System.Windows.Forms; $o=New-Object System.Windows.Forms.OpenFileDialog; $o.Title='打开图片或视频'; $o.Filter='图片与视频|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.svg;*.avif;*.ico;*.mp4;*.m4v;*.webm;*.mov;*.mkv;*.avi;*.flv;*.wmv;*.ts;*.m2ts;*.mpg;*.mpeg;*.ogv;*.3gp;*.rmvb|图片文件|*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.webp;*.svg;*.avif;*.ico|视频文件|*.mp4;*.m4v;*.webm;*.mov;*.mkv;*.avi;*.flv;*.wmv;*.ts;*.m2ts;*.mpg;*.mpeg;*.ogv;*.3gp;*.rmvb|所有文件|*.*'; $o.CheckFileExists=$true; $o.Multiselect=$false; {}; if($o.ShowDialog()-eq [System.Windows.Forms.DialogResult]::OK){{[Console]::Out.Write($o.FileName)}}",
             init
         );
         powershell(&script)

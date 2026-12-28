@@ -903,3 +903,173 @@ body.fullscreen #statusbar { background: rgba(10, 12, 15, 0.86); }
   .brand-name { display: none; }
   .st-path { display: none; }
 }
+
+/* ===== 视频播放层（v2.1.0） ===== */
+#video-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  z-index: 5;
+}
+#video-layer[hidden] { display: none; }
+#video {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  outline: none;
+  background: #000;
+  cursor: pointer;
+}
+body.video-mode #image,
+body.video-mode #preview,
+body.video-mode .ctl-zoom,
+body.video-mode .ctl-tools #btn-grid,
+body.video-mode #grid-view { display: none !important; }
+body.video-mode .ctl-video { display: flex; }
+body.video-mode #sidebar { display: flex; }
+.ctl-video { display: none; gap: 6px; }
+
+#video-volume {
+  width: 74px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  height: 20px;
+}
+#video-speed {
+  height: 28px;
+  padding: 0 20px 0 8px;
+  border-radius: 5px;
+  border: 1px solid #2e3641;
+  background: #1a1f26;
+  color: #c3cad4;
+  font-size: 12px;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, #8d96a5 50%), linear-gradient(135deg, #8d96a5 50%, transparent 50%);
+  background-position: calc(100% - 11px) 12px, calc(100% - 7px) 12px;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+#video-speed:hover { border-color: #3d4654; color: #fff; }
+#btn-v-sub.active { background: var(--accent-soft); color: var(--accent-strong); }
+
+.video-sub {
+  position: absolute;
+  left: 50%;
+  bottom: 5.5%;
+  transform: translateX(-50%);
+  max-width: 88%;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 28px;
+  line-height: 1.35;
+  font-weight: 600;
+  text-align: center;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.95), 0 0 2px #000;
+  white-space: pre-wrap;
+  pointer-events: none;
+  z-index: 7;
+}
+.video-sub[hidden] { display: none; }
+.video-spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border-radius: 10px;
+  background: rgba(12, 14, 18, 0.86);
+  border: 1px solid #2c333e;
+  color: #e6ebf2;
+  font-size: 14px;
+  z-index: 8;
+}
+.video-spinner[hidden] { display: none; }
+.video-spinner .spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #3a4350;
+  border-top-color: var(--accent);
+  animation: vspin 0.8s linear infinite;
+}
+@keyframes vspin { to { transform: rotate(360deg); } }
+.video-msg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 70%;
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: rgba(20, 12, 12, 0.9);
+  border: 1px solid #5a2a2a;
+  color: #ffb4ae;
+  font-size: 14px;
+  text-align: center;
+  z-index: 8;
+}
+.video-msg[hidden] { display: none; }
+.video-bigplay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 76px;
+  height: 76px;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+  pointer-events: none;
+  z-index: 6;
+}
+.video-bigplay[hidden] { display: none; }
+.video-bigplay svg { width: 36px; height: 36px; margin-left: 3px; }
+.progress-buffered {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 0%;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.22);
+  transition: width 0.2s linear;
+}
+.st-video { color: #9fd0ff; }
+/* 网格里的视频占位卡片 */
+.grid-thumb.video-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 42%, #1c2431 0%, #0b0e13 80%);
+  color: #9fd0ff;
+}
+.grid-thumb.video-thumb svg { width: 46px; height: 46px; opacity: 0.92; }
+.grid-thumb.video-thumb .video-ext {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #cfe6ff;
+  letter-spacing: 0.4px;
+}
+.pl-icon.video svg { width: 15px; height: 15px; display: block; }
+body.grid-mode #video-layer { display: none !important; }
+.sub-menu { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.sub-menu .sub-item { justify-content: flex-start; text-align: left; }

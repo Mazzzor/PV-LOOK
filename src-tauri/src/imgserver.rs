@@ -3,7 +3,7 @@
 //! 与 Electron 版同源协议方案等价：零 base64、可流式、可 CORS。
 
 use crate::fs_ops::{long_path, mime_of};
-use crate::natural::is_image_file;
+use crate::natural::{is_image_file, is_video_file};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,7 +66,8 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
     if reader.read_line(&mut request_line)? == 0 {
         return Ok(());
     }
-    // 丢弃请求头
+    // 读取请求头（提取 Range）
+    let mut range_header: Option<String> = None;
     let mut line = String::new();
     loop {
         line.clear();
@@ -76,14 +77,21 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
         if line == "\r\n" || line == "\n" {
             break;
         }
+        let lower = line.to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("range:") {
+            range_header = Some(rest.trim().to_string());
+        }
     }
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("");
-    if method != "GET" {
+    let head_only = method == "HEAD";
+    if method != "GET" && !head_only {
         respond(&mut stream, 405, "text/plain", b"method not allowed")?;
         return Ok(());
     }
+    let path_only = target.split_once('?').map(|x| x.0).unwrap_or(target);
+    let is_video_ep = path_only == "/video";
     let query = target.split_once('?').map(|x| x.1).unwrap_or("");
     let q = parse_query(query);
     if q.get("token").map(|s| s.as_str()) != Some(token) {
@@ -91,9 +99,9 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
         return Ok(());
     }
     let path = match q.get("p") {
-        Some(p) if is_image_file(p) => p.clone(),
+        Some(p) if if is_video_ep { is_video_file(p) } else { is_image_file(p) } => p.clone(),
         Some(_) => {
-            respond(&mut stream, 403, "text/plain", b"only images")?;
+            respond(&mut stream, 403, "text/plain", b"forbidden type")?;
             return Ok(());
         }
         None => {
@@ -103,6 +111,9 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
     };
     let lp = long_path(&path);
     let file = std::path::Path::new(&lp);
+    if is_video_ep {
+        return serve_video(&mut stream, file, &path, range_header.as_deref(), head_only);
+    }
     match std::fs::read(file) {
         Ok(bytes) => {
             let head = format!(
@@ -114,6 +125,77 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
             stream.write_all(&bytes)?;
         }
         Err(_) => respond(&mut stream, 404, "text/plain", b"not found")?,
+    }
+    let _ = stream.flush();
+    Ok(())
+}
+
+/// 解析 `Range: bytes=start-end` / `bytes=start-`（不支持的写法返回 None → 按整文件 200 返回）
+pub fn parse_range(h: &str) -> Option<(u64, Option<u64>)> {
+    let r = h.trim().strip_prefix("bytes=")?;
+    let first = r.split(',').next()?.trim();
+    let mut it = first.splitn(2, '-');
+    let a = it.next()?.trim();
+    let b = it.next()?.trim();
+    if a.is_empty() {
+        return None;
+    }
+    let start: u64 = a.parse().ok()?;
+    let end = if b.is_empty() { None } else { Some(b.parse::<u64>().ok()?) };
+    Some((start, end))
+}
+
+/// 视频响应：支持 Range（206 Partial Content）+ Accept-Ranges，供 <video> 拖动 seek
+fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range: Option<&str>, head_only: bool) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = match std::fs::File::open(file) {
+        Ok(f) => f,
+        Err(_) => return respond(stream, 404, "text/plain", b"not found"),
+    };
+    let total = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let ctype = mime_of(path);
+    let (start, end, partial) = match range.and_then(parse_range) {
+        Some((s, e)) if total > 0 => {
+            let s = s.min(total - 1);
+            let e = match e {
+                Some(e) => e.min(total - 1),
+                None => total - 1,
+            };
+            if s > e {
+                return respond(stream, 416, "text/plain", b"range not satisfiable");
+            }
+            (s, e, true)
+        }
+        _ => (0, total.saturating_sub(1), false),
+    };
+    let len = if total == 0 { 0 } else { end - start + 1 };
+    let head = if partial {
+        format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            ctype, len, start, end, total
+        )
+    } else {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            ctype, len
+        )
+    };
+    stream.write_all(head.as_bytes())?;
+    if head_only {
+        let _ = stream.flush();
+        return Ok(());
+    }
+    f.seek(SeekFrom::Start(start))?;
+    let mut remaining = len;
+    let mut buf = vec![0u8; 64 * 1024];
+    while remaining > 0 {
+        let want = remaining.min(buf.len() as u64) as usize;
+        let n = f.read(&mut buf[..want])?;
+        if n == 0 {
+            break;
+        }
+        stream.write_all(&buf[..n])?;
+        remaining -= n as u64;
     }
     let _ = stream.flush();
     Ok(())
@@ -177,6 +259,57 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn range_parse_and_video_serve() {
+        assert_eq!(parse_range("bytes=0-99"), Some((0, Some(99))));
+        assert_eq!(parse_range("bytes=100-"), Some((100, None)));
+        assert_eq!(parse_range("bytes=-5"), None);
+        assert_eq!(parse_range("items=0-1"), None);
+        let dir = std::env::temp_dir().join(format!("pot-srv-vid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("clip.mp4");
+        let data: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&f, &data).unwrap();
+        let srv = start().unwrap();
+        let url = format!("{}/video?token={}&p={}", srv.base, srv.token, percent_encode(&f.to_string_lossy()));
+        let (head, body) = http_get_raw(&url, Some("bytes=100-199"));
+        assert!(head.contains("206 Partial Content"), "{}", head);
+        assert!(head.contains("Content-Range: bytes 100-199/1000"), "{}", head);
+        assert!(head.contains("Accept-Ranges: bytes"));
+        assert_eq!(body.len(), 100);
+        assert_eq!(body[0], 100u8);
+        let (head2, body2) = http_get_raw(&url, None);
+        assert!(head2.contains("200 OK"), "{}", head2);
+        assert_eq!(body2.len(), 1000);
+        // 非视频扩展在 /video 被拒绝
+        let png = dir.join("x.png");
+        std::fs::write(&png, b"x").unwrap();
+        let bad = http_get(&format!("{}/video?token={}&p={}", srv.base, srv.token, percent_encode(&png.to_string_lossy())));
+        assert!(bad.contains("403"));
+        srv.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn http_get_raw(url: &str, range: Option<&str>) -> (String, Vec<u8>) {
+        let rest = url.strip_prefix("http://").unwrap_or(url);
+        let (host_port, path) = rest.split_once('/').unwrap();
+        let mut stream = std::net::TcpStream::connect(host_port).unwrap();
+        use std::io::{Read as R, Write as W};
+        let mut req = format!("GET /{} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n", path, host_port);
+        if let Some(r) = range {
+            req.push_str(&format!("Range: {}\r\n", r));
+        }
+        req.push_str("\r\n");
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut all = Vec::new();
+        stream.read_to_end(&mut all).unwrap();
+        let pos = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(all.len());
+        let head = String::from_utf8_lossy(&all[..pos]).to_string();
+        let body = all[(pos + 4).min(all.len())..].to_vec();
+        (head, body)
+    }
 
     #[test]
     fn query_and_decode() {

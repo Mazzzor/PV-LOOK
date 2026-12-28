@@ -1,8 +1,8 @@
 {
   "name": "pot-image-viewer-tauri",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
-  "description": "Pot 看图 —— 仿 PotPlayer 布局的 Windows 图片查看器（Tauri 2 重写版）",
+  "description": "Pot 看图 —— 仿 PotPlayer 布局的 Windows 图片/视频查看器（Tauri 2，内置解码器）",
   "author": "Mazzzor",
   "license": "MIT",
   "scripts": {
@@ -13,6 +13,7 @@
     "test:e2e": "node scripts/run-selftest.js --full --out docs/selftest-report.json",
     "test:perf": "node scripts/run-perf.js --label latest",
     "bench:startup": "node scripts/bench-startup.js --runs 5 --label latest",
-    "pack:portable": "node scripts/build-portable.js"
+    "pack:portable": "node scripts/build-portable.js",
+    "fetch:ffmpeg": "node scripts/fetch-ffmpeg.js"
   }
 }

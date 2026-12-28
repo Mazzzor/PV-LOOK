@@ -52,6 +52,18 @@
     const join = (a, b) => a.replace(/[\\/]+$/, '') + '\\' + b;
     const N = cfg.expectedNames.length;
     const expectedNames = cfg.expectedNames;
+    async function videoCleanup() {
+      try {
+        const st = await snap();
+        if (st.slideshowActive || st.videoActive) {
+          if (st.slideshowActive) pot().cmd('toggleSlideshow');
+          await sleep(80);
+          await pot().openFolder(cfg.longList);
+          await waitImage();
+          if ((await snap()).slideshowActive) pot().cmd('toggleSlideshow');
+        }
+      } catch (e) { /* ignore */ }
+    }
 
     await step('app_ready', async () => {
       const s = await snap();
@@ -261,6 +273,208 @@
       const vHome = view();
       assert(vHome.currentIndex === 0 && vHome.currentVisible === true && vHome.scrollTop < 60, 'Home ' + JSON.stringify(vHome));
       return { before: before.scrollTop, after: after.scrollTop };
+    });
+
+    await step('video_mixed_list', async () => {
+      if (!cfg.hasVideos) return { skipped: true, reason: cfg.videoError || 'no ffmpeg' };
+      const M = cfg.mediaDir;
+      await pot().openFolder(M);
+      await waitImage();
+      let s = await snap();
+      assert(s.count === 9, 'mixed count ' + s.count);
+      assert(JSON.stringify(s.items) === JSON.stringify(cfg.mediaExpected), 'mixed order ' + JSON.stringify(s.items));
+      assert(s.videoActive === false && s.treeRowCount >= 10, 'tree rows ' + s.treeRowCount);
+      assert(s.name === '01-photo.png', 'first item image ' + s.name);
+      /* 点击播放列表里的视频项（索引 1 = 02-clip.mp4） */
+      pot().clickPlaylist(1);
+      const v = await pot().waitVideo(15000);
+      assert(v.ok && v.mode === 'direct', 'direct video ready ' + JSON.stringify(v));
+      s = await snap();
+      assert(s.videoActive && s.name === '02-clip.mp4' && s.videoWidth === 320 && s.videoHeight === 180, 'video meta ' + JSON.stringify({ name: s.name, w: s.videoWidth, h: s.videoHeight }));
+      assert(s.videoDuration > 7.5 && s.videoDuration < 8.5, 'duration ' + s.videoDuration);
+      assert(s.statusDims === '320 × 180' && s.statusVideo.indexOf('MP4') !== -1, 'status ' + s.statusDims + ' | ' + s.statusVideo);
+      assert(s.playlistCurrent === 1, 'playlist current ' + s.playlistCurrent);
+      assert(s.bodyClasses.indexOf('video-mode') !== -1, 'video-mode class');
+      await waitUntil(async () => (await snap()).subtitleCueCount > 0, 5000, 'external subtitle');
+      s = await snap();
+      assert(s.subtitleItems.indexOf('02-clip.srt') !== -1 && s.subtitleEnabled === true, 'subtitle item ' + JSON.stringify(s.subtitleItems));
+      assert(s.subtitleLabel === '02-clip.srt', 'subtitle label ' + s.subtitleLabel);
+      return { count: s.count, duration: s.videoDuration, subtitle: s.subtitleLabel };
+    });
+
+    await step('video_playback_controls', async () => {
+      if (!cfg.hasVideos) return { skipped: true };
+      /* 视频打开后会自动播放；若环境拦截了自动播放则按空格开始 */
+      let s = await snap();
+      if (!s.videoMuted) pot().toggleMute();
+      s = await snap();
+      assert(s.videoMuted === true, 'muted');
+      if (s.videoPaused) pot().togglePlay();
+      await sleep(300);
+      try {
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.35, 10000, 'playback progress');
+      } catch (e) {
+        throw new Error('playback progress; ' + JSON.stringify(window.__pot.videoState()) + ' snap=' + JSON.stringify({ paused: (await snap()).videoPaused, slideshow: (await snap()).slideshowActive }));
+      }
+      s = await snap();
+      assert(s.videoPaused === false, 'playing');
+      assert(s.progressText.indexOf(' / 0:08') !== -1, 'progress text ' + s.progressText);
+      /* 暂停后时间不再前进 */
+      pot().togglePlay();
+      await sleep(200);
+      s = await snap();
+      assert(s.videoPaused === true, 'paused');
+      const p1 = s.videoCurrentTime;
+      await sleep(500);
+      s = await snap();
+      assert(Math.abs(s.videoCurrentTime - p1) < 0.06, 'paused stays ' + p1 + '->' + s.videoCurrentTime);
+      /* seek + 字幕随播放时间切换 */
+      pot().videoSeek(4.2);
+      await sleep(350);
+      s = await snap();
+      assert(Math.abs(s.videoCurrentTime - 4.2) < 0.45, 'seek ' + s.videoCurrentTime);
+      assert(s.subtitleVisible === false, 'no cue at 4.2s');
+      pot().videoSeek(0.5);
+      await sleep(350);
+      s = await snap();
+      assert(s.subtitleVisible === true && s.subtitleText.indexOf('第一句字幕') !== -1, 'cue1 ' + JSON.stringify(s.subtitleText));
+      pot().videoSeek(2.2);
+      await sleep(350);
+      s = await snap();
+      assert(s.subtitleVisible === true && s.subtitleText.indexOf('第二句') !== -1, 'cue2 ' + JSON.stringify(s.subtitleText));
+      /* 倍速 / 音量 / 静音 / 字幕开关 */
+      pot().videoSpeed(2);
+      s = await snap();
+      assert(s.videoSpeed === 2, 'speed ' + s.videoSpeed);
+      pot().videoSpeed(1);
+      pot().videoVolume(60);
+      s = await snap();
+      assert(Math.abs(s.videoVolume - 60) <= 1, 'volume ' + s.videoVolume);
+      pot().videoVolume(100);
+      pot().toggleSubtitle();
+      s = await snap();
+      assert(s.subtitleEnabled === false && s.subtitleVisible === false, 'sub off');
+      pot().toggleSubtitle();
+      s = await snap();
+      assert(s.subtitleEnabled === true, 'sub on');
+      /* 续播记忆：停在 4.5s 切到图片再切回，应自动定位 */
+      pot().videoSeek(4.5);
+      await sleep(300);
+      pot().loadImage(0);
+      await waitImage();
+      s = await snap();
+      assert(s.videoActive === false, 'left video');
+      pot().loadImage(1);
+      const v = await pot().waitVideo(15000);
+      assert(v.ok, 'reopen video');
+      await sleep(500);
+      s = await snap();
+      assert(Math.abs(s.videoCurrentTime - 4.5) < 1.2, 'resume position ' + s.videoCurrentTime);
+      /* 播到结尾自动切到下一个（03-photo.png） */
+      pot().videoSeek(7.85);
+      s = await snap();
+      if (s.videoPaused) pot().togglePlay();
+      await waitUntil(async () => { const x = await snap(); return !x.videoActive && x.name === '03-photo.png'; }, 10000, 'auto next to image');
+      s = await snap();
+      if (s.slideshowActive) pot().cmd('toggleSlideshow');
+      await sleep(120);
+      s = await snap();
+      assert(s.name === '03-photo.png' && s.slideshowActive === false, 'next image & slideshow off');
+      return { ok: true };
+    });
+
+    await step('video_remux_embedded_sub', async () => {
+      if (!cfg.hasVideos) return { skipped: true };
+      pot().loadImage(3);
+      const v = await pot().waitVideo(30000);
+      assert(v.ok && v.mode === 'remux', 'remux ready ' + JSON.stringify(v));
+      let s = await snap();
+      assert(s.name === '04-remux.mkv' && s.videoMode === 'remux', 'remux mode ' + s.videoMode);
+      assert(s.videoWidth === 320 && s.videoHeight === 180 && s.videoDuration > 2, 'remux meta');
+      assert(s.statusVideo.indexOf('转封装') !== -1, 'status remux ' + s.statusVideo);
+      assert(s.embeddedSubs === 1, 'embedded subs ' + s.embeddedSubs);
+      const ok = await pot().pickSubtitle('emb:0');
+      assert(ok === true, 'extract embedded subtitle');
+      s = await snap();
+      assert(s.subtitleCueCount >= 1 && s.subtitleLabel.indexOf('内嵌') !== -1, 'embedded loaded ' + JSON.stringify({ label: s.subtitleLabel, cues: s.subtitleCueCount }));
+      pot().videoSeek(0.5);
+      await sleep(200);
+      s = await snap();
+      assert(s.subtitleVisible === true && s.subtitleText.indexOf('内嵌字幕') !== -1, 'embedded cue visible ' + JSON.stringify(s.subtitleText));
+      /* 转封装产物有缓存：切走再回来应很快（cached 命中） */
+      pot().loadImage(0); await waitImage();
+      const t0 = Date.now();
+      pot().loadImage(3);
+      const v2 = await pot().waitVideo(8000);
+      assert(v2.ok && v2.mode === 'remux', 'remux reopen');
+      return { mode: v.mode, reopenMs: Date.now() - t0 };
+    });
+
+    await step('video_formats_transcode', async () => {
+      if (!cfg.hasVideos) return { skipped: true };
+      const detail = {};
+      /* 05 webm (vp9+opus) 直连 */
+      pot().loadImage(4);
+      let v = await pot().waitVideo(15000);
+      assert(v.ok && v.mode === 'direct', 'webm direct ' + JSON.stringify(v));
+      detail.webm = v.mode;
+      /* 06 avi (mpeg4+mp3) 转码 */
+      pot().loadImage(5);
+      v = await pot().waitVideo(60000);
+      assert(v.ok && v.mode === 'transcode', 'avi transcode ' + JSON.stringify(v));
+      let s = await snap();
+      assert(s.name === '06-legacy.avi' && s.videoWidth === 320 && s.videoDuration > 1.5, 'avi meta ' + JSON.stringify({ w: s.videoWidth, d: s.videoDuration }));
+      assert(s.statusVideo.indexOf('转码') !== -1, 'status transcode ' + s.statusVideo);
+      detail.avi = v.mode;
+      /* 07 flv (flv1+mp3) 转码 */
+      pot().loadImage(6);
+      v = await pot().waitVideo(60000);
+      assert(v.ok && v.mode === 'transcode', 'flv transcode ' + JSON.stringify(v));
+      detail.flv = v.mode;
+      /* 08 mkv (hevc+aac) 转码 + 外挂字幕自动加载 */
+      pot().loadImage(7);
+      v = await pot().waitVideo(60000);
+      assert(v.ok && v.mode === 'transcode', 'hevc transcode ' + JSON.stringify(v));
+      await waitUntil(async () => (await snap()).subtitleItems.indexOf('08-hevc.srt') !== -1, 5000, 'hevc subtitle found');
+      await waitUntil(async () => (await snap()).subtitleCueCount >= 2, 5000, 'hevc external subtitle loaded');
+      detail.hevc = v.mode;
+      /* 转码产物可正常播放前进 */
+      s = await snap();
+      if (!s.videoMuted) pot().toggleMute();
+      if (s.videoPaused) pot().togglePlay();
+      await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'transcoded playback');
+      s = await snap();
+      if (!s.videoPaused || s.slideshowActive) pot().togglePlay();
+      await sleep(180);
+      s = await snap();
+      if (!s.videoPaused) pot().togglePlay();
+      if (s.slideshowActive) pot().cmd('toggleSlideshow');
+      await sleep(100);
+      /* 混排切换：↓ 到下一个 09-last.png，↑ 回到视频 */
+      pot().key('ArrowDown');
+      await waitImage();
+      s = await snap();
+      assert(!s.videoActive && s.name === '09-last.png', 'down key switches to next image ' + s.name);
+      pot().key('ArrowUp');
+      v = await pot().waitVideo(15000);
+      assert(v.ok && v.mode === 'transcode', 'up key back to video ' + JSON.stringify(v));
+      /* 网格视图中的视频占位卡 */
+      pot().cmd('toggleGrid');
+      await sleep(280);
+      s = await snap();
+      assert(s.view === 'grid' && s.gridCells > 0, 'grid with videos');
+      const vcells = document.querySelectorAll('#grid-list .grid-thumb.video-thumb').length;
+      assert(vcells >= 1, 'video grid placeholders ' + vcells);
+      pot().cmd('toggleGrid');
+      await sleep(220);
+      /* 回到图片，确保图片路径不受影响 */
+      pot().loadImage(0);
+      await waitImage();
+      s = await snap();
+      assert(s.videoActive === false && s.name === '01-photo.png' && s.imageState === 'ready', 'back to image');
+      await pot().openFolder(cfg.longList);
+      await waitImage();
+      return detail;
     });
 
     await step('grid_view', async () => {

@@ -8,3 +8,4 @@ test-cargo-*.log
 *.tmp
 .DS_Store
 Thumbs.db
+vendor/

@@ -1,7 +1,7 @@
 {
   "label": "tauri-exe",
   "time": "2026-12-27T15:26:06.152Z",
-  "exe": "dist\\PotImageViewer-Portable-2.0.0.exe",
+  "exe": "<dist>/PotImageViewer-Portable-2.0.0.exe",
   "runs": [
     {
       "wallMs": 784,

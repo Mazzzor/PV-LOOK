@@ -3,7 +3,7 @@
   "consoleErrors": [],
   "failed": 0,
   "ok": true,
-  "passed": 14,
+  "passed": 18,
   "results": [
     {
       "detail": {
@@ -19,7 +19,7 @@
         "count": 12,
         "stage": "988x710"
       },
-      "ms": 22,
+      "ms": 33,
       "name": "open_folder",
       "pass": true
     },
@@ -86,7 +86,7 @@
           "ok": true
         }
       ],
-      "ms": 98,
+      "ms": 133,
       "name": "all_formats_load",
       "pass": true
     },
@@ -94,7 +94,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 10,
+      "ms": 11,
       "name": "navigation",
       "pass": true
     },
@@ -102,7 +102,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 82,
+      "ms": 85,
       "name": "zoom_pan_rotate",
       "pass": true
     },
@@ -110,7 +110,7 @@
       "detail": {
         "roots": 1
       },
-      "ms": 802,
+      "ms": 839,
       "name": "tree_panel",
       "pass": true
     },
@@ -119,15 +119,53 @@
         "after": 2300,
         "before": 2300
       },
-      "ms": 978,
+      "ms": 998,
       "name": "long_list_scroll",
+      "pass": true
+    },
+    {
+      "detail": {
+        "count": 9,
+        "duration": 8,
+        "subtitle": "02-clip.srt"
+      },
+      "ms": 84,
+      "name": "video_mixed_list",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 3491,
+      "name": "video_playback_controls",
+      "pass": true
+    },
+    {
+      "detail": {
+        "mode": "remux",
+        "reopenMs": 114
+      },
+      "ms": 813,
+      "name": "video_remux_embedded_sub",
+      "pass": true
+    },
+    {
+      "detail": {
+        "avi": "transcode",
+        "flv": "transcode",
+        "hevc": "transcode",
+        "webm": "direct"
+      },
+      "ms": 3139,
+      "name": "video_formats_transcode",
       "pass": true
     },
     {
       "detail": {
         "cells": 30
       },
-      "ms": 417,
+      "ms": 431,
       "name": "grid_view",
       "pass": true
     },
@@ -135,7 +173,7 @@
       "detail": {
         "advancedTo": 1
       },
-      "ms": 3336,
+      "ms": 3322,
       "name": "slideshow",
       "pass": true
     },
@@ -143,7 +181,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 923,
+      "ms": 1070,
       "name": "rename_delete",
       "pass": true
     },
@@ -151,7 +189,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 46,
+      "ms": 77,
       "name": "robustness",
       "pass": true
     },
@@ -165,11 +203,11 @@
     },
     {
       "detail": {
-        "privateMB": 40.45,
+        "privateMB": 8.1,
         "settingsFile": "%APPDATA%\\PotImageViewer\\settings.json",
-        "workingSetMB": 83.16
+        "workingSetMB": 40.64
       },
-      "ms": 15,
+      "ms": 34,
       "name": "settings_persistence",
       "pass": true
     },
@@ -177,11 +215,11 @@
       "detail": {
         "folder": "<project>\\test\\.data\\sample"
       },
-      "ms": 2,
+      "ms": 8,
       "name": "cleanup",
       "pass": true
     }
   ],
-  "time": "2026-12-27T15:24:31.214Z",
-  "total": 14
+  "time": "2026-12-28T07:07:01.629Z",
+  "total": 18
 }

@@ -9,6 +9,11 @@
   'use strict';
 
   const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'jpe', 'jfif', 'png', 'gif', 'bmp', 'webp', 'svg', 'avif', 'ico'];
+  const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'flv', 'wmv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'ogv', '3gp', '3g2', 'rmvb', 'rm', 'asf', 'vob', 'f4v', 'divx', 'mxf', 'm2v'];
+  /* WebView2 可直接播放（无需内置解码器）的容器：其余视频交给 ffmpeg 转封装/转码 */
+  const DIRECT_VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov', 'ogv'];
+  const SUBTITLE_EXTENSIONS = ['srt', 'ass', 'ssa', 'vtt'];
+  const VIDEO_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
   const ZOOM_MIN = 0.02; // 2%
   const ZOOM_MAX = 64;   // 6400%
   const SLIDESHOW_MIN_MS = 2000;
@@ -23,6 +28,29 @@
 
   function isImageFile(name) {
     return IMAGE_EXTENSIONS.indexOf(extOf(name)) !== -1;
+  }
+
+  function isVideoFile(name) {
+    return VIDEO_EXTENSIONS.indexOf(extOf(name)) !== -1;
+  }
+
+  function isMediaFile(name) {
+    return isImageFile(name) || isVideoFile(name);
+  }
+
+  function isDirectVideo(name) {
+    return DIRECT_VIDEO_EXTENSIONS.indexOf(extOf(name)) !== -1;
+  }
+
+  function formatTime(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const total = Math.floor(s);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const ss = total % 60;
+    const mm = (h > 0 && m < 10 ? '0' : '') + m;
+    const ss2 = (ss < 10 ? '0' : '') + ss;
+    return h > 0 ? h + ':' + mm + ':' + ss2 : mm + ':' + ss2;
   }
 
   /* 自然排序：数字段按数值比较，大小写不敏感，最后用原始字符串兜底保证确定性 */
@@ -172,7 +200,7 @@
     if (/[. ]$/.test(newName)) return { ok: false, error: '文件名不能以空格或点结尾' };
     if (RESERVED_NAMES.test(newName)) return { ok: false, error: '该名称为系统保留名称' };
     if (newName.length > 200) return { ok: false, error: '文件名过长' };
-    if (!isImageFile(newName)) return { ok: false, error: '新文件名必须保留图片扩展名（如 .png/.jpg）' };
+    if (!isMediaFile(newName)) return { ok: false, error: '新文件名必须保留图片或视频扩展名（如 .png/.jpg）' };
     return { ok: true, name: newName };
   }
 
@@ -272,8 +300,115 @@
     return String(name == null ? '' : name).toLowerCase().indexOf(String(query).toLowerCase()) !== -1;
   }
 
+
+  /* ================= 字幕解析（SRT / ASS / SSA / WebVTT） ================= */
+  function parseTimestamp(hms) {
+    const m = String(hms || '').trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/);
+    if (!m) return NaN;
+    const h = m[1] ? Number(m[1]) : 0;
+    const mm = Number(m[2]);
+    const ss = Number(m[3]);
+    let frac = 0;
+    if (m[4]) frac = Number(('0.' + m[4]));
+    return h * 3600 + mm * 60 + ss + frac;
+  }
+
+  function detectSubtitleFormat(text, hint) {
+    const h = String(hint || '').toLowerCase();
+    const t = String(text || '');
+    if (h === 'ass' || h === 'ssa') return 'ass';
+    if (h === 'vtt') return 'vtt';
+    if (h === 'srt') return 'srt';
+    if (/^\s*WEBVTT/.test(t)) return 'vtt';
+    if (/\[Script Info\]|\[Events\]/i.test(t) || /^Dialogue:/m.test(t)) return 'ass';
+    return 'srt';
+  }
+
+  function parseSrt(text) {
+    const cues = [];
+    const norm = String(text || '').replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+    const blocks = norm.split(/\n{2,}/);
+    for (const raw of blocks) {
+      const lines = raw.split('\n').map((x) => x.trimEnd());
+      let ti = -1;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].indexOf('-->') !== -1) { ti = i; break; }
+      }
+      if (ti < 0) continue;
+      const tm = lines[ti].match(/^\s*(.+?)\s*-->\s*(.+?)(?:\s+.*)?$/);
+      if (!tm) continue;
+      const start = parseTimestamp(tm[1]);
+      const end = parseTimestamp(tm[2]);
+      if (!isFinite(start) || !isFinite(end)) continue;
+      const body = lines.slice(ti + 1).join('\n').replace(/\{\\[^}]*\}/g, '').replace(/<[^>]+>/g, '').trim();
+      if (!body) continue;
+      cues.push({ start: start, end: end, text: body });
+    }
+    cues.sort((a, b) => a.start - b.start);
+    return cues;
+  }
+
+  function parseAss(text) {
+    const cues = [];
+    const norm = String(text || '').replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+    const lines = norm.split('\n');
+    for (const line of lines) {
+      const m = line.match(/^\s*Dialogue:\s*([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),(.*)$/);
+      if (!m) continue;
+      const start = parseTimestamp(m[2].trim());
+      const end = parseTimestamp(m[3].trim());
+      if (!isFinite(start) || !isFinite(end)) continue;
+      let body = m[10]
+        .replace(/\{[^}]*\}/g, '')
+        .replace(/\\N/gi, '\n')
+        .replace(/\\n/gi, '\n')
+        .replace(/\\h/gi, ' ')
+        .trim();
+      if (!body) continue;
+      cues.push({ start: start, end: end, text: body });
+    }
+    cues.sort((a, b) => a.start - b.start);
+    return cues;
+  }
+
+  function parseVtt(text) {
+    return parseSrt(String(text || '').replace(/^\s*WEBVTT[^\n]*\n/i, '\n'));
+  }
+
+  function parseSubtitles(text, hint) {
+    const format = detectSubtitleFormat(text, hint);
+    let cues;
+    if (format === 'ass') cues = parseAss(text);
+    else if (format === 'vtt') cues = parseVtt(text);
+    else cues = parseSrt(text);
+    return { format: format, cues: cues };
+  }
+
+  /* 找到 time 时刻应显示的字幕；无匹配返回 null */
+  function cueAt(cues, time) {
+    if (!cues || !cues.length) return null;
+    let lo = 0, hi = cues.length - 1, best = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (cues[mid].start <= time) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    if (best < 0) return null;
+    const c = cues[best];
+    return time <= c.end ? c : null;
+  }
+
   return {
     IMAGE_EXTENSIONS: IMAGE_EXTENSIONS,
+    VIDEO_EXTENSIONS: VIDEO_EXTENSIONS,
+    DIRECT_VIDEO_EXTENSIONS: DIRECT_VIDEO_EXTENSIONS,
+    SUBTITLE_EXTENSIONS: SUBTITLE_EXTENSIONS,
+    VIDEO_SPEEDS: VIDEO_SPEEDS,
+    isVideoFile: isVideoFile,
+    isMediaFile: isMediaFile,
+    isDirectVideo: isDirectVideo,
+    formatTime: formatTime,
+    parseSubtitles: parseSubtitles,
+    cueAt: cueAt,
     ZOOM_MIN: ZOOM_MIN,
     ZOOM_MAX: ZOOM_MAX,
     SLIDESHOW_MIN_MS: SLIDESHOW_MIN_MS,

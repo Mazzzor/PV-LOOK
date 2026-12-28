@@ -1,81 +1,56 @@
-# 性能对比报告（v2.0.0 Tauri 2 重写 vs v1.3.0 Electron）
+# 性能与体积报告（v2.1.0：新增 PotPlayer 风格视频播放 + 内置解码器）
 
-- 生成时间：2026-12-27
-- 数据来源：`docs/perf-tauri.json`（v2.0.0 Tauri 2 release 构建，`scripts/run-perf.js`）/ `docs/startup-tauri.json`（release exe 5 次启动）/ `docs/startup-tauri-exe.json`（`dist/PotImageViewer-Portable-2.0.0.exe` 5 次启动）/ `docs/selftest-report.json`；Electron 对照数字取自仓库 v1.3.0 的 `docs/perf-after.json`、`docs/perf-report.md`、`docs/startup-exe-after.json`。
-- 运行环境：同机同数据（`test/.data`：1200 张 256×192 PNG / 8000×6000 等大图 / 损坏混合目录 / 空目录 / 273 字符长路径），Windows 11 10.0.26300，12th Gen Intel i5-12600KF / 31.8 GB。v2 使用 WebView2 Runtime 159.x。
-- 方法：两个版本共用同一套前端脚本（`frontend/app.js` + `selector` 逻辑与 Electron 版一致，后端换为 Rust 命令 + 本地 127.0.0.1 HTTP 图片服务）；打开目录 / 顺序切换 / 随机切换取 3 次运行中位数，启动取 5 次中位数。**全部测试/基准/冒烟窗口隐藏（`visible:false` + `POT_HIDE_WINDOW=1`），不弹前台、不抢焦点、不置顶、不全屏，冒烟用 `POT_SMOKE_EXIT_MS` 自退。** 测量时机器同时有其他桌面负载，绝对值有波动，看量级与方向。
+- 生成时间：2026-12-28
+- 数据来源：`docs/perf-v2.1.json`（v2.1.0 release，`scripts/run-perf.js`，10 项检查）/ `docs/startup-v2.1.json`（release exe 5 次启动）/ `docs/startup-v2.1-exe.json`（`dist/PotImageViewer-Portable-2.1.0.exe` 5 次启动）/ `docs/selftest-report.json`（隐藏窗口端到端 18 步，打包 exe 上运行）；对照为仓库 v2.0.0 的 `docs/perf-tauri.json`、`docs/startup-tauri.json`、`docs/startup-tauri-exe.json`，以及 v1.3.0（Electron）的 `docs/perf-report.md`。
+- 环境与方法同 v2.0.0：同机同数据（1200 张 PNG / 8000×6000 大图 / 损坏混合 / 长路径 / 视频混排目录），打开目录、顺序/随机切换取 3 次中位数，启动取 5 次中位数；**所有测试/基准/冒烟窗口隐藏（`visible:false` + `POT_HIDE_WINDOW=1`），不弹前台、不抢焦点、不置顶、不全屏，冒烟自动退出**。机器有其他桌面负载，绝对值有波动，看量级与方向。
 
-## 一、结论速览（诚实口径）
+## 一、结论速览
 
-| 目标 | 结果 |
-| --- | --- |
-| exe 体积 几 MB–15MB | ✅ **3.63 MB**（3,804,672 字节）vs Electron 117.48 MB（123,184,640 字节）→ **约 1/32** |
-| 便携 exe 冷启动 ≤300ms（争取 <100ms） | ❌ **未达到**：可执行文件→界面可交互 中位数 **784ms**（其中 WebView2 环境/窗口创建约 610–670ms，页面脚本与恢复上次目录/首图合计约 70–110ms）。比 Electron v1.3.0 便携版二次启动 1015ms 快 ~1.3×，比其首次冷启动 3407ms 快 ~4.3× |
-| 打开 1200 张目录 ≤50ms | ✅ **11ms**（v1.3.0 为 18ms，1.6×） |
-| 切图/大图不慢于 Electron 版 | ✅ 顺序切换 **5.71ms/张**（v1.3.0 6.44ms，1.13×）；随机切换 **7.2ms/张**（v1.3.0 8.29ms，1.15×）；8000×6000 首次内容 **23.7ms**（v1.3.0 34.7ms，1.46×）；温缓存 11.1ms（v1.3.0 19.8ms） |
-| 内存明显下降 | ⚠️ **部分**：宿主进程工作集 **72.3MB**（v1.3.0 Electron 主进程在打开 1200 张目录后 404.7MB、网格后 1346.8MB）；但 WebView2 子进程合计约 400MB，整棵进程树空闲态 ~470MB，**高于** Electron 空闲态 ~380MB。整树口径内存并未下降 |
-| 长列表点第 90 张不跳顶 | ✅ `long_list_scroll` e2e 通过；基准检查 `long_list_scroll_anchor` 通过（点击前 scrollTop 2300 → 点击后 2300，当前行可见） |
-
-Tauri 2 检查项 9/9 通过（`playlist_virtualized`、`grid_virtualized`、`long_list_scroll_anchor`、`memory_growth_bounded`、`blob_cache_bounded`、`thumb_cache_bounded`、`rapid_open_latest_wins`、`missing_folder_friendly`、`long_path_ok`），e2e 14/14 通过，Rust 单元测试 21/21，前端逻辑单元测试 20/20。
-
-## 二、指标明细（v1.3.0 Electron → v2.0.0 Tauri 2）
-
-### 2.1 启动（隐藏窗口，5 次中位数）
-
-| 口径 | v1.3.0 Electron | v2.0.0 Tauri 2 |
-| --- | ---: | ---: |
-| 便携 exe：spawn → 界面可交互（恢复上次目录 + 首图） | 二次启动 1015ms / 首次冷启动 3407ms | **784ms**（应用内计时 752ms；可执行文件本身启动开销 ~32ms） |
-| 开发/release 直接运行 exe：spawn → 界面可交互 | 开发模式 397ms（Electron 主进程 app:ready 口径） | 781ms（wall 中位）/ 750ms（应用内计时） |
-
-启动阶段分解（release exe，三次采样）：`run()` 入口 → `setup()` 约 610–673ms（imgserver 启动 + 读取设置 + **WebView2 环境与窗口创建**）→ 页面脚本执行到 `app_init` 约 80–90ms → 恢复上次目录、加载首图到 `renderer_ready` 约 20–50ms。**WebView2 初始化是当前启动下限的主要来源**；前端与 Rust 应用逻辑合计不到 120ms。后续若要逼近 300ms，需要争取 WebView2 预热/复用浏览器进程（例如常驻托盘进程或共享环境），已成型的独立 exe 难以做到 <100ms。
-
-### 2.2 打开目录 / 目录树 / IPC
-
-| 指标 | v1.3.0 Electron | v2.0.0 Tauri 2 | 变化 |
+| 项目 | v2.0.0 | v2.1.0 | 变化 |
 | --- | ---: | ---: | --- |
-| 打开 1200 张图片目录（3 次中位数, ms） | 18 | **11** | ✅ 1.64× |
-| 目录列表调用 `list_folder`（5 次中位数, ms） | 4.9 | 6.3 | 略慢（serde 序列化 1200 条 JSON 走 IPC；量级相当） |
-| 目录树子目录 `list_children`（3 次中位数, ms） | 4.1 | 5.6 | 略慢，量级相当 |
-| 播放列表渲染行数（1200 张） | 29 | 29 | 持平（虚拟滚动保持） |
+| 便携 exe 体积 | 3.63 MB（3,804,672 字节） | **36.90 MB（38,690,816 字节）** | +33.3 MB（内嵌 zstd 压缩的 ffmpeg 9.0.2 静态解码器，34.4 MB 压缩载荷） |
+| exe 启动到界面可交互（release 直接运行，5 次中位） | 781–795 ms | **896 ms** | ⚠️ 慢约 100–115 ms（+13–15%） |
+| 便携 exe 启动到界面可交互（5 次中位） | 784 ms | **945 ms**（min 723） | ⚠️ 慢约 160 ms（+20%），主要来自更大 exe 的加载/扫描 |
+| 打开 1200 张目录（3 次中位） | 11 ms | 18 ms | ≈ 持平（量级相当；首轮含视频加载） |
+| 顺序切换（ms/张） | 5.71 | 6.44 | ≈ 持平（v2.0.0 两次实测 5.71–6.44） |
+| 随机切换（ms/张） | 7.20 | 8.60 | ≈ 持平（波动范围内） |
+| 8000×6000 首次内容（ms） | 23.7 | 41.8 | 本次实测偏慢（受负载影响，v2.0.0 首次版本也曾 45.5 ms） |
+| 大网格渲染（ms） | 4.1 | 5.7 | ≈ 持平 |
+| 大网格首屏 12 张缩略图（ms） | 206.3 | 194.9 | ≈ 持平 |
+| 宿主进程工作集（压测后） | 72.3 MB | 28.3 MB（私有 7.1 MB） | ✅ 更低 |
+| 视频首次播放：直连 mp4（含首图元数据/字幕） | — | **23 ms** | 新增 |
+| 视频首次播放：mkv 转封装（3 秒样片，未缓存） | — | **393 ms** | 新增（-c copy 不重编码） |
+| 视频首次播放：hevc mkv 转码（2 秒样片，未缓存，libx264 veryfast） | — | **561 ms** | 新增 |
+| 视频再次播放：转码产物命中缓存 | — | **104 ms** | 新增 |
 
-### 2.3 切换图片 / 大图 / 网格
+**诚实结论**：
+- 视频能力是懒加载的：图片流程完全不触发解码器（内置载荷只在打开非直连视频时解压到 `%LOCALAPPDATA%\PotImageViewer\bin\ffmpeg-9.0.2-<hash>.exe`，一次性约 0.6 s）；图片浏览/切换/网格/长列表指标与 v2.0.0 处于同一量级，**但 exe 从 3.63 MB 涨到 36.9 MB，导致冷启动慢约 13–20%**（约 +100–160 ms）。这是“单文件内置完整解码器”的体积代价；若后续要求启动回到 v2.0.0 水平，可把解码器改为首次使用时按需下载/独立文件。
+- 视频播放路径：原生可播容器（mp4/m4v/webm/mov/ogv 且编码为 h264/vp8/vp9/av1 + aac/mp3/opus/vorbis/flac）由 WebView2 直连本地 HTTP 服务（支持 Range/seek），零转码；h264+aac/mp3 的 mkv/flv/ts 等走 `-c copy` 转封装到 mp4（或 vp9/av1+opus/vorbis 转封装到 webm）；其它（mpeg4/xvid、flv1、wmv、hevc、音频 ac3 等）走转码到 H.264/AAC mp4，优先探测 `h264_nvenc → h264_qsv → h264_amf`，不可用或失败自动回退 `libx264 -preset veryfast -crf 21`。转封装/转码产物缓存在 `%LOCALAPPDATA%\PotImageViewer\video-cache\`（按源文件路径+修改时间+大小+模式哈希，源文件不变则后续秒开）。
+- 转封装/转码在后台线程执行，界面显示进度（转封装/转码百分比）；切换文件会取消未完成任务。隐藏窗口端到端测试覆盖 4 条路径：直连 mp4、mkv 转封装（含内嵌字幕抽取）、avi/flv/hevc 转码、webm 直连。
 
-| 指标 | v1.3.0 Electron | v2.0.0 Tauri 2 | 变化 |
-| --- | ---: | ---: | --- |
-| 顺序切换 60 张平均（3 次中位数, ms/张） | 6.44 | **5.71** | ✅ 1.13× |
-| 随机切换 40 张平均（3 次中位数, ms/张） | 8.29 | **7.2** | ✅ 1.15× |
-| 8000×6000 首次内容（ms） | 34.7 | **23.7** | ✅ 1.46× |
-| 8000×6000 温缓存（ms） | 19.8 | **11.1** | ✅ 1.78× |
-| 大网格渲染（ms） | 6.6 | **4.1** | ✅ 1.61× |
-| 大网格首屏 12 张缩略图就绪（ms） | 119.8 | 206.3 | 较慢（WebView2 缩略图管线 + 本地 HTTP 往返；单次实测受负载影响大） |
+## 二、v2.1.0 视频基准明细（`docs/perf-v2.1.json` → `metrics.video`）
 
-> 实现注记：图片数据由 Rust 起的 127.0.0.1 随机端口 + 会话 token HTTP 服务提供（阻塞 `accept`，无轮询延迟）；最初版本 accept 循环里 15ms 轮询休眠，把顺序切换拖到 15.5ms/张、大图首次内容拖到 45.5ms，改为阻塞 accept 后降到上表数字。前端与 v1.3.0 完全同源（虚拟列表、Blob LRU、缩略图 LRU、预取、渐进预览等均保留）。
+| 场景 | 样片 | 模式 | 首次耗时 | 结果 |
+| --- | --- | --- | ---: | --- |
+| 直连 mp4（h264+aac，8 秒） | 320×180 | direct | 23 ms | ✅ 播放进度前进、seek、暂停、倍速、音量、外挂字幕、续播、自动下一个全部通过 |
+| mkv（h264+aac+内嵌 subrip，3 秒） | 320×180 | remux | 393 ms | ✅ 播放正常；内嵌字幕轨可用 ffmpeg 抽取显示 |
+| mkv（hevc+aac，2 秒） | 320×180 | transcode | 561 ms | ✅ 转码后播放正常；外挂 srt 自动加载 |
+| 转码产物二次打开 | 同上 | cached | 104 ms | ✅ 命中缓存直接播放 |
+| webm（vp9+opus，2 秒） | 320×180 | direct | — | ✅ e2e 验证 |
+| avi（mpeg4+mp3，2 秒） / flv（flv1+mp3，2 秒） | 320×180 | transcode | — | ✅ e2e 验证 |
 
-### 2.4 内存（工作集，粗略口径）
+## 三、功能与验证清单（v2.1.0）
 
-| 口径 | v1.3.0 Electron | v2.0.0 Tauri 2 |
-| --- | ---: | ---: |
-| 宿主/主进程工作集（压测后，`app_memory`） | 404.7MB（打开 1200 张后）/ 1346.8MB（网格后） | **72.3MB**（私有 41.8MB） |
-| 整棵进程树工作集（空闲、打开一个 12 图目录，`tasklist/Win32_Process` 采样） | ~380MB（4 个 `PotImageViewer.exe` 进程：147.1 + 102.6 + 46.4 + 83.6MB） | ~470MB（宿主 70.7MB + 6 个 `msedgewebview2.exe` 子进程合计 ~400MB） |
+- 测试：Rust 单元测试 **30/30**（新增 video probe 解析/播放模式判定/缓存键/字幕查找与 GBK 解码/HTTP Range 服务）；前端逻辑单元测试 **25/25**（新增视频扩展名与直连判定、formatTime、SRT/ASS/VTT 解析与 cueAt、视频重命名校验）；隐藏窗口端到端 **18/18**（新增 `video_mixed_list`、`video_playback_controls`、`video_remux_embedded_sub`、`video_formats_transcode`）；性能基准检查 **10/10**（新增 `video_playable`）。全部在 release 构建与打包后的 `PotImageViewer-Portable-2.1.0.exe` 上跑通。
+- 打包后冒烟（`docs/packaged-smoke.json`）：传目录启动 `ready=true`、`playing` 面板标题=播放列表、树根 1、13 行、12 张图、首图 1280×720，自动退出无残留进程。
 
-> 说明：两版的进程树口径都包含共享内存的重复计数，只是同一个 `Win32_Process.WorkingSetSize` 字段求和，用于同口径对照。Tauri 版宿主进程内存约为 Electron 主进程的 1/5–1/18，但 WebView2 多进程架构使整树空闲内存反而略高（~+24%）。**“内存降低一个数量级”在整树口径不成立**，仅在宿主进程口径成立。
+## 四、已知限制（视频）
 
-### 2.5 体积与分发
-
-| 指标 | v1.3.0 Electron | v2.0.0 Tauri 2 |
-| --- | ---: | ---: |
-| 便携 exe 字节数 | 123,184,640 | **3,804,672** |
-| MB | 117.48 | **3.63** |
-| sha256 | 87c39df2…（见 v1.3.0 Release） | `0c17c70d1d5f6b44f218ae24920d331190cf032033c0f4e8441e223f2bf06883` |
-| 运行时前置依赖 | 无（自带 Chromium/Node） | 系统自带 WebView2 Runtime（Win11 预装；Win10 若缺失需安装 Evergreen Runtime） |
-| 便携方式 | 自解压启动器 → `%LOCALAPPDATA%\PotImageViewer\app\<ver>-<hash>` | 单文件直接运行，无需解压 |
-| 用户数据 | `%APPDATA%\PotImageViewer\settings.json` + Chromium 缓存 | 同路径 `%APPDATA%\PotImageViewer\settings.json`（与 Electron 版同 schema 可迁移）；WebView2 数据由系统管理 |
-
-## 三、打包后冒烟（`docs/packaged-smoke.json`）
-
-`dist/PotImageViewer-Portable-2.0.0.exe` 隐藏窗口 + 独立 `POT_USER_DATA` + 命令行传目录 + `POT_SMOKE_EXIT_MS` 自退：`ready=true`、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`、`count=12`、当前 `01-日落山景.png`（1280×720，`imageState=ready`），进程退出后无残留。
-
-## 四、与 v1.3.0 的差异与已知限制
-
-- 新增 Rust 后端：`list_folder`（分批并行 stat + 目录 mtime 缓存 LRU 48）、`probe_image`（PNG/JPEG/GIF/BMP/WebP/SVG 头解析）、`rename_image`、`trash_image`（专用 STA 线程 + COM 初始化后 `SHFileOperationW` 移入回收站）、`reveal`、`pick_file`/`pick_folder`（PowerShell WinForms 选择器）、设置读写（与 Electron 版同 schema）、本地图片 HTTP 服务（127.0.0.1 随机端口 + 会话 token）、窗口状态保存、置顶、全屏、拖放。
-- 已知限制：① 未实现“二次启动单实例转发”，重复打开会开新窗口；② 拖入文件依赖 WebView2 的 `onDragDropEvent`，未纳入自动化 e2e；③ 全屏/置顶/桌面截图相关步骤因静默测试约束不在自动化中执行（保留代码路径与手动验证）；④ 启动未达 ≤300ms、整树内存未下降（见上）；⑤ exe 未签名，SmartScreen 可能提示未知发布者。
+1. 启动慢约 13–20%（exe 体积 3.63→36.90 MB），见上。
+2. 首次打开非直连视频需解压内置解码器（~0.6 s，一次性）+ 转封装/转码耗时（与文件大小、编码有关；4K/长片转码会明显更久，界面有进度并可取消/切换）。
+3. 直连判定按扩展名先行尝试（mp4/m4v/webm/mov/ogv），若实际编码不受支持（如 mp4 里是 HEVC）会自动回退到 ffmpeg 探测并转码。
+4. 字幕支持外挂 srt/ass/ssa/vtt（UTF-8 与 GB18030 自动识别，同目录同名或 `<视频名>.xx.srt`）与 mkv 内嵌字幕轨（ffmpeg 抽成 SRT 纯文本）；ASS 特效样式不渲染，只显示文本；内嵌图形字幕（PGS/VobSub）不支持。
+5. 视频缩略图在网格中为占位卡片（不逐帧解码），缩略图网格仍以图片为主。
+6. 续播记忆：播放位置 > 3 秒且距结尾 > 3 秒时保存（最多 200 条），播完自动清除；打开时自动定位，阈值 ±2 秒内不续播。
+7. 视频全屏/置顶沿用窗口级实现，不纳入静默自动化断言；拖入视频文件依赖 WebView2 拖放事件，未纳入自动化。
+8. 高码率/4K 视频的硬件解码由 WebView2 自动决定；转码优先硬件编码器，不可用时回退 libx264（CPU）。

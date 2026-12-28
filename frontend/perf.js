@@ -160,6 +160,43 @@
       metrics.long_list_scroll = { beforeScrollTop: Math.round(beforeScroll), afterScrollTop: afterScroll, currentVisible: visible };
       check('long_list_scroll_anchor', visible && afterScroll >= beforeScroll - 60, { before: Math.round(beforeScroll), after: afterScroll, visible: visible });
 
+      /* 视频能力（懒加载：只有打开视频时才用到内置解码器；图片流程不受影响） */
+      if (cfg.hasVideos) {
+        try {
+          const vt = {};
+          await pot().openFolder(cfg.mediaDir);
+          await waitImage();
+          let t0 = Date.now();
+          pot().loadImage(1);
+          let vv = await pot().waitVideo(15000);
+          vt.directMs = Date.now() - t0;
+          vt.directOk = !!(vv && vv.ok && vv.mode === 'direct');
+          t0 = Date.now();
+          pot().loadImage(3);
+          vv = await pot().waitVideo(30000);
+          vt.remuxMs = Date.now() - t0;
+          vt.remuxOk = !!(vv && vv.ok && vv.mode === 'remux');
+          t0 = Date.now();
+          pot().loadImage(7);
+          vv = await pot().waitVideo(60000);
+          vt.transcodeMs = Date.now() - t0;
+          vt.transcodeOk = !!(vv && vv.ok && vv.mode === 'transcode');
+          pot().loadImage(0);
+          await waitImage();
+          t0 = Date.now();
+          pot().loadImage(7);
+          vv = await pot().waitVideo(15000);
+          vt.transcodeCachedMs = Date.now() - t0;
+          vt.transcodeCachedOk = !!(vv && vv.ok);
+          metrics.video = vt;
+          check('video_playable', vt.directOk && vt.remuxOk && vt.transcodeOk && vt.transcodeCachedOk, vt);
+        } catch (e) {
+          check('video_playable', false, { error: String(e && e.message || e) });
+        }
+        await pot().openFolder(cfg.manyDir);
+        await waitImage();
+      }
+
       /* 内存压力 */
       const memBefore = await api.memory();
       const rounds = [];

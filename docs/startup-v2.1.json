@@ -1,0 +1,31 @@
+{
+  "label": "v21",
+  "time": "2026-12-28T07:06:32.217Z",
+  "exe": "<release>/pot-image-viewer.exe",
+  "runs": [
+    {
+      "wallMs": 982,
+      "elapsedMs": 920
+    },
+    {
+      "wallMs": 775,
+      "elapsedMs": 730
+    },
+    {
+      "wallMs": 760,
+      "elapsedMs": 717
+    },
+    {
+      "wallMs": 896,
+      "elapsedMs": 837
+    },
+    {
+      "wallMs": 942,
+      "elapsedMs": 859
+    }
+  ],
+  "wallMedianMs": 896,
+  "wallMinMs": 760,
+  "elapsedMedianMs": 837,
+  "elapsedMinMs": 717
+}

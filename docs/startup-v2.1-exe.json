@@ -1,0 +1,31 @@
+{
+  "label": "v21-exe",
+  "time": "2026-12-28T07:07:25.759Z",
+  "exe": "<dist>/PotImageViewer-Portable-2.1.0.exe",
+  "runs": [
+    {
+      "wallMs": 1143,
+      "elapsedMs": 1095
+    },
+    {
+      "wallMs": 1067,
+      "elapsedMs": 1006
+    },
+    {
+      "wallMs": 945,
+      "elapsedMs": 893
+    },
+    {
+      "wallMs": 861,
+      "elapsedMs": 808
+    },
+    {
+      "wallMs": 723,
+      "elapsedMs": 670
+    }
+  ],
+  "wallMedianMs": 945,
+  "wallMinMs": 723,
+  "elapsedMedianMs": 893,
+  "elapsedMinMs": 670
+}

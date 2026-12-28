@@ -290,3 +290,77 @@ test('scrollTopToShow：长列表点击可视区内的第 90 项不应改变滚�
     }
   }
 });
+
+test('isVideoFile / isMediaFile / isDirectVideo：视频与图片混排判定', () => {
+  for (const name of ['a.mp4', 'B.MKV', 'c.avi', 'd.flv', 'e.mov', 'f.webm', 'g.wmv', 'h.ts', 'i.mpg', 'j.rmvb']) {
+    assert.equal(core.isVideoFile(name), true, name + ' 应为视频');
+    assert.equal(core.isMediaFile(name), true, name + ' 应为媒体');
+  }
+  for (const name of ['a.png', 'notes.txt', 'noext', '.mp4', '']) {
+    assert.equal(core.isVideoFile(name), false, String(name) + ' 不应为视频');
+  }
+  assert.equal(core.isMediaFile('pic.jpg'), true);
+  assert.equal(core.isMediaFile('readme.md'), false);
+  assert.equal(core.isDirectVideo('clip.MP4'), true);
+  assert.equal(core.isDirectVideo('clip.webm'), true);
+  assert.equal(core.isDirectVideo('clip.mkv'), false);
+  assert.equal(core.isDirectVideo('clip.avi'), false);
+  assert.equal(core.isDirectVideo('clip.flv'), false);
+  assert.equal(core.isDirectVideo('clip.mov'), true);
+});
+
+test('formatTime：mm:ss 与 h:mm:ss', () => {
+  assert.equal(core.formatTime(0), '0:00');
+  assert.equal(core.formatTime(8), '0:08');
+  assert.equal(core.formatTime(65.7), '1:05');
+  assert.equal(core.formatTime(3599), '59:59');
+  assert.equal(core.formatTime(3600), '1:00:00');
+  assert.equal(core.formatTime(3725), '1:02:05');
+  assert.equal(core.formatTime(-5), '0:00');
+  assert.equal(core.formatTime(NaN), '0:00');
+});
+
+test('parseSubtitles：SRT 解析与时间轴查找', () => {
+  const srt = '1\r\n00:00:01,000 --> 00:00:02,500\r\nHello <i>world</i>\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n第二句\r\n换行\r\n\r\n3\r\n00:01:05,250 --> 00:01:07,000\r\n{\\an8}late cue\r\n';
+  const r = core.parseSubtitles(srt, 'srt');
+  assert.equal(r.format, 'srt');
+  assert.equal(r.cues.length, 3);
+  assert.equal(r.cues[0].start, 1);
+  assert.equal(r.cues[0].end, 2.5);
+  assert.equal(r.cues[0].text, 'Hello world');
+  assert.equal(r.cues[1].text, '第二句\n换行');
+  assert.equal(r.cues[2].start, 65.25);
+  assert.equal(core.cueAt(r.cues, 0.5), null);
+  assert.equal(core.cueAt(r.cues, 1.5).text, 'Hello world');
+  assert.equal(core.cueAt(r.cues, 2.6), null);
+  assert.equal(core.cueAt(r.cues, 3.2).text, '第二句\n换行');
+  assert.equal(core.cueAt(r.cues, 66).text, 'late cue');
+  assert.equal(core.cueAt(r.cues, 999), null);
+});
+
+test('parseSubtitles：ASS / SSA 与 WebVTT 自动识别', () => {
+  const ass = '[Script Info]\nTitle: t\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,{\\pos(10,20)}Hi\\Nthere\nDialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,Second, with comma\n';
+  const a = core.parseSubtitles(ass);
+  assert.equal(a.format, 'ass');
+  assert.equal(a.cues.length, 2);
+  assert.equal(a.cues[0].text, 'Hi\nthere');
+  assert.equal(a.cues[0].start, 1);
+  assert.equal(a.cues[0].end, 3.5);
+  assert.equal(a.cues[1].text, 'Second, with comma');
+  const vtt = 'WEBVTT\n\n00:00:00.500 --> 00:00:01.500\n<v Speaker>VTT line</v>\n\n00:01:00.000 --> 00:01:02.000\nminute\n';
+  const v = core.parseSubtitles(vtt);
+  assert.equal(v.format, 'vtt');
+  assert.equal(v.cues.length, 2);
+  assert.equal(v.cues[0].start, 0.5);
+  assert.equal(v.cues[0].text, 'VTT line');
+  assert.equal(v.cues[1].start, 60);
+});
+
+test('validateRename：允许图片或视频扩展名，拒绝其它', () => {
+  assert.equal(core.validateRename('a.png', 'b.mp4').ok, true);
+  assert.equal(core.validateRename('movie.mkv', 'movie2.mkv').ok, true);
+  assert.equal(core.validateRename('movie.mkv', 'movie2.avi').ok, true);
+  const bad = core.validateRename('a.png', 'b.txt');
+  assert.equal(bad.ok, false);
+  assert.ok(bad.error.indexOf('扩展名') !== -1);
+});

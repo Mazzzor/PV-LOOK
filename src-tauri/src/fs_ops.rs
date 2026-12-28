@@ -1,6 +1,6 @@
 //! 文件系统操作：目录列表（并行 stat + mtime 缓存）、重命名、移入回收站、资源管理器定位、错误翻译
 
-use crate::natural::{compare_by_sort_mode, is_image_file, natural_compare, validate_rename, SortMode};
+use crate::natural::{compare_by_sort_mode, is_media_file, natural_compare, validate_rename, SortMode};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -154,7 +154,7 @@ pub fn list_folder(cache: &FolderCache, dir: &str) -> Result<FolderData, (String
                 continue;
             }
             dir_names.push(name);
-        } else if (ft.is_file() || ft.is_symlink()) && is_image_file(&name) {
+        } else if (ft.is_file() || ft.is_symlink()) && is_media_file(&name) {
             image_names.push(name);
         }
     }
@@ -442,6 +442,17 @@ pub fn mime_of(path: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "avif" => "image/avif",
         "ico" => "image/x-icon",
+        "mp4" | "m4v" | "f4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "flv" => "video/x-flv",
+        "wmv" | "asf" => "video/x-ms-wmv",
+        "ts" | "m2ts" | "mts" => "video/mp2t",
+        "mpg" | "mpeg" | "m2v" | "vob" => "video/mpeg",
+        "ogv" => "video/ogg",
+        "3gp" | "3g2" => "video/3gpp",
         _ => "application/octet-stream",
     }
 }

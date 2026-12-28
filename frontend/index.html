@@ -31,10 +31,19 @@
         <img id="preview" alt="" draggable="false">
         <img id="image" alt="" draggable="false">
 
+        <!-- 视频播放层：只在当前项为视频时显示（懒加载，图片模式完全隐藏） -->
+        <div id="video-layer" hidden>
+          <video id="video" playsinline preload="auto" tabindex="-1"></video>
+          <div id="video-subtitle" class="video-sub" hidden></div>
+          <div id="video-spinner" class="video-spinner" hidden><span class="spinner"></span><span id="video-spinner-text">正在准备播放…</span></div>
+          <div id="video-msg" class="video-msg" hidden></div>
+          <div id="video-bigplay" class="video-bigplay" hidden data-icon="play"></div>
+        </div>
+
         <div id="empty-state">
           <div class="empty-art" data-icon="empty"></div>
           <div class="empty-title" id="empty-title">打开图片或文件夹开始浏览</div>
-          <div class="empty-sub" id="empty-sub">支持 jpg / png / gif / bmp / webp / svg / avif / ico，可直接把文件或文件夹拖进窗口</div>
+          <div class="empty-sub" id="empty-sub">支持 jpg / png / gif / bmp / webp / svg / avif / ico 与 mp4 / mkv / avi / mov / flv / webm 等视频，可直接把文件或文件夹拖进窗口</div>
           <div class="empty-actions">
             <button class="btn btn-primary" id="empty-open-file" data-icon-text="folder">打开图片</button>
             <button class="btn" id="empty-open-folder" data-icon-text="folder-open">打开文件夹</button>
@@ -113,10 +122,25 @@
 
     <div class="ctl-progress" id="progress-wrap" title="点击或拖动跳转到对应图片">
       <div class="progress-track" id="progress-track">
+        <div class="progress-buffered" id="progress-buffered"></div>
         <div class="progress-fill" id="progress-fill"></div>
         <div class="progress-ticks" aria-hidden="true"></div>
       </div>
       <span class="progress-text" id="progress-text">0 / 0</span>
+    </div>
+
+    <div class="ctl-group ctl-video" id="ctl-video">
+      <button class="tb" id="btn-v-mute" type="button" data-icon="volume" title="静音 (M)"></button>
+      <input type="range" id="video-volume" min="0" max="100" step="1" value="100" aria-label="音量" title="音量">
+      <select id="video-speed" aria-label="播放速度" title="播放速度（[ 减速 / ] 加速）">
+        <option value="0.5">0.5x</option>
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1.0x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2.0x</option>
+      </select>
+      <button class="tb tb-text" id="btn-v-sub" type="button" title="字幕（V 开关 / 点击选择）">字幕</button>
     </div>
 
     <div class="ctl-group ctl-zoom">
@@ -149,6 +173,7 @@
       <span class="st-item" id="st-filesize" title="文件大小"></span>
       <span class="st-item st-index" id="st-index" title="序号 / 总数">0 / 0</span>
       <span class="st-item st-zoom" id="st-zoom" title="缩放比例"></span>
+      <span class="st-item st-video" id="st-video" title="视频信息"></span>
     </div>
   </footer>
 
