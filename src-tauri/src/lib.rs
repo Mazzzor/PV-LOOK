@@ -44,6 +44,24 @@ fn env_flag(name: &str) -> bool {
     std::env::var(name).map(|v| v == "1").unwrap_or(false)
 }
 
+/// 自动化/测试模式：隐藏窗口运行自测/基准/持久化/更新/冒烟时，禁止启动任何会弹窗的外部程序
+/// （资源管理器、浏览器、文件选择对话框等），避免测试期间弹出窗口或抢焦点。
+pub fn automation_mode() -> bool {
+    const KEYS: [&str; 13] = [
+        "POT_HIDE_WINDOW",
+        "POT_SELFTEST_OUT", "POT_SELFTEST_CONFIG",
+        "POT_PERF_OUT", "POT_PERF_CONFIG",
+        "POT_STARTUP_OUT",
+        "POT_PERSIST_OUT", "POT_PERSIST_CONFIG",
+        "POT_UPDATE_OUT", "POT_UPDATE_TEST_CONFIG",
+        "POT_SMOKE_EXIT_MS", "POT_SMOKE_FILE", "POT_SMOKE_SHOT",
+    ];
+    KEYS.iter().any(|k| match std::env::var(k) {
+        Ok(v) => { let t = v.trim(); !t.is_empty() && t != "0" }
+        Err(_) => false,
+    })
+}
+
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var(name).ok().filter(|s| !s.is_empty()).map(PathBuf::from)
 }
@@ -891,6 +909,34 @@ pub fn run() {
 mod tests {
     use super::restore_size_allowed;
     use super::snap_top_y;
+
+    #[test]
+    fn automation_mode_guards_external_spawns() {
+        const KEYS: [&str; 13] = [
+            "POT_HIDE_WINDOW", "POT_SELFTEST_OUT", "POT_SELFTEST_CONFIG", "POT_PERF_OUT", "POT_PERF_CONFIG",
+            "POT_STARTUP_OUT", "POT_PERSIST_OUT", "POT_PERSIST_CONFIG", "POT_UPDATE_OUT", "POT_UPDATE_TEST_CONFIG",
+            "POT_SMOKE_EXIT_MS", "POT_SMOKE_FILE", "POT_SMOKE_SHOT",
+        ];
+        let saved: Vec<Option<String>> = KEYS.iter().map(|k| std::env::var(k).ok()).collect();
+        for k in KEYS { std::env::remove_var(k); }
+        assert!(!super::automation_mode());
+        let p = std::env::temp_dir().join(format!("pvlook-reveal-guard-{}.txt", std::process::id()));
+        let _ = std::fs::write(&p, b"x");
+        std::env::set_var("POT_SELFTEST_OUT", "guard-test");
+        assert!(super::automation_mode());
+        /* 测试模式：reveal 只校验存在并返回 true，不启动 explorer；open_external 不启动 cmd；pick 不弹对话框 */
+        assert!(crate::fs_ops::reveal_in_folder(&p.to_string_lossy()));
+        assert!(!crate::fs_ops::reveal_in_folder("Z:\\no-such-file-pvlook-guard.txt"));
+        assert!(crate::update::open_external("https://example.com/"));
+        assert!(!crate::update::open_external("file:///C:/Windows"));
+        assert_eq!(crate::pick::pick_file(None), None);
+        assert_eq!(crate::pick::pick_folder(None), None);
+        std::env::remove_var("POT_SELFTEST_OUT");
+        let _ = std::fs::remove_file(&p);
+        for (k, v) in KEYS.iter().zip(saved) {
+            if let Some(x) = v { std::env::set_var(k, x); }
+        }
+    }
 
     #[test]
     fn restore_size_has_no_business_lower_bound() {

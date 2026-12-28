@@ -157,11 +157,11 @@ fn norm_proxy(p: &str) -> String {
 fn system_proxy() -> Option<String> {
     #[cfg(windows)]
     {
-        let out = Command::new("reg")
-            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"])
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
+        let mut cmd = Command::new("reg");
+        cmd.args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"]);
+        cmd.stdin(Stdio::null());
+        no_window(&mut cmd);
+        let out = cmd.output().ok()?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         let mut enabled = false;
         let mut server = String::new();
@@ -924,6 +924,10 @@ pub fn open_external(url: &str) -> bool {
     let u = url.trim();
     if !(u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")) {
         return false;
+    }
+    /* 自动化/测试模式：不启动 cmd start / 浏览器 */
+    if crate::automation_mode() {
+        return true;
     }
     let mut cmd = Command::new("cmd.exe");
     cmd.args(["/C", "start", "", u]);

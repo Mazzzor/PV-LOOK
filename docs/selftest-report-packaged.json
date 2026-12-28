@@ -3,14 +3,14 @@
   "consoleErrors": [],
   "failed": 0,
   "ok": true,
-  "passed": 31,
+  "passed": 32,
   "results": [
     {
       "detail": {
         "panel": "播放列表",
         "title": "PV LOOK"
       },
-      "ms": 1,
+      "ms": 0,
       "name": "app_ready",
       "pass": true
     },
@@ -19,7 +19,7 @@
         "count": 12,
         "stage": "988x736"
       },
-      "ms": 29,
+      "ms": 32,
       "name": "open_folder",
       "pass": true
     },
@@ -86,7 +86,7 @@
           "ok": true
         }
       ],
-      "ms": 240,
+      "ms": 252,
       "name": "all_formats_load",
       "pass": true
     },
@@ -94,7 +94,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 14,
+      "ms": 12,
       "name": "navigation",
       "pass": true
     },
@@ -102,7 +102,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 84,
+      "ms": 82,
       "name": "zoom_pan_rotate",
       "pass": true
     },
@@ -110,7 +110,7 @@
       "detail": {
         "roots": 1
       },
-      "ms": 1327,
+      "ms": 1581,
       "name": "tree_panel",
       "pass": true
     },
@@ -119,8 +119,62 @@
         "after": 2300,
         "before": 2300
       },
-      "ms": 981,
+      "ms": 1039,
       "name": "long_list_scroll",
+      "pass": true
+    },
+    {
+      "detail": {
+        "afterCollapse": {
+          "scrollTop": 86,
+          "sticky": [
+            "root",
+            "A"
+          ]
+        },
+        "level3": {
+          "height": 84,
+          "rendered": 36,
+          "rows": [
+            "root",
+            "A",
+            "B"
+          ],
+          "scrollHeight": 2698,
+          "top": 72,
+          "wrapTop": 72
+        },
+        "level4": {
+          "depth": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "height": 112,
+          "rendered": 36,
+          "rows": [
+            "root",
+            "A",
+            "B",
+            "C"
+          ]
+        },
+        "otherRoot": {
+          "rows": [
+            "z-other"
+          ]
+        },
+        "search": {
+          "rows": [
+            "root",
+            "A",
+            "B"
+          ]
+        }
+      },
+      "ms": 4331,
+      "name": "playlist_sticky_folder",
       "pass": true
     },
     {
@@ -129,7 +183,7 @@
         "duration": 8,
         "subtitle": "02-clip.srt"
       },
-      "ms": 112,
+      "ms": 132,
       "name": "video_mixed_list",
       "pass": true
     },
@@ -137,7 +191,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 3443,
+      "ms": 3415,
       "name": "video_playback_controls",
       "pass": true
     },
@@ -146,16 +200,16 @@
         "ok": true,
         "step": 2
       },
-      "ms": 1311,
+      "ms": 1459,
       "name": "wheel_volume_step",
       "pass": true
     },
     {
       "detail": {
         "mode": "remux",
-        "reopenMs": 189
+        "reopenMs": 131
       },
-      "ms": 636,
+      "ms": 552,
       "name": "video_remux_embedded_sub",
       "pass": true
     },
@@ -166,7 +220,7 @@
         "hevc": "transcode",
         "webm": "direct"
       },
-      "ms": 4193,
+      "ms": 3248,
       "name": "video_formats_transcode",
       "pass": true
     },
@@ -180,21 +234,21 @@
         },
         "main10": "transcode"
       },
-      "ms": 4385,
+      "ms": 4289,
       "name": "hevc_mp4_transcode",
       "pass": true
     },
     {
       "detail": {
-        "doneMs": 3495,
-        "firstMs": 592,
+        "doneMs": 2830,
+        "firstMs": 639,
         "frame40Luma": 127.79,
         "frameLuma": 127.96,
-        "reopenMs": 307,
+        "reopenMs": 391,
         "streamingAtReady": true,
         "streamingBeforeSeek": true
       },
-      "ms": 4973,
+      "ms": 4599,
       "name": "hevc_88s_stream_bench",
       "pass": true
     },
@@ -208,14 +262,14 @@
           "w": 720
         },
         "03-hevc.ts": {
-          "dur": 2.02,
+          "dur": 2.04,
           "h": 720,
           "luma": 127.84,
           "mode": "transcode",
           "w": 1280
         },
         "04-mpeg2-ac3.ts": {
-          "dur": 2.04,
+          "dur": 2.02,
           "h": 720,
           "luma": 127.87,
           "mode": "transcode",
@@ -229,16 +283,16 @@
           "w": 1280
         },
         "06-h264-ac3.ts": {
-          "dur": 2.04,
+          "dur": 2.02,
           "h": 720,
           "luma": 127.86,
           "mode": "transcode",
           "w": 1280
         },
         "07-avchd.m2ts": {
-          "dur": 2.04,
+          "dur": 2.02,
           "h": 720,
-          "luma": 127.9,
+          "luma": 127.86,
           "mode": "transcode",
           "w": 1280
         },
@@ -252,7 +306,7 @@
         "09-offset.ts": {
           "dur": 3.1,
           "h": 720,
-          "luma": 127.86,
+          "luma": 127.89,
           "mode": "remux",
           "w": 1280
         },
@@ -267,7 +321,7 @@
         "offsetDuration": 3.1,
         "userlikeSeek": 5
       },
-      "ms": 10948,
+      "ms": 10935,
       "name": "ts_variants",
       "pass": true
     },
@@ -277,7 +331,7 @@
         "cover": true,
         "title": "夜曲测试"
       },
-      "ms": 189,
+      "ms": 495,
       "name": "audio_mixed_list",
       "pass": true
     },
@@ -285,7 +339,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 2783,
+      "ms": 2878,
       "name": "audio_playback_controls",
       "pass": true
     },
@@ -300,7 +354,7 @@
         "wav": "direct",
         "wma": "audio"
       },
-      "ms": 2431,
+      "ms": 2744,
       "name": "audio_formats_transcode",
       "pass": true
     },
@@ -308,7 +362,7 @@
       "detail": {
         "cells": 35
       },
-      "ms": 478,
+      "ms": 472,
       "name": "grid_view",
       "pass": true
     },
@@ -316,7 +370,7 @@
       "detail": {
         "advancedTo": 1
       },
-      "ms": 3332,
+      "ms": 3334,
       "name": "slideshow",
       "pass": true
     },
@@ -324,7 +378,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 990,
+      "ms": 1455,
       "name": "rename_delete",
       "pass": true
     },
@@ -332,7 +386,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 163,
+      "ms": 558,
       "name": "robustness",
       "pass": true
     },
@@ -340,7 +394,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 351,
+      "ms": 356,
       "name": "menus_dialogs",
       "pass": true
     },
@@ -393,7 +447,7 @@
           160
         ]
       },
-      "ms": 9666,
+      "ms": 9765,
       "name": "menu_dropdown",
       "pass": true
     },
@@ -407,7 +461,7 @@
           "y": 12
         }
       },
-      "ms": 609,
+      "ms": 1083,
       "name": "tb_info_status",
       "pass": true
     },
@@ -598,7 +652,7 @@
           }
         }
       },
-      "ms": 8256,
+      "ms": 8583,
       "name": "controlbar_responsive",
       "pass": true
     },
@@ -625,7 +679,7 @@
           820
         ]
       },
-      "ms": 2196,
+      "ms": 2298,
       "name": "window_min_size",
       "pass": true
     },
@@ -635,7 +689,7 @@
         "vgapAfterSnap": 0,
         "vgapFar": 168
       },
-      "ms": 617,
+      "ms": 586,
       "name": "window_top_edge_gap",
       "pass": true
     },
@@ -650,17 +704,17 @@
         ],
         "revealPath": "F:\\AI\\Cindy\\PV\\test\\.data\\sample\\01-日落山景.png"
       },
-      "ms": 1875,
+      "ms": 1863,
       "name": "context_menu",
       "pass": true
     },
     {
       "detail": {
-        "privateMB": 8.43,
+        "privateMB": 41.87,
         "settingsFile": "%APPDATA%\\PVLOOK\\settings.json",
-        "workingSetMB": 40.87
+        "workingSetMB": 83.76
       },
-      "ms": 61,
+      "ms": 137,
       "name": "settings_persistence",
       "pass": true
     },
@@ -668,11 +722,11 @@
       "detail": {
         "folder": "F:\\AI\\Cindy\\PV\\test\\.data\\sample"
       },
-      "ms": 11,
+      "ms": 4,
       "name": "cleanup",
       "pass": true
     }
   ],
-  "time": "2026-12-28T18:31:54.785Z",
-  "total": 31
+  "time": "2026-12-28T19:28:09.657Z",
+  "total": 32
 }

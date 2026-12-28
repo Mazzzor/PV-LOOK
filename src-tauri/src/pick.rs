@@ -27,6 +27,11 @@ fn ps_quote(s: &str) -> String {
 }
 
 pub fn pick_folder(default_path: Option<&str>) -> Option<String> {
+    /* 自动化/测试模式：不弹 PowerShell WinForms 对话框 */
+    if crate::automation_mode() {
+        let _ = default_path;
+        return None;
+    }
     #[cfg(windows)]
     {
         let init = match default_path {
@@ -47,6 +52,11 @@ pub fn pick_folder(default_path: Option<&str>) -> Option<String> {
 }
 
 pub fn pick_file(default_path: Option<&str>) -> Option<String> {
+    /* 自动化/测试模式：不弹 PowerShell WinForms 对话框 */
+    if crate::automation_mode() {
+        let _ = default_path;
+        return None;
+    }
     #[cfg(windows)]
     {
         let init = match default_path {

@@ -269,6 +269,56 @@
     return clamp(next, 0, maxScroll);
   }
 
+  /* 播放列表吸顶目录链：给定 flat 行、树节点 parentKey、滚动位置，返回需吸顶的目录行索引（根→深）
+     规则：取视口顶部对应行 topIndex；folder 取自身 key、image 取 folderKey、note 取 key 中 '|' 前目录 key；
+     沿 parentKey 回溯到根得到祖先链，仅保留 flat 行索引 < topIndex（已滚出视口上方）的目录行。 */
+  function stickyFolderRows(params) {
+    const p = params || {};
+    const flat = p.flat || [];
+    const total = flat.length;
+    if (!total) return [];
+    const rowH = p.rowH > 0 ? p.rowH : 28;
+    const padTop = p.padTop > 0 ? p.padTop : 0;
+    const nodes = p.nodes;
+    const getNode = (k) => {
+      if (!k || !nodes) return null;
+      if (typeof nodes.get === 'function') return nodes.get(k) || null;
+      return Object.prototype.hasOwnProperty.call(nodes, k) ? nodes[k] : null;
+    };
+    const rawTop = Math.floor(Math.max(0, (p.scrollTop || 0) - padTop) / rowH);
+    const topIndex = clamp(rawTop, 0, total - 1);
+    const folderIndex = new Map();
+    for (let i = 0; i < total; i++) {
+      const r = flat[i];
+      if (r && r.kind === 'folder' && !folderIndex.has(r.key)) folderIndex.set(r.key, i);
+    }
+    const topRow = flat[topIndex];
+    if (!topRow) return [];
+    let dirKey = null;
+    if (topRow.kind === 'folder') dirKey = topRow.key;
+    else if (topRow.kind === 'image') dirKey = topRow.folderKey || null;
+    else if (topRow.kind === 'note' && typeof topRow.key === 'string') {
+      const sep = topRow.key.indexOf('|');
+      dirKey = sep > 0 ? topRow.key.slice(0, sep) : null;
+    }
+    if (!dirKey) return [];
+    const chain = [];
+    const seen = new Set();
+    let cur = dirKey;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      chain.unshift(cur);
+      const node = getNode(cur);
+      cur = node && node.parentKey ? node.parentKey : null;
+    }
+    const out = [];
+    for (let i = 0; i < chain.length; i++) {
+      const idx = folderIndex.get(chain[i]);
+      if (idx != null && idx < topIndex) out.push(idx);
+    }
+    return out;
+  }
+
   /* 播放列表排序模式（名称/时间 × 升/降） */
   const SORT_MODES = [
     { id: 'name-asc', label: '名称 ↑' },
@@ -471,5 +521,6 @@
     nameMatches: nameMatches,
     virtualWindow: virtualWindow,
     scrollTopToShow: scrollTopToShow,
+    stickyFolderRows: stickyFolderRows,
   };
 });

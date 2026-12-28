@@ -412,12 +412,15 @@ pub fn trash_file(_cache: &FolderCache, path: &str) -> TrashResult {
     }
 }
 
-/// 在资源管理器中显示
+/// 在资源管理器中显示（自动化/测试模式下只校验路径存在并返回 true，不启动 explorer.exe）
 pub fn reveal_in_folder(path: &str) -> bool {
     let abs = absolute(path);
     let lp0 = long_path(&abs);
     if !Path::new(&lp0).exists() {
         return false;
+    }
+    if crate::automation_mode() {
+        return true;
     }
     #[cfg(windows)]
     {

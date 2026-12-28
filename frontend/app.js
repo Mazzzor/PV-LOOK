@@ -43,6 +43,7 @@
     sideTitle: $('#side-title'),
     playlistWrap: $('#playlist-wrap'),
     playlist: $('#playlist'),
+    plSticky: $('#pl-sticky'),
     sideEmpty: $('#side-empty'),
     btnSidebarClose: $('#btn-sidebar-close'),
     btnTreeAdd: $('#btn-tree-add'),
@@ -2531,6 +2532,54 @@
   let plScrollTimer = 0;
   let revealPending = false;
   let searchAutoLoading = false;
+  /* 吸顶目录头（v2.4.0）：#pl-sticky 为独立覆盖层，不进入 plRows/虚拟回收；仅在吸顶链变化时重建 DOM */
+  let plStickyKey = null;
+  let plStickyRows = [];
+
+  function applyStickyHighlight() {
+    for (const entry of plStickyRows) {
+      const row = state.treeFlat[entry.idx];
+      entry.el.classList.toggle('current', rowIsCurrent(row));
+      entry.el.classList.toggle('selected', !!row && row.kind !== 'note' && !!state.treeSelected && state.treeSelected.key === row.key);
+    }
+  }
+
+  function updateStickyRows(force) {
+    const host = els.plSticky;
+    if (!host) return;
+    const scroller = els.playlistWrap;
+    const chain = core.stickyFolderRows({
+      flat: state.treeFlat,
+      nodes: state.tree.nodes,
+      scrollTop: scroller.scrollTop,
+      padTop: PL.padTop,
+      rowH: PL.rowH,
+      viewH: scroller.clientHeight || 420,
+    });
+    const key = chain.join(',');
+    if (!force && key === plStickyKey) return;
+    plStickyKey = key;
+    host.innerHTML = '';
+    plStickyRows = [];
+    if (!chain.length) {
+      host.hidden = true;
+      host.style.height = '0px';
+      host.style.marginBottom = '0px';
+      return;
+    }
+    const h = chain.length * PL.rowH;
+    host.hidden = false;
+    host.style.height = h + 'px';
+    host.style.marginBottom = (-h) + 'px';
+    const frag = document.createDocumentFragment();
+    chain.forEach((rowIdx, k) => {
+      const li = createPlaylistRow(rowIdx, { sticky: true, stickyTop: k * PL.rowH });
+      frag.appendChild(li);
+      plStickyRows.push({ idx: rowIdx, el: li });
+    });
+    host.appendChild(frag);
+    applyStickyHighlight();
+  }
 
   function currentFolderKey() { return state.folder ? pathKey(state.folder) : ''; }
 
@@ -2848,13 +2897,16 @@
     return r;
   }
 
-  function createPlaylistRow(i) {
+  function createPlaylistRow(i, opts) {
+    const o = opts || {};
+    const sticky = !!o.sticky;
     const row = state.treeFlat[i];
     const li = document.createElement('li');
-    li.className = 'pl-item pl-' + row.kind;
+    li.className = 'pl-item pl-' + row.kind + (sticky ? ' pl-sticky-row' : '');
     li.dataset.row = String(i);
     li.dataset.kind = row.kind;
-    li.style.top = (PL.padTop + i * PL.rowH) + 'px';
+    if (sticky) li.dataset.stickyRow = String(i);
+    li.style.top = (sticky ? (o.stickyTop || 0) : (PL.padTop + i * PL.rowH)) + 'px';
     li.style.height = PL.rowH + 'px';
     li.style.paddingLeft = (4 + (row.depth || 0) * 14) + 'px';
     if (row.kind === 'folder') {
@@ -2913,6 +2965,14 @@
     const prevScroll = els.playlistWrap.scrollTop;
     els.playlist.innerHTML = '';
     plRows.clear();
+    plStickyKey = null;
+    plStickyRows = [];
+    if (els.plSticky) {
+      els.plSticky.innerHTML = '';
+      els.plSticky.hidden = true;
+      els.plSticky.style.height = '0px';
+      els.plSticky.style.marginBottom = '0px';
+    }
     ensurePlaylistHeight();
     if (!keepScroll) {
       els.playlistWrap.scrollTop = 0;
@@ -2938,6 +2998,7 @@
     const total = state.treeFlat.length;
     if (!total) {
       if (plRows.size) { els.playlist.innerHTML = ''; plRows.clear(); }
+      updateStickyRows(true);
       return;
     }
     const scroller = els.playlistWrap;
@@ -2964,6 +3025,7 @@
     if (added) els.playlist.appendChild(frag);
     perfStats.playlistRowsRendered = plRows.size;
     perfStats.playlistWindows++;
+    updateStickyRows(false);
   }
 
   function ensurePlaylistRowVisible(rowIndex) {
@@ -3028,6 +3090,7 @@
       entry[1].classList.toggle('current', rowIsCurrent(row));
       entry[1].classList.toggle('selected', !!row && row.kind !== 'note' && !!state.treeSelected && state.treeSelected.key === row.key);
     }
+    applyStickyHighlight();
   }
 
   function onPlaylistScroll() {
@@ -4986,8 +5049,8 @@
     bindClick(document.getElementById('btn-win-close'), () => { if (api.quit) api.quit(); });
     window.addEventListener('beforeunload', () => { try { api.saveWindowState && api.saveWindowState(); api.flushPrefs && api.flushPrefs(); } catch (e) { /* ignore */ } });
 
-    /* 播放列表目录树点击（事件委托：虚拟滚动行随时重建） */
-    els.playlist.addEventListener('click', (e) => {
+    /* 播放列表目录树点击（事件委托：虚拟滚动行与吸顶行共用，吸顶行带 data-row=原 flat 索引） */
+    els.playlistWrap.addEventListener('click', (e) => {
       const t = e.target;
       if (!t || !t.closest) return;
       const li = t.closest('.pl-item');
@@ -5759,6 +5822,33 @@
         }
       }
       return false;
+    },
+    stickyProbe: function () {
+      const host = document.getElementById('pl-sticky');
+      const wrap = els.playlistWrap;
+      if (!host) return { exists: false };
+      const wr = wrap.getBoundingClientRect();
+      const hr = host.getBoundingClientRect();
+      const rows = Array.prototype.map.call(host.querySelectorAll('.pl-sticky-row'), (li) => {
+        const r = li.getBoundingClientRect();
+        const idx = Number(li.dataset.row);
+        const row = state.treeFlat[idx];
+        return {
+          row: idx, name: row ? row.name : '', depth: row ? row.depth : -1, kind: row ? row.kind : '',
+          top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height),
+          paddingLeft: getComputedStyle(li).paddingLeft, bg: getComputedStyle(li).backgroundColor,
+          selected: li.classList.contains('selected'), current: li.classList.contains('current'),
+          hasArrow: !!li.querySelector('.pl-arrow:not(.leaf)'),
+        };
+      });
+      return {
+        exists: true, hidden: host.hidden, height: Math.round(hr.height), top: Math.round(hr.top), bottom: Math.round(hr.bottom),
+        wrapTop: Math.round(wr.top), wrapBottom: Math.round(wr.bottom), wrapScrollTop: Math.round(wrap.scrollTop),
+        wrapScrollHeight: wrap.scrollHeight, wrapClientHeight: wrap.clientHeight,
+        rows: rows,
+        playlistRowsRendered: plRows.size,
+        normalDomRows: els.playlist.querySelectorAll('.pl-item').length,
+      };
     },
     tree: function () {
       return {

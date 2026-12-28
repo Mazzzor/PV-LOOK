@@ -148,6 +148,26 @@ function prepare(root, opts) {
   w(del, 'keep.png', encodePNG(320, 240, gradientRow(320, 240, 0.77)));
   w(del, 'to-delete.png', encodePNG(320, 240, gradientRow(320, 240, 0.88)));
 
+  /* 多级目录吸顶测试数据（v2.4.0）：root(20 图) / A(12 图) / B(60 图) / C(3 图) + 另一个根 z-other(30 图) */
+  const stickyBase = path.join(root, 'sticky');
+  const stickyRoot = path.join(stickyBase, 'root');
+  const stickyA = path.join(stickyRoot, 'A');
+  const stickyB = path.join(stickyA, 'B');
+  const stickyC = path.join(stickyB, 'C');
+  const stickyOther = path.join(stickyBase, 'z-other');
+  const sTiny = encodePNG(64, 48, gradientRow(64, 48, 0.15));
+  for (let i = 1; i <= 20; i++) w(stickyRoot, 'r-' + String(i).padStart(2, '0') + '.png', sTiny);
+  for (let i = 1; i <= 12; i++) w(stickyA, 'a-' + String(i).padStart(2, '0') + '.png', sTiny);
+  for (let i = 1; i <= 60; i++) w(stickyB, 'b-' + String(i).padStart(3, '0') + '.png', sTiny);
+  for (let i = 1; i <= 3; i++) w(stickyC, 'c-' + String(i).padStart(2, '0') + '.png', sTiny);
+  for (let i = 1; i <= 30; i++) w(stickyOther, 'z-' + String(i).padStart(2, '0') + '.png', sTiny);
+  const sticky = {
+    base: stickyBase, root: stickyRoot, a: stickyA, b: stickyB, c: stickyC, other: stickyOther,
+    b1: path.join(stickyB, 'b-001.png'), b60: path.join(stickyB, 'b-060.png'),
+    c1: path.join(stickyC, 'c-01.png'), c3: path.join(stickyC, 'c-03.png'),
+    a1: path.join(stickyA, 'a-01.png'), other1: path.join(stickyOther, 'z-01.png'), other30: path.join(stickyOther, 'z-30.png'),
+  };
+
   const cfg = {
     root,
     sampleDir: S,
@@ -158,6 +178,7 @@ function prepare(root, opts) {
     tmpDir: path.join(root, 'tmp'),
     delDir: del,
     tree: { rootA, sub1, sub2, a1: path.join(sub1, 'a1.png'), b1File: path.join(sub2, 'b1.png'), pic1 },
+    sticky,
     longList,
     settingsFile: '%APPDATA%\\PVLOOK\\settings.json',
   };

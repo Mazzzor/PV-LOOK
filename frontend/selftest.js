@@ -276,6 +276,142 @@
       return { before: before.scrollTop, after: after.scrollTop };
     });
 
+    await step('playlist_sticky_folder', async () => {
+      const wrap = document.getElementById('playlist-wrap');
+      const probe = () => window.__pot.stickyProbe();
+      const setScroll = async (top) => { wrap.scrollTop = top; wrap.dispatchEvent(new Event('scroll')); await sleep(180); };
+      const assertSticky = (p, names, depths, tag) => {
+        assert(p && p.exists === true, tag + ': sticky host exists');
+        assert(p.hidden === false, tag + ': sticky visible ' + JSON.stringify({ hidden: p.hidden, rows: p.rows.map((r) => r.name) }));
+        assert(p.rows.length === names.length, tag + ': sticky count ' + p.rows.length + ' expected ' + names.length + ' got ' + JSON.stringify(p.rows.map((r) => r.name)));
+        assert(JSON.stringify(p.rows.map((r) => r.name)) === JSON.stringify(names), tag + ': sticky names ' + JSON.stringify(p.rows.map((r) => r.name)));
+        assert(JSON.stringify(p.rows.map((r) => r.depth)) === JSON.stringify(depths), tag + ': sticky depths ' + JSON.stringify(p.rows.map((r) => r.depth)));
+        assert(Math.abs(p.top - p.wrapTop) <= 1, tag + ': sticky top at wrap top ' + JSON.stringify({ top: p.top, wrapTop: p.wrapTop }));
+        assert(p.height === names.length * 28, tag + ': sticky height ' + p.height);
+        p.rows.forEach((r, k) => {
+          assert(Math.abs(r.top - (p.wrapTop + k * 28)) <= 1, tag + ': row ' + k + ' stacked ' + JSON.stringify(r));
+          assert(r.height === 28, tag + ': row height ' + r.height);
+          assert(r.hasArrow === true, tag + ': sticky row has arrow ' + r.name);
+          assert(r.bg && r.bg !== 'rgba(0, 0, 0, 0)' && r.bg !== 'transparent', tag + ': sticky row opaque bg ' + r.bg);
+        });
+        assert(p.rows.length <= 5, tag + ': sticky dom bounded ' + p.rows.length);
+        assert(p.playlistRowsRendered <= 40, tag + ': virtual rows bounded ' + p.playlistRowsRendered);
+        assert(p.normalDomRows === p.playlistRowsRendered, tag + ': normal dom rows match ' + JSON.stringify({ d: p.normalDomRows, r: p.playlistRowsRendered }));
+      };
+      const stickyRow = (name) => Array.prototype.find.call(document.querySelectorAll('#pl-sticky .pl-sticky-row'), (li) => li.querySelector('.pl-name').textContent === name);
+      const flatNames = () => pot().tree().flat;
+      const rowOf = (name, kind) => flatNames().findIndex((r) => r.kind === (kind || 'image') && r.name === name);
+      const visibleNormalNames = () => Array.prototype.map.call(document.querySelectorAll('#playlist .pl-item .pl-name'), (el) => el.textContent);
+      const detail = {};
+
+      if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
+      await pot().resetTreeRoots([cfg.sticky.root]);
+      await waitImage();
+      await sleep(180);
+      let t = pot().tree();
+      assert(t.roots.some((r) => r.name === 'root'), 'sticky root in tree');
+      /* 打开 B 中图片（展开 root → A → B） */
+      await pot().openFolder(cfg.sticky.b);
+      await waitImage();
+      await sleep(180);
+      let p = probe();
+      assert(p.hidden === true && p.rows.length === 0, 'no sticky at list top ' + JSON.stringify(p));
+      t = pot().tree();
+      assert(t.flat.some((r) => r.kind === 'folder' && r.name === 'A' && r.expanded), 'A expanded');
+      assert(t.flat.some((r) => r.kind === 'folder' && r.name === 'B' && r.expanded), 'B expanded');
+      /* 1) 二级/三级链：滚到 B 深处 → root, A, B 依次吸顶 */
+      const b30 = rowOf('b-030.png');
+      assert(b30 > 0, 'b-030 row index ' + b30);
+      await setScroll(4 + b30 * 28);
+      p = probe();
+      assertSticky(p, ['root', 'A', 'B'], [0, 1, 2], 'B-deep');
+      const expectH = 4 + t.flat.length * 28 + 6;
+      assert(Math.abs(p.wrapScrollHeight - expectH) <= 2, 'sticky overlay does not change scrollHeight: ' + JSON.stringify({ sh: p.wrapScrollHeight, expectH }));
+      detail.level3 = { rows: p.rows.map((r) => r.name), top: p.top, wrapTop: p.wrapTop, height: p.height, rendered: p.playlistRowsRendered, scrollHeight: p.wrapScrollHeight };
+      const namesAt1 = visibleNormalNames();
+      const scroll1 = p.wrapScrollTop;
+      /* 2) 继续滚动：吸顶链不变，下方普通行内容在变，scrollTop 正常变化 */
+      await setScroll(4 + (b30 + 12) * 28);
+      const p2 = probe();
+      assertSticky(p2, ['root', 'A', 'B'], [0, 1, 2], 'B-deeper');
+      assert(p2.wrapScrollTop > scroll1, 'scrollTop advanced ' + scroll1 + ' -> ' + p2.wrapScrollTop);
+      const namesAt2 = visibleNormalNames();
+      assert(JSON.stringify(namesAt1) !== JSON.stringify(namesAt2), 'normal rows changed while sticky stays');
+      /* 3) 展开 C（root → A → B → C）：四级链堆叠 */
+      await pot().openFolder(cfg.sticky.c);
+      await waitImage();
+      await sleep(180);
+      t = pot().tree();
+      assert(t.flat.some((r) => r.kind === 'folder' && r.name === 'C' && r.expanded), 'C expanded');
+      const c3 = rowOf('c-03.png');
+      assert(c3 > 0, 'c-03 row ' + c3);
+      await setScroll(4 + c3 * 28);
+      p = probe();
+      assertSticky(p, ['root', 'A', 'B', 'C'], [0, 1, 2, 3], 'C-deep');
+      detail.level4 = { rows: p.rows.map((r) => r.name), depth: p.rows.map((r) => r.depth), height: p.height, rendered: p.playlistRowsRendered };
+      /* 4) 另一个根区域：吸顶链切换；回到顶部消失 */
+      await pot().openFolder(cfg.sticky.other);
+      await waitImage();
+      await sleep(180);
+      const z20 = rowOf('z-20.png');
+      assert(z20 > 0, 'z-20 row ' + z20);
+      await setScroll(4 + z20 * 28);
+      p = probe();
+      assertSticky(p, ['z-other'], [0], 'other-root');
+      await setScroll(0);
+      p = probe();
+      assert(p.hidden === true && p.rows.length === 0, 'sticky hidden at top after switching root ' + JSON.stringify({ hidden: p.hidden, rows: p.rows.map((r) => r.name) }));
+      detail.otherRoot = { rows: ['z-other'] };
+      /* 5) 回到 C 深处：四级链恢复 */
+      await setScroll(4 + c3 * 28);
+      p = probe();
+      assertSticky(p, ['root', 'A', 'B', 'C'], [0, 1, 2, 3], 'C-deep-again');
+      /* 6) 搜索模式：使用过滤后的 flat，吸顶仍正确 */
+      pot().treeSetSearch('b-');
+      await sleep(260);
+      t = pot().tree();
+      assert(t.flat.filter((r) => r.kind === 'image').length >= 50, 'search matched B images ' + t.flat.length);
+      await setScroll(4 + 30 * 28);
+      p = probe();
+      assertSticky(p, ['root', 'A', 'B'], [0, 1, 2], 'search');
+      detail.search = { rows: p.rows.map((r) => r.name) };
+      pot().treeSetSearch('');
+      await sleep(260);
+      await setScroll(4 + c3 * 28);
+      p = probe();
+      assertSticky(p, ['root', 'A', 'B', 'C'], [0, 1, 2, 3], 'after-clear-search');
+      /* 7) 点击吸顶行名称进入目录（A） */
+      const rowA = stickyRow('A');
+      assert(rowA, 'sticky row A exists for click');
+      rowA.querySelector('.pl-name').click();
+      await waitUntil(async () => { const x = await snap(); return x.folder && x.folder.toLowerCase() === cfg.sticky.a.toLowerCase(); }, 6000, 'click sticky A enters folder');
+      await waitImage();
+      await sleep(180);
+      let s = await snap();
+      assert(s.folder.toLowerCase() === cfg.sticky.a.toLowerCase(), 'entered A from sticky: ' + s.folder);
+      /* 8) 点击吸顶行箭头折叠 B：expanded 变化，吸顶链更新，滚动不跳回顶部 */
+      await setScroll(4 + c3 * 28);
+      p = probe();
+      assertSticky(p, ['root', 'A', 'B', 'C'], [0, 1, 2, 3], 'before-collapse');
+      const rowB = stickyRow('B');
+      assert(rowB, 'sticky row B exists for collapse');
+      rowB.querySelector('.pl-arrow').click();
+      await sleep(320);
+      t = pot().tree();
+      const bRow = t.flat.find((r) => r.kind === 'folder' && r.name === 'B');
+      assert(bRow && bRow.expanded === false, 'B collapsed via sticky arrow ' + JSON.stringify(bRow));
+      assert(!t.flat.some((r) => r.kind === 'folder' && r.name === 'C'), 'C hidden after collapsing B');
+      p = probe();
+      assert(p.rows.every((r) => r.name !== 'B' && r.name !== 'C'), 'B/C removed from sticky after collapse ' + JSON.stringify(p.rows.map((r) => r.name)));
+      assert(p.wrapScrollTop > 0, 'collapse keeps scroll position (not jump to top): ' + p.wrapScrollTop);
+      detail.afterCollapse = { sticky: p.rows.map((r) => r.name), scrollTop: p.wrapScrollTop };
+      /* 9) 恢复测试环境 */
+      await pot().resetTreeRoots([cfg.sampleDir]);
+      await waitImage();
+      await sleep(120);
+      return detail;
+    });
+
     await step('video_mixed_list', async () => {
       if (!cfg.hasVideos) return { skipped: true, reason: cfg.videoError || 'no ffmpeg' };
       const M = cfg.mediaDir;
@@ -392,6 +528,11 @@
         pot().loadImage(1);
         const v = await pot().waitVideo(15000);
         assert(v.ok, 'video ready for wheel volume');
+        /* 等待外挂字幕自动加载及其 toast 完成，避免其晚于音量 HUD toast 覆盖断言 */
+        await waitUntil(async () => {
+          const x = await snap();
+          return x.subtitleLabel === '02-clip.srt' && x.subtitleCueCount > 0 && x.toast.indexOf('已加载字幕') !== -1;
+        }, 6000, 'subtitle auto-loaded toast before volume test');
         let s = await snap();
         if (s.videoMuted) pot().toggleMute();
         pot().videoVolume(50);

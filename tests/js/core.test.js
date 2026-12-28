@@ -390,3 +390,68 @@ test('编码 fourcc 直连判定：HEVC（hvc1/hev1）必须转码，H.264/VP9/A
   for (const ac of ['mp4a', '.mp3', 'Opus', 'fLaC']) assert.equal(core.audioCodecIsDirect(ac), true, ac);
   for (const ac of ['alac', 'ac-3', 'ec-3', 'sowt', '']) assert.equal(core.audioCodecIsDirect(ac), false, String(ac));
 });
+
+
+test('stickyFolderRows：吸顶目录链计算（无吸顶/一级/二级/三级/图片行/note/搜索/边界）', () => {
+  const R = 'C:\\r', A = 'C:\\r\\a', B = 'C:\\r\\a\\b', C = 'C:\\r\\a\\b\\c', O = 'D:\\x';
+  const flat = [
+    { kind: 'folder', key: R, depth: 0, name: 'root' },                 // 0
+    { kind: 'image', key: 'img:1', folderKey: R, depth: 1, name: 'r1' },  // 1
+    { kind: 'image', key: 'img:2', folderKey: R, depth: 1, name: 'r2' },  // 2
+    { kind: 'folder', key: A, depth: 1, name: 'A' },                     // 3
+    { kind: 'image', key: 'img:3', folderKey: A, depth: 2, name: 'a1' },  // 4
+    { kind: 'folder', key: B, depth: 2, name: 'B' },                     // 5
+    { kind: 'image', key: 'img:4', folderKey: B, depth: 3, name: 'b1' },  // 6
+    { kind: 'image', key: 'img:5', folderKey: B, depth: 3, name: 'b2' },  // 7
+    { kind: 'note', key: B + '|loading', depth: 3, name: '正在加载…' },   // 8
+    { kind: 'folder', key: C, depth: 3, name: 'C' },                     // 9
+    { kind: 'image', key: 'img:6', folderKey: C, depth: 4, name: 'c1' },  // 10
+    { kind: 'folder', key: O, depth: 0, name: 'z-other' },               // 11
+    { kind: 'image', key: 'img:7', folderKey: O, depth: 1, name: 'z1' },  // 12
+  ];
+  const nodes = new Map([
+    [R, { key: R, parentKey: null }],
+    [A, { key: A, parentKey: R }],
+    [B, { key: B, parentKey: A }],
+    [C, { key: C, parentKey: B }],
+    [O, { key: O, parentKey: null }],
+  ]);
+  const calc = (topIndex, extra) => core.stickyFolderRows(Object.assign({
+    flat: flat, nodes: nodes, scrollTop: 4 + topIndex * 28, padTop: 4, rowH: 28, viewH: 400,
+  }, extra || {}));
+
+  assert.deepEqual(calc(0), [], '顶层目录行本身可见时不吸顶');
+  assert.deepEqual(calc(1), [0], '根目录图片行：根目录吸顶');
+  assert.deepEqual(calc(2), [0], '同一目录内继续滚动：仍只有根目录');
+  assert.deepEqual(calc(3), [0], '子目录行本身在顶部时：只吸顶根目录');
+  assert.deepEqual(calc(4), [0, 3], '二级目录图片行：根→A');
+  assert.deepEqual(calc(5), [0, 3], 'B 目录行本身在顶部时：根→A 吸顶');
+  assert.deepEqual(calc(6), [0, 3, 5], '三级目录图片行：根→A→B');
+  assert.deepEqual(calc(8), [0, 3, 5], 'note 行取 | 前目录 key');
+  assert.deepEqual(calc(9), [0, 3, 5], 'C 目录行自身可见时不吸顶');
+  assert.deepEqual(calc(10), [0, 3, 5, 9], '四级目录图片行：根→A→B→C');
+  assert.deepEqual(calc(11), [], '另一个根目录行本身可见时不吸顶');
+  assert.deepEqual(calc(12), [11], '滚到其他根目录区域：吸顶链切换为新根');
+  assert.deepEqual(calc(999), [11], 'scrollTop 超界夹到最后一行');
+  assert.deepEqual(core.stickyFolderRows({ flat: flat, nodes: nodes, scrollTop: -100, padTop: 4, rowH: 28, viewH: 400 }), [], '负 scrollTop 视为顶部');
+  assert.deepEqual(core.stickyFolderRows({ flat: [], nodes: nodes, scrollTop: 0, padTop: 4, rowH: 28, viewH: 400 }), [], '空列表');
+  /* nomatch note 不吸顶 */
+  const nomatch = [{ kind: 'note', key: 'nomatch', depth: 0, name: '没有匹配' }];
+  assert.deepEqual(core.stickyFolderRows({ flat: nomatch, nodes: nodes, scrollTop: 200, padTop: 4, rowH: 28, viewH: 400 }), []);
+  /* 搜索过滤后的 flat：仅匹配分支仍正确 */
+  const searchFlat = [
+    { kind: 'folder', key: R, depth: 0, name: 'root' },
+    { kind: 'folder', key: A, depth: 1, name: 'A' },
+    { kind: 'image', key: 'img:3', folderKey: A, depth: 2, name: 'a1' },
+  ];
+  assert.deepEqual(core.stickyFolderRows({ flat: searchFlat, nodes: nodes, scrollTop: 4 + 2 * 28, padTop: 4, rowH: 28, viewH: 400 }), [0, 1], '搜索模式使用过滤后的 flat');
+  /* nodes 传普通对象也可用；缺失节点时链安全终止 */
+  const plainNodes = { [A]: { parentKey: R } };
+  assert.deepEqual(core.stickyFolderRows({ flat: flat, nodes: plainNodes, scrollTop: 4 + 4 * 28, padTop: 4, rowH: 28, viewH: 400 }), [0, 3], 'nodes 可为普通对象');
+  const orphanFlat = [
+    { kind: 'folder', key: R, depth: 0, name: 'root' },
+    { kind: 'folder', key: A, depth: 1, name: 'A' },
+    { kind: 'image', key: 'img:3', folderKey: A, depth: 2, name: 'a1' },
+  ];
+  assert.deepEqual(core.stickyFolderRows({ flat: orphanFlat, nodes: {}, scrollTop: 4 + 2 * 28, padTop: 4, rowH: 28, viewH: 400 }), [1], '缺失 parentKey 时链安全终止');
+});
