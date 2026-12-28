@@ -241,6 +241,8 @@
       modalPhase: '', closeModal: null, pollTimer: 0, applying: false, applyError: '', applyDir: '',
       download: { jobId: 0, state: '', bytes: 0, total: 0, error: '', file: '', route: '' },
     },
+    lastRevealPath: '',
+    lastCopyPath: '',
     drag: null,
     loadWaiters: [],
     contentWaiters: [],
@@ -1949,7 +1951,7 @@
       v.width = probe.width || 0;
       v.height = probe.height || 0;
       if (probe.mode === 'direct') { attachVideo(item, videoUrl(item.path, item.mtimeMs), gen, 'direct', o); return; }
-      const prep = await api.videoPrepare(item.path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0);
+      const prep = await api.videoPrepare(item.path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
       if (gen !== v.gen || !v.active) { if (prep && prep.jobId) { try { api.videoCancel(prep.jobId); } catch (e) { /* ignore */ } } return; }
       if (!prep || !prep.ok) { showVideoError((prep && prep.error) || '无法准备视频'); return; }
       v.cacheUrl = videoUrl(prep.outPath, 'c1');
@@ -1994,6 +1996,7 @@
         if (!st || !st.ok) { videoPollTimer = setTimeout(tick, 250); return; }
         if (st.state === 'running') {
           v.convertProgress = st.progress || 0;
+          if (st.fallback) v.convertMode = 'transcode';
           if (canStream && st.streamReady && !attachedEarly) {
             attachedEarly = true;
             v.converting = false;
@@ -4651,6 +4654,225 @@
     };
   }
 
+  /* ================= 右键菜单（屏蔽 Edge 默认菜单，改为 PotPlayer 风格自定义菜单） ================= */
+  let ctxMenuEl = null;
+  let ctxTarget = null;
+
+  function closeContextMenu() {
+    if (ctxMenuEl) {
+      try { vdbg('ctx close by ' + (new Error().stack || '').split('\n').slice(2, 4).join(' | ')); } catch (e) { /* ignore */ }
+      try { ctxMenuEl.remove(); } catch (e) { /* ignore */ }
+      ctxMenuEl = null;
+    }
+    ctxTarget = null;
+  }
+
+  function openContextMenu(x, y, items, target) {
+    closeContextMenu();
+    ctxTarget = target || null;
+    const menu = document.createElement('div');
+    menu.id = 'ctx-menu';
+    menu.className = 'ctx-menu';
+    items.forEach((it) => {
+      if (it.sep) {
+        const sp = document.createElement('div');
+        sp.className = 'ctx-sep';
+        menu.appendChild(sp);
+        return;
+      }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ctx-item';
+      b.textContent = it.label;
+      if (it.action) b.dataset.ctxAction = it.action;
+      if (it.disabled) b.disabled = true;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const t = ctxTarget;
+        const run = it.run;
+        vdbg('ctx click ' + (it.action || it.label) + ' target=' + (t ? t.path : 'null'));
+        closeContextMenu();
+        if (run) { try { run(t); } catch (err) { /* ignore */ } }
+      });
+      menu.appendChild(b);
+    });
+    document.body.appendChild(menu);
+    const r = menu.getBoundingClientRect();
+    const vw = window.innerWidth || 1200;
+    const vh = window.innerHeight || 800;
+    menu.style.left = Math.max(4, Math.min(vw - r.width - 6, x)) + 'px';
+    menu.style.top = Math.max(4, Math.min(vh - r.height - 6, y)) + 'px';
+    ctxMenuEl = menu;
+  }
+
+  function targetFromEvent(e) {
+    const t = e.target;
+    if (t && t.closest) {
+      const cell = t.closest('.grid-cell');
+      if (cell) {
+        const i = Number(cell.dataset.index);
+        const it = state.items[i];
+        if (it) return { kind: 'media', path: it.path, name: it.name, index: i };
+      }
+      const row = t.closest('.pl-item');
+      if (row) {
+        const ri = Number(row.dataset.row);
+        const r = state.treeFlat[ri];
+        if (r && r.kind === 'folder') return { kind: 'folder', path: r.path, name: r.name, index: -1 };
+        if (r && r.kind === 'image') {
+          const idx = state.items.findIndex((x) => samePath(x.path, r.path));
+          return { kind: 'media', path: r.path, name: r.name, index: idx };
+        }
+      }
+    }
+    const cur = currentItem();
+    if (cur) return { kind: 'media', path: cur.path, name: cur.name, index: state.index };
+    if (state.folder) return { kind: 'folder', path: state.folder, name: state.folderName, index: -1 };
+    return null;
+  }
+
+  function copyMediaPath(p) {
+    state.lastCopyPath = p || '';
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(p).then(() => showToast('已复制文件路径'), () => showToast('复制失败'));
+        return;
+      }
+    } catch (e) { /* ignore */ }
+    showToast('已复制文件路径');
+  }
+
+  function mediaMenuItems(target) {
+    const isMedia = target.kind === 'media';
+    const items = [
+      { label: '属性信息', action: 'props', run: (t) => openPropertiesDialog(t) },
+      { label: isMedia ? '打开目标文件夹' : '打开所在文件夹', action: 'reveal', run: (t) => { state.lastRevealPath = t.path; try { api.reveal(t.path); } catch (e) { /* ignore */ } } },
+      { sep: true },
+      { label: '复制文件路径', action: 'copy', run: (t) => copyMediaPath(t.path) },
+    ];
+    if (isMedia) {
+      items.push({ label: '重命名…', action: 'rename', run: (t) => { if (t.index >= 0 && t.index !== state.index) loadImage(t.index); cmdRename(); } });
+      items.push({ label: '移到回收站', action: 'delete', run: (t) => { if (t.index >= 0 && t.index !== state.index) loadImage(t.index); cmdDelete(); } });
+    }
+    return items;
+  }
+
+  function emptyAreaMenuItems() {
+    return [
+      { label: '打开图片/视频/音频…', run: () => runCommand('openFile') },
+      { label: '打开文件夹…', run: () => runCommand('openFolder') },
+      { sep: true },
+      { label: '检查更新…', run: () => runCommand('checkUpdate') },
+      { label: '快捷键说明', run: () => showShortcuts() },
+    ];
+  }
+
+  function onContextMenuGlobal(e) {
+    const t = e.target;
+    const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return; /* 输入框保留系统编辑菜单 */
+    e.preventDefault(); /* 屏蔽 WebView2/Edge 默认右键菜单（复制图像链接 / 共享 / 更多 等） */
+    const target = targetFromEvent(e);
+    if (!target) { openContextMenu(e.clientX, e.clientY, emptyAreaMenuItems(), null); return; }
+    openContextMenu(e.clientX, e.clientY, mediaMenuItems(target), target);
+  }
+
+  async function openPropertiesDialog(target) {
+    if (!target || !target.path) { return; }
+    vdbg('props open ' + target.path);
+    let info = null;
+    try { info = await api.fileInfo(target.path); } catch (e) { info = { ok: false, error: String((e && e.message) || e) }; }
+    vdbg('props info ok=' + (info && info.ok) + ' kind=' + (info && info.kind) + ' err=' + (info && info.error));
+    const dl = document.createElement('dl');
+    dl.className = 'about-grid props-grid';
+    const addRow = (k, v) => {
+      const dt = document.createElement('dt');
+      dt.textContent = k;
+      const dd = document.createElement('dd');
+      dd.textContent = (v == null || v === '') ? '—' : String(v);
+      dd.dataset.propKey = k;
+      dl.append(dt, dd);
+      return dd;
+    };
+    if (!info || !info.ok) {
+      addRow('名称', target.name);
+      addRow('完整路径', target.path);
+      addRow('状态', (info && info.error) || '无法读取该文件');
+      openModal({ title: '属性信息', width: 560, content: dl, buttons: [{ label: '关闭', kind: 'primary', value: true, id: 'props-close' }] });
+      return;
+    }
+    const kindLabel = ({ image: '图片', video: '视频', audio: '音频', folder: '文件夹', other: '文件' })[info.kind] || '文件';
+    addRow('名称', info.name);
+    addRow('类型', kindLabel + (info.ext ? '（.' + info.ext + '）' : ''));
+    addRow('所在文件夹', String(info.path || '').replace(/[\\/][^\\/]*$/, ''));
+    addRow('完整路径', info.path);
+    addRow('大小', core.formatBytes(info.size || 0) + '（' + (info.size || 0) + ' 字节）');
+    addRow('修改时间', formatDateTime(new Date(info.mtimeMs || 0).toISOString()));
+    if (info.readonly) addRow('属性', '只读');
+    if (info.kind === 'image') {
+      addRow('像素尺寸', info.width ? (info.width + ' × ' + info.height) : '未知');
+    }
+    if (info.kind === 'audio') {
+      const dd = addRow('音频信息', '读取中…');
+      api.audioMeta(target.path).then((m) => {
+        if (!m || !m.ok) { dd.textContent = (m && m.error) || '未读取到元数据'; return; }
+        const parts = [];
+        if (m.format) parts.push(String(m.format).toUpperCase());
+        if (m.durationMs) parts.push(core.formatTime(m.durationMs / 1000));
+        if (m.bitrateKbps) parts.push(m.bitrateKbps + ' kbps');
+        if (m.sampleRate) parts.push((m.sampleRate % 1000 ? (m.sampleRate / 1000).toFixed(1) : String(m.sampleRate / 1000)) + ' kHz');
+        if (m.channels) parts.push(m.channels === 1 ? '单声道' : (m.channels === 2 ? '立体声' : m.channels + ' 声道'));
+        if (m.title) parts.push('标题：' + m.title);
+        if (m.artist) parts.push('歌手：' + m.artist);
+        if (m.album) parts.push('专辑：' + m.album);
+        if (m.cover) parts.push('含内嵌封面');
+        dd.textContent = parts.join(' · ') || '—';
+      }).catch(() => { dd.textContent = '未读取到元数据'; });
+    }
+    if (info.kind === 'video') {
+      const dd = addRow('视频信息', '读取中…');
+      const cur = currentItem();
+      const cached = (cur && samePath(cur.path, target.path) && state.video.probe && state.video.probe.ok) ? state.video.probe : null;
+      const fill = (pr) => {
+        if (!pr || !pr.ok) { dd.textContent = (pr && pr.error) ? ('未探测到：' + pr.error) : '未探测到（可能需要内置解码器）'; return; }
+        const parts = [];
+        if (pr.format) parts.push(String(pr.format).toUpperCase());
+        if (pr.width) parts.push(pr.width + ' × ' + pr.height);
+        if (pr.durationMs) parts.push(core.formatTime(pr.durationMs / 1000));
+        if (pr.videoCodec) parts.push('视频 ' + pr.videoCodec.toUpperCase());
+        if (pr.fps) parts.push(pr.fps + ' fps');
+        if (pr.audioCodec) parts.push('音频 ' + pr.audioCodec.toUpperCase());
+        if (pr.sampleRate) parts.push((pr.sampleRate % 1000 ? (pr.sampleRate / 1000).toFixed(1) : String(pr.sampleRate / 1000)) + ' kHz');
+        if (pr.channels) parts.push(pr.channels === 1 ? '单声道' : (pr.channels === 2 ? '立体声' : pr.channels + ' 声道'));
+        if (pr.bitrateKbps) parts.push(pr.bitrateKbps + ' kbps');
+        if (pr.startSeconds) parts.push('起始 PTS ' + pr.startSeconds.toFixed(2) + 's');
+        if (pr.subs && pr.subs.length) parts.push('字幕轨 ' + pr.subs.length);
+        dd.textContent = parts.join(' · ') || '—';
+        const modeTxt = pr.mode === 'direct' ? '直连播放' : (pr.mode === 'remux' ? '转封装（不重编码）' : (pr.mode === 'audio' ? '音频转码' : (pr.mode === 'transcode' ? '转码（H.264/AAC）' : '—')));
+        addRow('播放方式', modeTxt);
+      };
+      if (cached) fill(cached);
+      else api.videoProbe(target.path).then(fill).catch(() => { dd.textContent = '未探测到（可能需要内置解码器）'; });
+    }
+    if (info.kind === 'folder') {
+      let n = 0;
+      try {
+        const node = state.tree.nodes.get(pathKey(target.path));
+        if (node && node.images) n = node.images.length;
+      } catch (e) { /* ignore */ }
+      addRow('已加载媒体项', n ? String(n) + ' 项' : '未加载');
+    }
+    openModal({
+      title: '属性信息 · ' + (info.name || target.name || ''),
+      width: 600,
+      content: dl,
+      buttons: [
+        { label: '打开目标文件夹', id: 'props-reveal', onClick: () => { state.lastRevealPath = target.path; try { api.reveal(target.path); } catch (e) { /* ignore */ } return undefined; } },
+        { label: '关闭', kind: 'primary', value: true, id: 'props-close' },
+      ],
+    });
+  }
+
   /* ================= 交互事件 ================= */
   function bindClick(el, fn) {
     if (!el) return;
@@ -4805,6 +5027,12 @@
 
     /* 键盘 */
     document.addEventListener('keydown', onKeyDown);
+
+    /* 右键：屏蔽 Edge/WebView2 默认菜单，使用自定义 PotPlayer 风格菜单 */
+    document.addEventListener('contextmenu', onContextMenuGlobal, true);
+    document.addEventListener('click', () => { if (ctxMenuEl) closeContextMenu(); });
+    window.addEventListener('blur', () => { if (ctxMenuEl) closeContextMenu(); });
+    window.addEventListener('scroll', () => { if (ctxMenuEl) closeContextMenu(); }, true);
 
     /* 点击空白关闭菜单 */
     document.addEventListener('click', () => { if (openMenuKey) closeMenus(); });
@@ -4970,6 +5198,7 @@
   function onKeyDown(e) {
     if (!els.modalRoot.hidden) return;
     if (e.key === 'Escape') {
+      if (ctxMenuEl) { closeContextMenu(); return; }
       if (openMenuKey) { closeMenus(); return; }
       if (state.view === 'grid') { setView('single'); return; }
       if (state.fullscreen) { api.setFullScreen(false); return; }
@@ -5366,6 +5595,7 @@
         modalTitle: modalTitle ? modalTitle.textContent : null,
         modalInput: modalInput ? modalInput.value : null,
         modalError: modalErr ? modalErr.textContent : null,
+        modalText: els.modalRoot.querySelector('.modal-body') ? els.modalRoot.querySelector('.modal-body').textContent : '',
         modalButtons: Array.prototype.map.call(els.modalRoot.querySelectorAll('.modal-foot .btn'), (b) => ({ id: b.id, text: b.textContent, disabled: b.disabled })),
         toast: els.toast.hidden ? '' : els.toast.textContent,
         bodyClasses: document.body.className,
@@ -5567,6 +5797,29 @@
     waitVideo: waitVideo,
     videoState: videoStateInfo,
     updateState: updateStateInfo,
+    ctxItems: function () { return Array.prototype.map.call(document.querySelectorAll('#ctx-menu .ctx-item'), (b) => b.textContent); },
+    ctxVisible: function () { return !!document.getElementById('ctx-menu'); },
+    ctxTargetPath: function () { return ctxTarget ? ctxTarget.path : ''; },
+    lastRevealPath: function () { return state.lastRevealPath; },
+    lastCopyPath: function () { return state.lastCopyPath; },
+    ctxAt: function (sel, ox, oy) {
+      let el = null;
+      if (sel === 'stage') el = els.stage;
+      else if (sel === 'playlist') el = els.playlist.querySelector('.pl-item');
+      else if (sel === 'grid') el = els.gridList.querySelector('.grid-cell');
+      else if (sel === 'gridVideo') el = els.gridList.querySelector('.grid-thumb.video-thumb');
+      else if (sel === 'playlistVideo') { const rows = els.playlist.querySelectorAll('.pl-item'); for (const r of rows) { if (r.querySelector('.pl-icon.video, .pl-icon.audio')) { el = r; break; } } }
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + (ox == null ? 12 : ox), clientY: r.top + (oy == null ? 12 : oy) });
+      el.dispatchEvent(ev);
+      return { defaultPrevented: ev.defaultPrevented, x: ev.clientX, y: ev.clientY };
+    },
+    ctxClick: function (label) {
+      const items = document.querySelectorAll('#ctx-menu .ctx-item');
+      for (const b of items) { if (b.textContent === label) { b.click(); return true; } }
+      return false;
+    },
     videoFrameStats: function () {
       if (!state.video.active || !videoEl.videoWidth) return null;
       try {

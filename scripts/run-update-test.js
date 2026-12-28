@@ -24,6 +24,16 @@ function argVal(name, dflt) {
 }
 
 const REPO = 'Mazzzor/PV-LOOK';
+/* 读取当前版本，供“已是最新”场景动态构造 tag */
+function currentAppVersion() {
+  try {
+    const t = fs.readFileSync(path.join(ROOT, 'src-tauri', 'Cargo.toml'), 'utf8');
+    const m = t.match(/^version\s*=\s*"([^"]+)"/m);
+    if (m) return m[1];
+  } catch (e) { /* ignore */ }
+  return '2.3.1';
+}
+const APP_VERSION = process.env.POT_EXPECT_APP_VERSION || currentAppVersion();
 const ASSET_MB = 3;
 const assetBytes = Buffer.alloc(ASSET_MB * 1024 * 1024);
 for (let i = 0; i < assetBytes.length; i++) assetBytes[i] = (i * 31 + 7) & 0xff;
@@ -46,7 +56,7 @@ const scenarios = {
       assets: [{ name: 'PVLOOK-Portable-9.9.10.exe', size: assetBytes.length, digest: 'sha256:' + '0'.repeat(64), browser_download_url: '__BASE__/assets/PVLOOK-Portable-9.9.10.exe' }],
     },
   },
-  same: { latest: { tag_name: 'v2.3.0', prerelease: false, draft: false, body: 'same version', published_at: '2026-12-28T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v2.3.0', assets: [] } },
+  same: { latest: { tag_name: 'v' + APP_VERSION, prerelease: false, draft: false, body: 'same version', published_at: '2026-12-28T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v' + APP_VERSION, assets: [] } },
   older: { latest: { tag_name: 'v2.0.0', prerelease: false, draft: false, body: '旧版本', published_at: '2026-01-01T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v2.0.0', assets: [] } },
   prerelease: {
     latest404: true,
@@ -165,13 +175,14 @@ function shaOf(file) {
     const port = srv.address().port;
     console.log('mock server: http://127.0.0.1:' + port);
 
-    results.push(await runPhase(exe, { port, scenario: 'new', phase: 'ui_flow' }));
-    results.push(await runPhase(exe, { port, scenario: 'badsha', phase: 'bad_digest' }));
-    results.push(await runPhase(exe, { port, scenario: 'same', phase: 'latest' }));
-    results.push(await runPhase(exe, { port, scenario: 'older', phase: 'older' }));
-    results.push(await runPhase(exe, { port, scenario: 'prerelease', phase: 'prerelease' }));
-    results.push(await runPhase(exe, { port, scenario: 'fail500', phase: 'net_fail' }));
-    results.push(await runPhase(exe, { port, scenario: 'new', phase: 'startup_silent', cfg: { allowStartupCheck: true, startupDelayMs: 300 } }));
+    const push = async (promise) => { const r = await promise; results.push(r); console.log('phase ' + r.phase + ' -> ' + (r.ok ? 'PASS' : 'FAIL') + ' (' + r.ms + 'ms)'); return r; };
+    await push(runPhase(exe, { port, scenario: 'new', phase: 'ui_flow' }));
+    await push(runPhase(exe, { port, scenario: 'badsha', phase: 'bad_digest' }));
+    await push(runPhase(exe, { port, scenario: 'same', phase: 'latest' }));
+    await push(runPhase(exe, { port, scenario: 'older', phase: 'older' }));
+    await push(runPhase(exe, { port, scenario: 'prerelease', phase: 'prerelease' }));
+    await push(runPhase(exe, { port, scenario: 'fail500', phase: 'net_fail' }));
+    await push(runPhase(exe, { port, scenario: 'new', phase: 'startup_silent', cfg: { allowStartupCheck: true, startupDelayMs: 300 } }));
 
     /* 替换流程演练：临时目录里的假 exe（-NoStart，不启动新进程） */
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pvupd-replace-'));
@@ -182,7 +193,7 @@ function shaOf(file) {
     const newFile2 = path.join(work, 'new2.exe');
     fs.writeFileSync(newFile2, Buffer.concat([Buffer.from('NEW2-EXE-CONTENT'), Buffer.alloc(6144, 5)]));
     const newSha = await shaOf(newFile);
-    results.push(await runPhase(exe, { phase: 'replace', cfg: { target: target, newFile: newFile } }));
+    await push(runPhase(exe, { phase: 'replace', cfg: { target: target, newFile: newFile } }));
     /* 应用退出后等待替换脚本完成 */
     let replaced = false;
     const tEnd = Date.now() + 20000;
@@ -203,7 +214,7 @@ function shaOf(file) {
     last.ok = !!(last.ok && replaced && last.logOk);
     console.log('replace verify: replaced=' + replaced + ' oldRemoved=' + last.oldRemoved + ' mode=' + (last.report && last.report.mode) + ' logOk=' + last.logOk);
 
-    results.push(await runPhase(exe, { phase: 'replace_fail', cfg: { newFile: newFile2, badTarget: 'Q:\\pvupd-no-such-dir\\PVLOOK.exe' } }));
+    await push(runPhase(exe, { phase: 'replace_fail', cfg: { newFile: newFile2, badTarget: 'Q:\\pvupd-no-such-dir\\PVLOOK.exe' } }));
     try { fs.rmSync(work, { recursive: true, force: true }); } catch (e) { /* ignore */ }
 
     srv.close();

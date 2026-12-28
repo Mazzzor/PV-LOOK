@@ -181,7 +181,75 @@ function prepare(root, opts) {
   try { prepareAudio(root, cfg); } catch (e) { cfg.hasAudio = false; cfg.audioError = String(e && e.message || e); }
   try { prepareHevc(root, cfg); } catch (e) { cfg.hasHevc = false; cfg.hevcError = String(e && e.message || e); }
   try { prepareBench(root, cfg); } catch (e) { cfg.hasBench = false; cfg.benchError = String(e && e.message || e); }
+  try { prepareTs(root, cfg); } catch (e) { cfg.hasTs = false; cfg.tsError = String(e && e.message || e); }
   return cfg;
+}
+
+/* MPEG-TS 变体样片（用户反馈“ts 也要支持”）：AVC/H.264 + AAC(ADTS)、H.264+MP2、H.264+AC3、HEVC+AAC、
+   MPEG-2+MP2、MPEG-2+AC3(1080i)、AVCHD 的 .m2ts/.mts、起始 PTS 偏移 120s、时间戳不连续（两段拼接）、损坏 TS。
+   已存在则复用（不入库，仅 test/.data/ts）。 */
+function prepareTs(root, cfg) {
+  const ff = findFfmpeg();
+  cfg.hasTs = false;
+  if (!ff) return;
+  const D = path.join(root, 'ts');
+  fs.mkdirSync(D, { recursive: true });
+  /* 清理测试遗留的重命名文件，保证目录内容可预期 */
+  try {
+    for (const f of fs.readdirSync(D)) { if (/^\d\d-renamed\./i.test(f)) fs.rmSync(path.join(D, f), { force: true }); }
+  } catch (e) { /* ignore */ }
+  w(D, '01-photo.png', encodePNG(320, 240, gradientRow(320, 240, 0.5)));
+  const run = (args, what) => {
+    const r = cp.spawnSync(ff, ['-y', '-hide_banner', '-loglevel', 'error', '-nostdin'].concat(args), { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: 180000 });
+    if (r.status !== 0) throw new Error('fixture ts ' + what + ' failed: ' + String(r.stderr || '').slice(0, 300));
+  };
+  const mk = (file, args, what) => {
+    const f = path.join(D, file);
+    if (fs.existsSync(f) && fs.statSync(f).size > 20000) return;
+    run(args.concat([f]), what);
+  };
+  const v = (size, rate, dur) => ['-f', 'lavfi', '-i', 'testsrc2=size=' + size + ':rate=' + rate + ':duration=' + dur];
+  const a = (freq, dur) => ['-f', 'lavfi', '-i', 'sine=frequency=' + freq + ':duration=' + dur];
+  // 用户文件同规格：720x960 竖屏 H.264 High + AAC ADTS 立体声（含 -67ms 音频偏移），50s 太长这里用 12s
+  mk('02-userlike.ts', v('720x960', 25, 12).concat(a(440, 12), ['-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'aac', '-b:a', '96k']), 'userlike h264+aac');
+  mk('03-hevc.ts', v('1280x720', 25, 2).concat(a(440, 2), ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'aac', '-b:a', '96k']), 'hevc+aac');
+  mk('04-mpeg2-ac3.ts', v('1280x720', 25, 2).concat(a(440, 2), ['-c:v', 'mpeg2video', '-q:v', 8, '-g', 15, '-c:a', 'ac3', '-b:a', '192k']), 'mpeg2+ac3');
+  mk('05-h264-mp2.ts', v('1280x720', 25, 2).concat(a(440, 2), ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'mp2', '-b:a', '128k']), 'h264+mp2');
+  mk('06-h264-ac3.ts', v('1280x720', 25, 2).concat(a(440, 2), ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'ac3', '-b:a', '192k']), 'h264+ac3');
+  mk('07-avchd.m2ts', v('1280x720', 25, 2).concat(a(440, 2), ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'ac3', '-b:a', '192k', '-f', 'mpegts']), 'avchd m2ts');
+  mk('08-avchd.mts', v('1280x720', 25, 2).concat(a(440, 2), ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'aac', '-b:a', '96k', '-f', 'mpegts']), 'avchd mts');
+  mk('09-offset.ts', v('1280x720', 25, 3).concat(a(440, 3), ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'aac', '-b:a', '96k', '-output_ts_offset', '120']), 'pts offset');
+  const seg1 = path.join(D, '_seg1.ts');
+  const seg2 = path.join(D, '_seg2.ts');
+  if (!fs.existsSync(path.join(D, '10-discont.ts'))) {
+    run(v('1280x720', 25, 2).concat(a(440, 2), ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'aac', '-b:a', '96k', '-f', 'mpegts', seg1]), 'seg1');
+    run(v('1280x720', 25, 2).concat(a(880, 2), ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '25', '-c:a', 'aac', '-b:a', '96k', '-output_ts_offset', '60', '-f', 'mpegts', seg2]), 'seg2');
+    const b1 = fs.readFileSync(seg1);
+    const b2 = fs.readFileSync(seg2);
+    fs.writeFileSync(path.join(D, '10-discont.ts'), Buffer.concat([b1, b2]));
+  }
+  const broken = path.join(D, '11-broken.ts');
+  if (!fs.existsSync(broken)) {
+    const buf = Buffer.alloc(200000);
+    for (let i = 0; i < buf.length; i++) buf[i] = (i * 7 + 13) & 0xff;
+    fs.writeFileSync(broken, buf);
+  }
+  try { fs.rmSync(seg1, { force: true }); fs.rmSync(seg2, { force: true }); } catch (e) { /* ignore */ }
+  cfg.tsDir = D;
+  cfg.tsExpected = ['01-photo.png', '02-userlike.ts', '03-hevc.ts', '04-mpeg2-ac3.ts', '05-h264-mp2.ts', '06-h264-ac3.ts', '07-avchd.m2ts', '08-avchd.mts', '09-offset.ts', '10-discont.ts', '11-broken.ts'];
+  cfg.tsFiles = {
+    userlike: path.join(D, '02-userlike.ts'),
+    hevc: path.join(D, '03-hevc.ts'),
+    mpeg2ac3: path.join(D, '04-mpeg2-ac3.ts'),
+    h264mp2: path.join(D, '05-h264-mp2.ts'),
+    h264ac3: path.join(D, '06-h264-ac3.ts'),
+    m2ts: path.join(D, '07-avchd.m2ts'),
+    mts: path.join(D, '08-avchd.mts'),
+    offset: path.join(D, '09-offset.ts'),
+    discont: path.join(D, '10-discont.ts'),
+    broken: path.join(D, '11-broken.ts'),
+  };
+  cfg.hasTs = true;
 }
 
 /* 转码基准样片：与用户反馈文件同规格的 88 秒 720p30 HEVC hvc1 MP4（~80MB，仅放 test/.data/bench，不入库；已存在则复用不再重新编码） */

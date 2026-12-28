@@ -1,9 +1,23 @@
-# PV LOOK v2.3.0 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v2.3.1 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题、PotPlayer 风格布局（顶部标题/菜单栏 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条 + 状态栏）的本地图片、视频与音频查看器。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 ffmpeg 9.0.2 静态解码器（zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
+
+**v2.3.1 更新（MPEG-TS 完整支持 + 自定义右键菜单）**：
+- **`.ts / .m2ts / .mts`（MPEG-TS）真正可播**：此前 TS 的 H.264+AAC 走“流拷贝转封装”，但 TS 里的 AAC 是 **ADTS** 流，拷进 MP4 会被 mp4 muxer 直接拒绝（`Malformed AAC bitstream detected`），表现为“打不开/报错”；另外 TS 常见**起始 PTS 偏移**（实测样片 start≈1.46s，机顶盒/录屏可到 120s），转封装后播放器会当成“前面有一大段空档”，时长/进度/seek 全错。修复：
+  - 转封装加 `-bsf:a aac_adtstoasc`（TS 的 AAC 转 ASC），并保留 `-fflags +genpts+discardcorrupt`、`-avoid_negative_ts make_zero`；
+  - 探测新增 **起始 PTS 偏移**（`probe.startSeconds`），偏移 >0.05s 时用 `-output_ts_offset -<偏移>` 归一化到 0（转封装与转码两条路径都处理）；
+  - 音频为 MP2 时改为“视频流拷贝 + 音频重编码 AAC”（仍远快于整段转码）；AC3/E-AC3/DTS/HEVC/MPEG-2 视频等仍走整段转码；
+  - **转封装失败自动回退整段转码**（任务状态新增 `fallback`，UI 显示为转码）。
+  - 实测覆盖（隐藏 e2e `ts_variants`，全部播放进度前进、canvas 采样非黑、可 seek）：720×960 竖屏 H.264 High + AAC ADTS（用户文件同规格，时长归一化为 12.08s）→ 转封装；H.264+MP2 → 转封装（音频重编码）；H.264+AC3 → 转码；HEVC+AAC → 转码；MPEG-2+AC3（1080i）→ 转码；AVCHD `.m2ts`（H.264+AC3）→ 转码、`.mts`（H.264+AAC）→ 转封装；起始 PTS 偏移 120s 的 `.ts` → 转封装后时长 3.1s（不是 123s）；两段拼接的时间戳不连续 TS → 可播放非黑；损坏 TS → 明确错误提示不崩溃。
+- **右键菜单改造**：屏蔽 WebView2/Edge 默认右键菜单（不再有“复制图像链接 / 共享 / 更多”等无意义项；输入框仍保留系统编辑菜单），改为 PotPlayer 风格深色自定义菜单，画面区 / 播放列表项 / 网格项右键均可用（作用于当前项或右键命中的项）：
+  - **属性信息**：弹窗显示名称、类型（图片/视频/音频/文件夹 + 扩展名）、所在文件夹、完整路径、大小（含字节）、修改时间、只读属性；图片附像素尺寸；音频附格式/时长/码率/采样率/声道/标题/歌手/专辑/是否含封面；视频附容器格式、分辨率、时长、视频编码与帧率、音频编码/采样率/声道、码率、起始 PTS 偏移、字幕轨数量与播放方式（直连/转封装/转码）。
+  - **打开目标文件夹**：调用资源管理器定位并选中该文件（目录项则定位该目录）。
+  - 另附实用项：复制文件路径、重命名…、移到回收站。
+  - Esc / 点击别处 / 滚动 / 失焦自动关闭；隐藏 e2e `context_menu` 验证默认菜单被拦截（`defaultPrevented`）、菜单项内容、属性弹窗字段、reveal 调用、网格/列表右键、Esc 关闭。
+- 测试：Rust 单元 **50/50**（新增 MPEG-TS 起始 PTS 解析/路由、`aac_adtstoasc` 与 `output_ts_offset` 参数用例）、前端逻辑 **27/27**、隐藏窗口端到端 **27/27**（新增 `ts_variants`、`context_menu`）、`npm run test:persist` 4/4、`npm run test:update` 9/9、性能检查 12/12；release 与打包 exe 上均通过。
 
 **v2.3.0 更新（在线更新 + 贴顶缝隙修复）**：
 - **在线更新（半自动）**：
@@ -58,23 +72,23 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 **v2.0.0 更新（Tauri 2 重写）**：便携版从 117.48 MB（Electron）降到 3.63 MB、单文件免解压；功能与界面完整对齐 v1.3.0（播放列表树、长列表滚动定位修复、虚拟滚动、网格、幻灯片、重命名/回收站、快捷键、设置持久化）。v1.3.0（Electron）保留在 tag `v1.3.0` 与对应 Release 可回退。
 
-> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.3.0.exe` 直接查看界面。
+> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.3.1.exe` 直接查看界面。
 
 ---
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-2.3.0.exe`（单文件，**38,845,952 字节 = 37.05 MB**，sha256 `3b91856de6a349dcc8191f02cca6d3ac2334740a343c69a89591df347e018846`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-2.3.1.exe`（单文件，**38,858,752 字节 = 37.06 MB**，sha256 `fb8c5ee0b7e8fd25ac9068c4e4d30b5d38a063e7479ef93d788d45355c822339`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
 - **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除）。
 - **命令行传路径**（图片、视频、音频、文件夹均可）：
   ```bat
-  PVLOOK-Portable-2.3.0.exe "D:\pics\photo.png"
-  PVLOOK-Portable-2.3.0.exe "D:\videos\movie.mkv"
-  PVLOOK-Portable-2.3.0.exe "D:\music\song.flac"
-  PVLOOK-Portable-2.3.0.exe "D:\pics"
+  PVLOOK-Portable-2.3.1.exe "D:\pics\photo.png"
+  PVLOOK-Portable-2.3.1.exe "D:\videos\movie.mkv"
+  PVLOOK-Portable-2.3.1.exe "D:\music\song.flac"
+  PVLOOK-Portable-2.3.1.exe "D:\pics"
   ```
 - **重新打包**：
   ```bash
@@ -96,7 +110,7 @@ cd <project>
 npm run fetch:ffmpeg                                # 获取内嵌解码器（vendor/ffmpeg 已存在时跳过）
 cargo build --manifest-path src-tauri/Cargo.toml --release
 # 产物：src-tauri/target/release/pv-look.exe（或 $CARGO_TARGET_DIR/release/pv-look.exe）
-./dist/PVLOOK-Portable-2.3.0.exe "D:\pics\photo.png"
+./dist/PVLOOK-Portable-2.3.1.exe "D:\pics\photo.png"
 ```
 
 环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）。
@@ -109,7 +123,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
 | --- | --- |
 | 打开 | 打开图片/视频/音频 / 打开文件夹（菜单、空状态按钮、`Ctrl+O` / `Ctrl+Shift+O`）；文件/文件夹**拖进窗口**；**命令行传路径**；文件选择对话框包含图片、视频、音频过滤器 |
 | 图片格式 | jpg / jpeg / jpe / jfif / png / gif / bmp / webp / svg / avif / ico |
-| 视频格式 | **直连**：mp4 / m4v / webm / mov / ogv（h264/vp8/vp9/av1 + aac/mp3/opus/vorbis/flac）；**转封装（不重编码）**：mkv / flv / ts / m2ts / mpg / mov 等里的 h264+aac/mp3、vp8/vp9/av1+opus/vorbis；**转码**：avi（mpeg4/xvid）、flv（flv1）、wmv、hevc/h265、rmvb、3gp、vob、asf 等 → h264/aac mp4 |
+| 视频格式 | **直连**：mp4 / m4v / webm / mov / ogv（h264/vp8/vp9/av1 + aac/mp3/opus/vorbis/flac）；**MPEG-TS 家族完整支持**：ts / m2ts / mts（H.264+AAC/MP2 走转封装并自动修 ADTS→ASC 与起始 PTS 归一化，H.264+AC3、HEVC、MPEG-2 视频走转码）；**转封装（不重编码）**：mkv / flv / ts / m2ts / mpg / mov 等里的 h264+aac/mp3、vp8/vp9/av1+opus/vorbis；**转码**：avi（mpeg4/xvid）、flv（flv1）、wmv、hevc/h265、rmvb、3gp、vob、asf 等 → h264/aac mp4 |
 | 音频格式 | **直连**：mp3、flac、wav、m4a（AAC）、ogg/oga（Vorbis）、opus、weba；**转码为 MP3**（内置 ffmpeg，缓存）：aac（原始 ADTS）、wma、alac(m4a)、ape、aiff/aif、mka、amr、ac3、dts、mp2、wv、tak 等 ffmpeg 可解码格式 |
 | 混排与切换 | 图片、视频、音频在同一列表按名称/时间自然排序混排；`←/→`（图片上一张/下一张；音频/视频快退/快进 5 秒，Shift 为 30 秒）、`↑/↓`、`PgUp/PgDn` 上下切换、`Home/End`（图片首尾；播放器为开头/结尾）、点击/拖动进度条跳转；当前项高亮同步 |
 | 视频播放 | 播放/暂停（空格/点击画面/按钮）、进度条 seek + 缓冲条、时间 `mm:ss / mm:ss`、音量/静音、0.5×–2× 倍速、快退/快进、全屏（F11/双击）、置顶、播完自动下一项、续播记忆、转封装/转码百分比进度、状态栏 `视频 格式 · 编码 · 时长 · 模式` |
@@ -122,6 +136,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
 | 播放列表面板 | 标题「播放列表」+ 关闭按钮、无专辑标签页、底部「添加 / 删除 / 排序」+ 搜索框；资源管理器树形目录 + 媒体条目（目录懒加载、三角展开、黄色文件夹 / 彩色图片 / 蓝色视频 / 橙色音频图标、当前项高亮自动定位、虚拟滚动）；搜索覆盖目录/图片/视频/音频 |
 | 记忆 | 窗口大小/位置/最大化、上次目录与文件、幻灯片间隔、侧栏开关、滚轮模式、排序模式、树根目录、隐藏目录、音量/静音/倍速、字幕开关、音视频续播位置（最多 200 条） |
 | 在线更新 | 启动后台静默检查 GitHub Release（有新版本才提示：提示条 + 帮助菜单红点）；「帮助 → 检查更新…」手动检查并弹窗显示新版本号/发布时间/更新说明/附件信息；「下载更新」带进度与取消，按 SHA256（或大小）校验，校验失败不替换；「立即重启更新」自动备份旧 exe → 替换 → 启动新版；目录不可写时提示并支持打开所在文件夹/Release 页手动替换；「帮助 → 更新代理设置…」可选自动/直连/自定义代理 |
+| 右键菜单 | 画面区 / 播放列表 / 网格项右键：属性信息、打开目标文件夹、复制文件路径、重命名、移到回收站（已屏蔽 Edge 默认菜单的“复制图像链接 / 共享 / 更多”等无意义项） |
 | 其他 | 窗口置顶、在资源管理器中显示、快捷键说明（`F1`）、关于对话框、自然排序、损坏媒体错误占位、空文件夹提示、Toast、中文错误提示；无边框窗口贴屏幕顶部时自动补偿不可见边框（不再露缝隙） |
 
 ---
@@ -229,14 +244,14 @@ npm test               # 前端逻辑单元测试（node --test tests/js/core.te
 npm run test:persist   # 音量/静音跨重启持久化测试（4 个隐藏进程分阶段启动，自动退出）→ 4/4
 npm run test:update      # 在线更新自测（本地 mock GitHub API + 限速假 exe 附件，9 个隐藏进程阶段）→ 9/9
 npm run test:update:real # 真实 GitHub API 检查更新（需可访问 api.github.com，自动尝试代理）
-npm run test:rust      # Rust 单元测试（cargo test --lib）→ 42/42
+npm run test:rust      # Rust 单元测试（cargo test --lib）→ 50/50
 npm run test:e2e       # 隐藏窗口端到端自测（scripts/run-selftest.js --full）→ 24/24
 npm run test:perf      # 隐藏窗口性能基准（scripts/run-perf.js）→ 12/12 检查项
 npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5）
 ```
 
-- 端到端 24 步：`app_ready`、`open_folder`、`all_formats_load`、`navigation`、`zoom_pan_rotate`、`tree_panel`、`long_list_scroll`、`video_mixed_list`、`video_playback_controls`、`video_remux_embedded_sub`、`video_formats_transcode`、`wheel_volume_step`（滚轮音量每次 ±2%、上下限、静音恢复、HUD）、`hevc_mp4_transcode`（HEVC hvc1 mp4 / 10-bit Main10 / hev1 mov 都必须走转码、首帧经 canvas 采样非黑、进度前进/暂停/seek）、`hevc_88s_stream_bench`（88 秒 720p30 HEVC 冷转码：≤1.5s 出首帧且 streaming=true、边转边播中进度/暂停/seek/非黑帧、转完 40s 原生 seek、缓存重开 ≤800ms）、`audio_mixed_list`（图片+音频混排 11 项、点列表 mp3 直接播、ID3 标题/歌手/专辑/封面、状态栏参数）、`audio_playback_controls`（进度前进、暂停冻结、seek、倍速、音量、续播、播完自动下一首 flac）、`audio_formats_transcode`（wav/m4a/ogg/opus 直连，原始 aac/wma/alac 转码并播放、转码缓存重开、网格音频占位卡、↓ 切到图片）、`grid_view`、`slideshow`、`rename_delete`、`robustness`、`menus_dialogs`、`settings_persistence`、`cleanup`。报告写入 `docs/selftest-report.json`。
-- 测试媒体由 `scripts/fixtures.js` 用同款 ffmpeg 现场生成（几百 KB）：`test/.data/media/`（视频 9 项混排，320×180 2–8 秒）、`test/.data/hevc/`（HEVC hvc1 1280×720/30fps MP4、10-bit Main10 MP4、hev1 MOV）、`test/.data/bench/`（88 秒 720p30 HEVC hvc1 ~80MB 基准片，不入库）、`test/.data/audio/`（音频 11 项混排，mp3 6 秒含 ID3+PNG 封面 / flac / wav / aac / m4a / ogg / opus / wma / alac）。
+- 端到端 24 步：`app_ready`、`open_folder`、`all_formats_load`、`navigation`、`zoom_pan_rotate`、`tree_panel`、`long_list_scroll`、`video_mixed_list`、`video_playback_controls`、`video_remux_embedded_sub`、`video_formats_transcode`、`wheel_volume_step`（滚轮音量每次 ±2%、上下限、静音恢复、HUD）、`hevc_mp4_transcode`（HEVC hvc1 mp4 / 10-bit Main10 / hev1 mov 都必须走转码、首帧经 canvas 采样非黑、进度前进/暂停/seek）、`ts_variants`（11 项 MPEG-TS 变体：竖屏 H.264+AAC、H.264+MP2、H.264+AC3、HEVC+AAC、MPEG-2+MP2/AC3(1080i)、AVCHD .m2ts/.mts、起始 PTS 偏移 120s、时间戳不连续、损坏 TS；播放/进度/seek/非黑/时长归一化/重命名/搜索）、`context_menu`（右键自定义菜单、属性信息字段、打开目标文件夹、复制路径、Esc 关闭）、`hevc_88s_stream_bench`（88 秒 720p30 HEVC 冷转码：≤1.5s 出首帧且 streaming=true、边转边播中进度/暂停/seek/非黑帧、转完 40s 原生 seek、缓存重开 ≤800ms）、`audio_mixed_list`（图片+音频混排 11 项、点列表 mp3 直接播、ID3 标题/歌手/专辑/封面、状态栏参数）、`audio_playback_controls`（进度前进、暂停冻结、seek、倍速、音量、续播、播完自动下一首 flac）、`audio_formats_transcode`（wav/m4a/ogg/opus 直连，原始 aac/wma/alac 转码并播放、转码缓存重开、网格音频占位卡、↓ 切到图片）、`grid_view`、`slideshow`、`rename_delete`、`robustness`、`menus_dialogs`、`settings_persistence`、`cleanup`。报告写入 `docs/selftest-report.json`。
+- 测试媒体由 `scripts/fixtures.js` 用同款 ffmpeg 现场生成（几百 KB）：`test/.data/media/`（视频 9 项混排，320×180 2–8 秒）、`test/.data/hevc/`（HEVC hvc1 1280×720/30fps MP4、10-bit Main10 MP4、hev1 MOV）、`test/.data/ts/`（11 项 MPEG-TS 变体，含 720×960 竖屏 H.264+AAC、AC3/MP2、AVCHD m2ts/mts、起始 PTS 偏移、时间戳不连续、损坏）、`test/.data/bench/`（88 秒 720p30 HEVC hvc1 ~80MB 基准片，不入库）、`test/.data/audio/`（音频 11 项混排，mp3 6 秒含 ID3+PNG 封面 / flac / wav / aac / m4a / ogg / opus / wma / alac）。
 - **静默测试约定**：窗口创建为 `visible:false`，测试/基准再加 `POT_HIDE_WINDOW=1`，脚本不调用 show/focus/maximize/全屏/置顶，不移动鼠标不模拟全局键盘；冒烟用 `POT_SMOKE_EXIT_MS` 自动退出。全屏、置顶、桌面截图等会干扰用户的操作不纳入自动 e2e。
 
 ---
@@ -250,7 +265,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 │  ├─ core.js                # 纯逻辑（自然排序/缩放/虚拟窗口/排序模式/视频音频扩展名与直连判定/时间格式化/字幕解析）
 │  ├─ bridge.js              # window.potApi → Tauri invoke / 窗口 API / 本地媒体 HTTP 地址
 │  ├─ app.js                 # 主界面逻辑（图片/视频/音频/网格/树形播放列表/幻灯片/字幕/重命名/删除）
-│  ├─ selftest.js / perf.js  # 隐藏窗口 e2e 与性能基准
+│  ├─ selftest.js / perf.js  # 隐藏窗口 e2e 与性能基准（含 ts_variants / context_menu / window_top_edge_gap）
 │  ├─ persist.js / update-test.js  # 跨重启音量、在线更新的隐藏自测脚本
 ├─ src-tauri/
 │  ├─ Cargo.toml（package pv-look）/ build.rs（ffmpeg zstd 压缩内嵌）/ tauri.conf.json（productName PV LOOK、identifier com.mazzzor.pvlook）
@@ -271,7 +286,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 ├─ vendor/ffmpeg/            # 构建用 ffmpeg.exe（gitignore）
 ├─ docs/                     # perf-report.md、perf-v2.2.json、perf-v2.1.json、perf-tauri.json(v2.0.0)、startup-*.json、selftest-report.json、packaged-smoke.json
 ├─ test/                     # test/.data 测试数据（gitignore）
-├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.3.0.exe、v2.1/v2.0 exe、archive/ 旧 Electron 1.x exe
+├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.3.1.exe、v2.1/v2.0 exe、archive/ 旧 Electron 1.x exe
 ├─ package.json / LICENSE / README.md
 ```
 
@@ -282,7 +297,8 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 - **启动/体积**：exe 36.93 MB（内嵌解码器），启动比 v2.0.0 慢约 10–13%；如需更小/更快可改为按需下载或旁置 ffmpeg。
 - **首次打开非直连媒体**：需一次性解压解码器（~0.6 秒）+ 转封装/转码时间（视频 4K 长片较久，音频约 0.3–1 秒/首，界面显示进度、可切换取消、产物缓存）。
 - **音频**：m4a/wma/ogg 等不解析内嵌标签与封面（仅 mp3 ID3v2 / flac / wav）；原始 ADTS aac / wma / alac 等需转码后播放。
-- **视频**：缩略图网格中为占位卡片；ASS 只显示纯文本；内嵌图形字幕（PGS/VobSub）不支持；HEVC（hvc1/hev1，含 10-bit Main10）等 WebView2 不能直连解码的编码一律先转码为 H.264/AAC（首次 0.5–1 秒/短片段，缓存后秒开；长片转码时间随长度增长，有进度可取消）。
+- **视频**：缩略图网格中为占位卡片；ASS 只显示纯文本；内嵌图形字幕（PGS/VobSub）不支持；MPEG-TS 的时间戳不连续文件（多段拼接）时长仍按原始 PTS 计算（可播放、进度可能含空档），必要时可改用转码；
+- **右键菜单**：输入框（重命名/搜索）内仍使用系统编辑菜单以便剪切/粘贴；HEVC（hvc1/hev1，含 10-bit Main10）等 WebView2 不能直连解码的编码一律先转码为 H.264/AAC（首次 0.5–1 秒/短片段，缓存后秒开；长片转码时间随长度增长，有进度可取消）。
 - **直连失败回退**：扩展名判断为直连但实际编码不受支持（如 mp4 内 HEVC、m4a 内 ALAC）时自动回退 ffmpeg 探测并转码/转音频。
 - **其他**：未实现二次启动单实例转发；拖入文件、全屏、置顶未纳入静默自动化；exe 未签名（SmartScreen 可能提示未知发布者）；依赖系统 WebView2 Runtime；>260 字符超长路径回收站删除受系统 API 限制可能失败并提示。
 - **在线更新**：需要能访问 `api.github.com` 与 `github.com`（直连不通时在「更新代理设置」里填 `socks5h://127.0.0.1:10808` 等）；依赖系统自带 `curl.exe`（Windows 10 1803+ / Windows 11 自带）；替换发生在程序所在目录，若该目录需要管理员权限（如 Program Files）会提示手动替换；更新提示只在有新版时出现，检查失败静默不打扰。

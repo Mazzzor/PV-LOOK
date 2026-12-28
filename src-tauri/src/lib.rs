@@ -546,8 +546,8 @@ fn video_probe(path: String) -> Value {
 }
 
 #[tauri::command]
-fn video_prepare(path: String, mode: String, video_codec: String, audio_codec: Option<String>, duration_ms: u64) -> Value {
-    video::prepare(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms)
+fn video_prepare(path: String, mode: String, video_codec: String, audio_codec: Option<String>, duration_ms: u64, start_seconds: Option<f64>) -> Value {
+    video::prepare(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms, start_seconds.unwrap_or(0.0))
 }
 
 #[tauri::command]
@@ -673,6 +673,53 @@ fn audio_meta(path: String) -> Value {
 }
 
 #[tauri::command]
+fn file_info(path: String) -> Value {
+    let lp = fs_ops::long_path(&path);
+    let p = std::path::Path::new(&lp);
+    let md = match std::fs::metadata(p) {
+        Ok(m) => m,
+        Err(_) => return json!({ "ok": false, "error": "文件不存在或已被移动" }),
+    };
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = natural::ext_of(&name);
+    let kind = if md.is_dir() {
+        "folder"
+    } else if natural::is_image_file(&name) {
+        "image"
+    } else if natural::is_video_file(&name) {
+        "video"
+    } else if natural::is_audio_file(&name) {
+        "audio"
+    } else {
+        "other"
+    };
+    let mtime = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0);
+    let mut out = json!({
+        "ok": true,
+        "name": name,
+        "path": path,
+        "ext": ext,
+        "kind": kind,
+        "size": md.len(),
+        "mtimeMs": mtime,
+        "isDir": md.is_dir(),
+        "readonly": md.permissions().readonly(),
+    });
+    if kind == "image" {
+        if let Some(s) = image_meta::probe_file(&path) {
+            out["width"] = json!(s.width);
+            out["height"] = json!(s.height);
+        }
+    }
+    out
+}
+
+#[tauri::command]
 fn media_codecs(path: String) -> Value {
     codec_sniff::sniff(&path)
 }
@@ -772,6 +819,7 @@ pub fn run() {
             subtitle_extract,
             audio_meta,
             media_codecs,
+            file_info,
             persist_write,
             persist_fail,
             update_test_write,

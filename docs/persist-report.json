@@ -1,6 +1,6 @@
 {
-  "time": "2026-12-28T13:29:07.079Z",
-  "exe": "<project>\\dist\\PVLOOK-Portable-2.3.0.exe",
+  "time": "2026-12-28T15:04:45.991Z",
+  "exe": "F:\\AI\\Cindy\\PV\\dist\\PVLOOK-Portable-2.3.1.exe",
   "ok": true,
   "total": 4,
   "passed": 4,
@@ -8,7 +8,7 @@
     {
       "phase": 1,
       "ok": true,
-      "ms": 993,
+      "ms": 1996,
       "exitCode": 0,
       "checks": [
         "default_100_unmuted",
@@ -19,7 +19,7 @@
     {
       "phase": 2,
       "ok": true,
-      "ms": 1106,
+      "ms": 1667,
       "exitCode": 0,
       "checks": [
         "restored_37_state",
@@ -31,7 +31,7 @@
     {
       "phase": 3,
       "ok": true,
-      "ms": 1118,
+      "ms": 1450,
       "exitCode": 0,
       "checks": [
         "restored_muted_state",
@@ -44,7 +44,7 @@
     {
       "phase": 4,
       "ok": true,
-      "ms": 1121,
+      "ms": 1452,
       "exitCode": 0,
       "checks": [
         "restored_zero_state",

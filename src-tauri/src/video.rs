@@ -109,6 +109,8 @@ pub struct ProbeInfo {
     pub channels: u32,
     pub sample_rate: u32,
     pub bitrate_kbps: u32,
+    /// 容器起始时间戳偏移（MPEG-TS 常见 start≈1.4s，录屏/机顶盒可能偏移上百秒）
+    pub start_seconds: f64,
     pub media: String,
     pub subs: Vec<SubStream>,
     pub mode: String,
@@ -133,6 +135,16 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
         }
         if line.starts_with("Duration:") {
             let rest = line.trim_start_matches("Duration:").trim();
+            if let Some(sp) = rest.find("start:") {
+                let st = rest[sp + "start:".len()..].trim();
+                if let Some(tok) = st.split(',').next() {
+                    if let Ok(x) = tok.trim().parse::<f64>() {
+                        if x.is_finite() && x > 0.0 {
+                            info.start_seconds = x;
+                        }
+                    }
+                }
+            }
             if let Some(bp) = rest.find("bitrate:") {
                 let bt = rest[bp + "bitrate:".len()..].trim();
                 if let Some(tokb) = bt.split_whitespace().next() {
@@ -358,7 +370,8 @@ pub fn decide_mode2(ext: &str, media: &str, video_codec: &str, audio_codec: &str
     if matches!(ext.as_str(), "mp4" | "m4v" | "webm" | "mov" | "ogv") && native_v && native_a {
         return "direct";
     }
-    if vc == "h264" && matches!(ac.as_str(), "aac" | "mp3" | "") {
+    // h264 视频可流拷贝进 MP4；音频 aac/mp3 直接 copy，mp2 需重编码为 aac（仍远快于整段转码）
+    if vc == "h264" && matches!(ac.as_str(), "aac" | "mp3" | "mp2" | "") {
         return "remux";
     }
     if matches!(vc.as_str(), "vp8" | "vp9" | "av1") && matches!(ac.as_str(), "opus" | "vorbis" | "") {
@@ -423,6 +436,8 @@ struct Job {
     /// 首个可播放分片已落盘（可立即交给 <video> 开播）
     stream_ready: AtomicBool,
     out_time_us: AtomicU64,
+    /// 转封装失败后自动回退整段转码
+    fallback: AtomicBool,
 }
 
 static JOBS: OnceLock<Mutex<HashMap<u32, Arc<Job>>>> = OnceLock::new();
@@ -543,19 +558,26 @@ fn encoder_candidates(exe: &Path) -> Vec<&'static str> {
 /// - 音频：源为 AAC/MP3 时直接 `-c:a copy`（不重编码）；其它源转 AAC 160k
 /// - 流式：`-movflags frag_keyframe+empty_moov+default_base_moof`（分片 MP4，首片段可播）
 fn transcode_args(enc: &str, input: &str, out_part: &Path, audio_copy: bool, streaming: bool) -> Vec<String> {
-    transcode_args_seek(enc, input, out_part, audio_copy, streaming, 0)
+    transcode_args_full(enc, input, out_part, audio_copy, streaming, 0, 0.0, "", false)
 }
 
-/// 带起点偏移（秒）的转码参数：`-ss` 放在 -i 之前（输入端快速定位，精确解码丢弃到目标帧）
-fn transcode_args_seek(enc: &str, input: &str, out_part: &Path, audio_copy: bool, streaming: bool, seek_ms: u64) -> Vec<String> {
+/// 转码参数：`-ss` 放在 -i 之前（输入端快速定位）；`start_seconds` 用于归一化 MPEG-TS 的起始 PTS 偏移；
+/// TS 里的 AAC 为 ADTS，拷贝进 MP4 需 `aac_adtstoasc`，mp2/ac3 等重编码为 AAC。
+#[allow(clippy::too_many_arguments)]
+fn transcode_args_full(enc: &str, input: &str, out_part: &Path, audio_copy: bool, streaming: bool, seek_ms: u64, start_seconds: f64, audio_codec: &str, input_is_ts: bool) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-y".into(), "-hide_banner".into(), "-nostdin".into(), "-loglevel".into(), "error".into(), "-nostats".into(),
         "-stats_period".into(), "0.2".into(),
+        "-fflags".into(), "+genpts+discardcorrupt".into(),
         "-progress".into(), "pipe:1".into(),
     ];
     if seek_ms > 0 {
         a.push("-ss".into());
         a.push(format!("{:.3}", seek_ms as f64 / 1000.0));
+    }
+    if start_seconds > 0.05 {
+        a.push("-output_ts_offset".into());
+        a.push(format!("-{:.3}", start_seconds));
     }
     a.push("-i".into());
     a.push(input.into());
@@ -572,8 +594,12 @@ fn transcode_args_seek(enc: &str, input: &str, out_part: &Path, audio_copy: bool
         _ => push_all(&mut a, &["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-bf", "0", "-pix_fmt", "yuv420p", "-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-threads", "0"]),
     }
     push_all(&mut a, &["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]);
-    if audio_copy {
+    let ac = audio_codec.to_lowercase();
+    if audio_copy && (ac == "aac" || ac == "mp3") {
         push_all(&mut a, &["-c:a", "copy"]);
+        if input_is_ts && ac == "aac" {
+            push_all(&mut a, &["-bsf:a", "aac_adtstoasc"]);
+        }
     } else {
         push_all(&mut a, &["-c:a", "aac", "-b:a", "160k", "-ac", "2"]);
     }
@@ -582,28 +608,52 @@ fn transcode_args_seek(enc: &str, input: &str, out_part: &Path, audio_copy: bool
     } else {
         push_all(&mut a, &["-movflags", "+faststart"]);
     }
-    push_all(&mut a, &["-dn", "-sn", "-map_metadata", "-1"]);
+    push_all(&mut a, &["-avoid_negative_ts", "make_zero", "-dn", "-sn", "-map_metadata", "-1"]);
     a.push(out_part.to_string_lossy().to_string());
     a
 }
 
 fn remux_args(input: &str, out_part: &Path, ext: &str, streaming: bool) -> Vec<String> {
-    remux_args_seek(input, out_part, ext, streaming, 0)
+    remux_args_ex(input, out_part, ext, streaming, 0, 0.0, "", false)
 }
 
-fn remux_args_seek(input: &str, out_part: &Path, ext: &str, streaming: bool, seek_ms: u64) -> Vec<String> {
+/// 转封装参数（视频一律 -c copy）：
+/// - `start_seconds`：MPEG-TS 常见起始 PTS 偏移；>0.05s 时用 `-output_ts_offset -S` 归零，避免播放器出现
+///   “前面几十秒空档”（时长/进度/seek 全错）；并加 `-avoid_negative_ts make_zero`
+/// - `input_is_ts`：TS 里 AAC 是 ADTS 流，拷进 MP4 必须 `-bsf:a aac_adtstoasc`，否则 mp4 muxer 直接报
+///   “Malformed AAC bitstream detected” 导致转封装失败
+/// - `audio_codec`：mp2 等浏览器不友好编码改为重编码 AAC（视频仍然 copy，速度远快于整段转码）
+#[allow(clippy::too_many_arguments)]
+fn remux_args_ex(input: &str, out_part: &Path, ext: &str, streaming: bool, seek_ms: u64, start_seconds: f64, audio_codec: &str, input_is_ts: bool) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-y".into(), "-hide_banner".into(), "-nostdin".into(), "-loglevel".into(), "error".into(), "-nostats".into(),
         "-stats_period".into(), "0.2".into(),
+        "-fflags".into(), "+genpts+discardcorrupt".into(),
         "-progress".into(), "pipe:1".into(),
     ];
     if seek_ms > 0 {
         a.push("-ss".into());
         a.push(format!("{:.3}", seek_ms as f64 / 1000.0));
     }
+    if start_seconds > 0.05 {
+        a.push("-output_ts_offset".into());
+        a.push(format!("-{:.3}", start_seconds));
+    }
     a.push("-i".into());
     a.push(input.into());
     a.extend(["-map".to_string(), "0:v:0".into(), "-map".into(), "0:a:0?".into(), "-c".into(), "copy".into()]);
+    let ac = audio_codec.to_lowercase();
+    if ac == "aac" {
+        if input_is_ts {
+            a.extend(["-bsf:a".into(), "aac_adtstoasc".into()]);
+        }
+    } else if ac == "mp2" || ac == "mp3" {
+        if ac == "mp2" {
+            a.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "160k".into(), "-ac".into(), "2".into()]);
+        }
+    } else if !ac.is_empty() && ac != "opus" && ac != "vorbis" && ac != "flac" {
+        a.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "160k".into(), "-ac".into(), "2".into()]);
+    }
     if ext == "webm" {
         a.push("-f".into());
         a.push("webm".into());
@@ -614,14 +664,15 @@ fn remux_args_seek(input: &str, out_part: &Path, ext: &str, streaming: bool, see
         a.push("-movflags".into());
         a.push("+faststart".into());
     }
-    for x in ["-dn", "-sn", "-map_metadata", "-1"] {
+    for x in ["-avoid_negative_ts", "make_zero", "-dn", "-sn", "-map_metadata", "-1"] {
         a.push(x.into());
     }
     a.push(out_part.to_string_lossy().to_string());
     a
 }
 
-fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, duration_ms: u64, streaming: bool, audio_copy: bool, seek_ms: u64) -> u32 {
+#[allow(clippy::too_many_arguments)]
+fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, duration_ms: u64, streaming: bool, audio_copy: bool, seek_ms: u64, start_seconds: f64, audio_codec: String, input_is_ts: bool) -> u32 {
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
     let job = Arc::new(Job {
         id,
@@ -633,6 +684,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         streaming: AtomicBool::new(streaming),
         stream_ready: AtomicBool::new(false),
         out_time_us: AtomicU64::new(0),
+        fallback: AtomicBool::new(false),
     });
     jobs().lock().unwrap().insert(id, job.clone());
     let job2 = job.clone();
@@ -741,9 +793,35 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 last_err = e;
             }
         } else if mode == "remux" {
-            let args = remux_args_seek(&lp, &part, &out_ext, streaming, seek_ms);
+            let args = remux_args_ex(&lp, &part, &out_ext, streaming, seek_ms, start_seconds, &audio_codec, input_is_ts);
             if let Err(e) = run_one(args, &job2) {
+                /* 转封装失败（TS 时间戳不连续 / 音频无法拷贝 / 起始 PTS 异常等）→ 自动回退整段转码 */
                 last_err = e;
+                let _ = std::fs::remove_file(&part);
+                job2.out_time_us.store(0, Ordering::SeqCst);
+                {
+                    let mut st = job2.state.lock().unwrap();
+                    st.progress = 0.0;
+                }
+                job2.fallback.store(true, Ordering::SeqCst);
+                for enc in encoder_candidates(&exe) {
+                    if job2.cancelled.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let args2 = transcode_args_full(enc, &lp, &part, audio_copy, streaming, seek_ms, start_seconds, &audio_codec, input_is_ts);
+                    match run_one(args2, &job2) {
+                        Ok(()) => {
+                            last_err.clear();
+                            break;
+                        }
+                        Err(e2) => {
+                            last_err = format!("[{}] {}", enc, e2);
+                            if enc == "libx264" {
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         } else {
             let candidates = encoder_candidates(&exe);
@@ -757,7 +835,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                     let _ = std::fs::remove_file(&part);
                 }
                 job2.out_time_us.store(0, Ordering::SeqCst);
-                let args = transcode_args_seek(enc, &lp, &part, audio_copy, streaming, seek_ms);
+                let args = transcode_args_full(enc, &lp, &part, audio_copy, streaming, seek_ms, start_seconds, &audio_codec, input_is_ts);
                 match run_one(args, &job2) {
                     Ok(()) => {
                         last_err.clear();
@@ -820,7 +898,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
 }
 
 /// 准备可播放文件：命中缓存直接返回；否则启动后台转封装/转码任务（视频支持边转边播）
-pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, duration_ms: u64) -> Value {
+pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, duration_ms: u64, start_seconds: f64) -> Value {
     let lp = crate::fs_ops::long_path(path);
     let md = match std::fs::metadata(&lp) {
         Ok(m) => m,
@@ -847,8 +925,9 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, dur
         }
     }
     let audio_copy = matches!(audio_codec.to_lowercase().as_str(), "aac" | "mp3");
+    let input_is_ts = matches!(crate::natural::ext_of(path).as_str(), "ts" | "m2ts" | "mts");
     cleanup_seek_temps();
-    let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), duration_ms, streaming, audio_copy, 0);
+    let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), duration_ms, streaming, audio_copy, 0, if input_is_ts { start_seconds.max(0.0) } else { 0.0 }, audio_codec.to_string(), input_is_ts);
     json!({ "ok": true, "cached": false, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": streaming })
 }
 
@@ -872,8 +951,10 @@ pub fn prepare_seek(path: &str, mode: &str, video_codec: &str, audio_codec: &str
     let seq = NEXT_SEEK.fetch_add(1, Ordering::SeqCst);
     let out_path = dir.join(format!("seek-{}-{}.{}", std::process::id(), seq, out_ext));
     let audio_copy = matches!(audio_codec.to_lowercase().as_str(), "aac" | "mp3");
+    let input_is_ts = matches!(crate::natural::ext_of(path).as_str(), "ts" | "m2ts" | "mts");
     let remaining = duration_ms.saturating_sub(start_ms).max(1000);
-    let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), remaining, true, audio_copy, start_ms);
+    // 带 -ss 的输入定位会把输出时间戳归零，无需再叠加 output_ts_offset
+    let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), remaining, true, audio_copy, start_ms, 0.0, audio_codec.to_string(), input_is_ts);
     json!({ "ok": true, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": true })
 }
 
@@ -925,6 +1006,7 @@ pub fn job_status(id: u32) -> Value {
                 "streaming": job.streaming.load(Ordering::SeqCst),
                 "streamReady": job.stream_ready.load(Ordering::SeqCst),
                 "outTimeMs": job.out_time_us.load(Ordering::SeqCst) / 1000,
+                "fallback": job.fallback.load(Ordering::SeqCst),
                 "error": st.error,
             })
         }
@@ -1155,8 +1237,8 @@ mod tests {
     #[test]
     fn transcode_args_streaming_and_audio_policy() {
         let out = Path::new("out.mp4");
-        let nv = transcode_args("h264_nvenc", "in.mp4", out, true, true);
-        let s = nv.join(" ");
+        let nv = transcode_args_full("h264_nvenc", "in.mp4", out, true, true, 0, 0.0, "aac", false).join(" ");
+        let s = nv;
         assert!(s.contains("-preset p1"), "{}", s);
         assert!(s.contains("-tune ll"), "{}", s);
         assert!(s.contains("-rc vbr"), "{}", s);
@@ -1170,8 +1252,12 @@ mod tests {
         assert!(x.contains("-crf 23"), "{}", x);
         assert!(x.contains("-bf 0"), "{}", x);
         assert!(x.contains("-c:a aac"), "{}", x);
-        let old = transcode_args("h264_nvenc", "in.mp4", out, true, false).join(" ");
+        let old = transcode_args_full("h264_nvenc", "in.mp4", out, true, false, 0, 0.0, "mp3", false).join(" ");
         assert!(old.contains("+faststart"), "{}", old);
+        assert!(old.contains("-c:a copy"), "{}", old);
+        // 未知/空音频编码一律重编码 AAC
+        let unknown = transcode_args_full("libx264", "in.mp4", out, true, true, 0, 0.0, "", false).join(" ");
+        assert!(unknown.contains("-c:a aac"), "{}", unknown);
         // 流式登记表
         let p = Path::new("Z:\\tmp-test-stream\\a.mp4");
         assert!(!is_streaming_path(&p.to_string_lossy()));
@@ -1180,6 +1266,50 @@ mod tests {
         assert!(is_streaming_path("z:/TMP-TEST-STREAM/a.mp4"));
         remove_streaming(p);
         assert!(!is_streaming_path(&p.to_string_lossy()));
+    }
+
+    #[test]
+    fn parses_ts_start_offset_and_routes() {
+        let ts = "Input #0, mpegts, from 'D:\\tv\\rec.ts':\n  Duration: 00:00:50.67, start: 1.456778, bitrate: 787 kb/s\n  Stream #0:0[0x100]: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p(progressive), 720x960 [SAR 1:1 DAR 3:4], 25 fps, 25 tbr, 90k tbn\n  Stream #0:1[0x101]: Audio: aac (LC) ([15][0][0][0] / 0x000F), 44100 Hz, stereo, fltp, 43 kb/s, start 1.456778\n";
+        let p = parse_probe_stderr(ts);
+        assert!(p.ok, "{:?}", p);
+        assert_eq!(p.media, "video");
+        assert_eq!(p.video_codec, "h264");
+        assert_eq!((p.width, p.height), (720, 960));
+        assert_eq!(p.audio_codec, "aac");
+        assert_eq!(p.channels, 2);
+        assert_eq!(p.duration_ms, 50670);
+        assert!((p.start_seconds - 1.456778).abs() < 1e-6, "{}", p.start_seconds);
+        assert_eq!(decide_mode2("ts", &p.media, &p.video_codec, &p.audio_codec), "remux");
+        assert_eq!(decide_mode2("ts", "video", "h264", "mp2"), "remux");
+        assert_eq!(decide_mode2("ts", "video", "h264", "ac3"), "transcode");
+        assert_eq!(decide_mode2("ts", "video", "hevc", "aac"), "transcode");
+        assert_eq!(decide_mode2("m2ts", "video", "mpeg2video", "mp2"), "transcode");
+    }
+
+    #[test]
+    fn remux_args_fix_adts_and_normalize_start() {
+        let out = Path::new("o.mp4");
+        let a = remux_args_ex("in.ts", out, "mp4", true, 0, 1.456778, "aac", true).join(" ");
+        assert!(a.contains("-bsf:a aac_adtstoasc"), "{}", a);
+        assert!(a.contains("-output_ts_offset -1.457"), "{}", a);
+        assert!(a.contains("-avoid_negative_ts make_zero"), "{}", a);
+        assert!(a.contains("-fflags +genpts+discardcorrupt"), "{}", a);
+        assert!(a.contains("-c copy"), "{}", a);
+        assert!(a.contains("frag_keyframe+empty_moov+default_base_moof"), "{}", a);
+        let b = remux_args_ex("in.ts", out, "mp4", true, 0, 1.4, "mp2", true);
+        let bs = b.join(" ");
+        assert!(bs.contains("-c:a aac"), "{}", bs);
+        assert!(!bs.contains("aac_adtstoasc"), "{}", bs);
+        let c = remux_args_ex("in.mp4", out, "mp4", true, 0, 0.02, "aac", false).join(" ");
+        assert!(!c.contains("-output_ts_offset"), "{}", c);
+        assert!(!c.contains("aac_adtstoasc"), "{}", c);
+        let d = transcode_args_full("libx264", "in.ts", out, true, true, 0, 1.5, "aac", true).join(" ");
+        assert!(d.contains("aac_adtstoasc"), "{}", d);
+        assert!(d.contains("-output_ts_offset -1.500"), "{}", d);
+        let e = transcode_args_full("libx264", "in.ts", out, true, true, 0, 0.0, "ac3", true).join(" ");
+        assert!(e.contains("-c:a aac"), "{}", e);
+        assert!(!e.contains("aac_adtstoasc"), "{}", e);
     }
 
     #[test]

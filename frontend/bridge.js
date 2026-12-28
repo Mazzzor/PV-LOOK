@@ -215,8 +215,8 @@
       return u;
     },
     videoProbe: function (p) { return invoke('video_probe', { path: String(p) }); },
-    videoPrepare: function (p, mode, codec, audioCodec, durationMs) {
-      return invoke('video_prepare', { path: String(p), mode: String(mode || 'remux'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0) });
+    videoPrepare: function (p, mode, codec, audioCodec, durationMs, startSeconds) {
+      return invoke('video_prepare', { path: String(p), mode: String(mode || 'remux'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0), startSeconds: Number(startSeconds) || 0 });
     },
     videoPrepareSeek: function (p, mode, codec, audioCodec, durationMs, startMs) {
       return invoke('video_prepare_seek', { path: String(p), mode: String(mode || 'transcode'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0), startMs: Math.round(Number(startMs) || 0) });
@@ -245,6 +245,7 @@
     subtitleExtract: function (p, index) { return invoke('subtitle_extract', { path: String(p), index: Number(index) }); },
     audioMeta: function (p) { return invoke('audio_meta', { path: String(p) }); },
     mediaCodecs: function (p) { return invoke('media_codecs', { path: String(p) }); },
+    fileInfo: function (p) { return invoke('file_info', { path: String(p) }); },
 
     onOpenPaths: function (cb) {
       openPathListeners.push(cb);

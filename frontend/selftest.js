@@ -713,6 +713,108 @@
       } finally { await videoCleanup(); }
     });
 
+    await step('ts_variants', async () => {
+      if (!cfg.hasTs) return { skipped: true, reason: cfg.tsError || 'no ffmpeg' };
+      try {
+        await pot().openFolder(cfg.tsDir);
+        await waitImage();
+        let s = await snap();
+        assert(s.count === 11, 'ts dir count ' + s.count);
+        await sleep(150);
+        const videoIcons = document.querySelectorAll('#playlist .pl-icon.video').length;
+        assert(videoIcons >= 5, 'ts icons in tree ' + videoIcons);
+        const detail = {};
+        const play = async (idx, expectMode, name, maxDur, minDur) => {
+          pot().loadImage(idx);
+          const v = await pot().waitVideo(60000);
+          assert(v.ok, name + ' ready ' + JSON.stringify(v));
+          let x = await snap();
+          assert(x.name === name, name + ' name ' + x.name);
+          assert(x.videoWidth > 0 && x.videoHeight > 0, name + ' dims ' + x.videoWidth + 'x' + x.videoHeight);
+          if (expectMode) assert(x.videoMode === expectMode, name + ' mode ' + x.videoMode);
+          if (maxDur) assert(x.videoDuration <= maxDur, name + ' duration too long ' + x.videoDuration);
+          if (minDur) assert(x.videoDuration >= minDur, name + ' duration too short ' + x.videoDuration);
+          if (!x.videoMuted) pot().toggleMute();
+          x = await snap();
+          if (x.videoPaused) pot().togglePlay();
+          await waitUntil(async () => (await snap()).videoCurrentTime > 0.5, 12000, name + ' progress');
+          let f = null;
+          for (let k = 0; k < 20; k++) {
+            f = window.__pot.videoFrameStats();
+            if (f && !f.error && f.avgLuma > 8 && f.nonBlackRatio > 0.2) break;
+            await sleep(120);
+          }
+          assert(f && !f.error && f.avgLuma > 8 && f.nonBlackRatio > 0.2, name + ' not black ' + JSON.stringify(f));
+          detail[name] = { mode: x.videoMode, w: x.videoWidth, h: x.videoHeight, dur: x.videoDuration, luma: f.avgLuma };
+          x = await snap();
+          if (!x.videoPaused) pot().togglePlay();
+          await sleep(120);
+          return x;
+        };
+        /* 用户文件同规格：720x960 竖屏 H.264 High + AAC(ADTS)，时长应≈12s（起始 PTS 偏移已归一化） */
+        await play(1, null, '02-userlike.ts', 14, 10);
+        let s2 = await snap();
+        assert(Math.abs(s2.videoDuration - 12) <= 1.5, 'userlike duration ' + s2.videoDuration);
+        pot().videoSeek(5.0);
+        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 5.0) < 0.9; }, 9000, 'userlike seek 5s');
+        s2 = await snap();
+        detail.userlikeSeek = s2.videoCurrentTime;
+        /* HEVC TS → 转码 */
+        await play(2, 'transcode', '03-hevc.ts', 5, 1.5);
+        /* MPEG-2 + AC3 → 转码 */
+        await play(3, 'transcode', '04-mpeg2-ac3.ts', 5, 1.5);
+        /* H.264 + MP2 → 流拷贝视频 + 音频重编码 */
+        await play(4, null, '05-h264-mp2.ts', 5, 1.5);
+        /* H.264 + AC3 → 转码 */
+        await play(5, 'transcode', '06-h264-ac3.ts', 5, 1.5);
+        /* AVCHD .m2ts / .mts */
+        await play(6, null, '07-avchd.m2ts', 5, 1.5);
+        await play(7, null, '08-avchd.mts', 5, 1.5);
+        /* 起始 PTS 偏移 120s：时长应≈3s 而不是 123s */
+        await play(8, null, '09-offset.ts', 6, 2);
+        const so = await snap();
+        assert(so.videoDuration <= 6, 'offset ts duration must be normalized, got ' + so.videoDuration);
+        detail.offsetDuration = so.videoDuration;
+        /* 时间戳不连续（两段拼接）TS：可播放且画面非黑 */
+        await play(9, null, '10-discont.ts', 70, 1.5);
+        /* 损坏 TS：给出错误提示且不崩溃 */
+        pot().loadImage(10);
+        const vb = await pot().waitVideo(30000);
+        assert(vb.ok === false, 'broken ts should fail: ' + JSON.stringify(vb));
+        const sb = await snap();
+        assert(!!sb.videoError, 'broken ts error message missing');
+        detail.broken = sb.videoError;
+        /* 重命名 / 搜索 对 .ts 生效 */
+        pot().loadImage(1);
+        await pot().waitVideo(30000);
+        /* 通过重命名弹窗改 .ts 文件名（走 UI 路径，状态会同步刷新） */
+        pot().cmd('rename');
+        await waitUntil(async () => (await snap()).modalVisible === true, 4000, 'rename modal');
+        window.__pot.setRenameValue('02-renamed.ts');
+        window.__pot.clickModalButton('rename-ok');
+        await waitUntil(async () => (await snap()).name === '02-renamed.ts', 8000, 'ts renamed');
+        let s3 = await snap();
+        assert(s3.name === '02-renamed.ts', 'renamed name ' + s3.name);
+        assert(s3.videoActive === true || s3.imageState !== 'error', 'ts still playable after rename ' + s3.imageState);
+        pot().cmd('rename');
+        await waitUntil(async () => (await snap()).modalVisible === true, 4000, 'rename modal 2');
+        window.__pot.setRenameValue('02-userlike.ts');
+        window.__pot.clickModalButton('rename-ok');
+        await waitUntil(async () => (await snap()).name === '02-userlike.ts', 8000, 'ts renamed back');
+        pot().treeSetSearch('hevc');
+        await sleep(300);
+        s3 = await snap();
+        assert(s3.searchQuery === 'hevc' && s3.treeRowCount >= 2, 'ts search rows ' + s3.treeRowCount);
+        pot().treeSetSearch('');
+        await sleep(220);
+        pot().loadImage(0);
+        await waitImage();
+        s3 = await snap();
+        assert(!s3.videoActive && s3.name === '01-photo.png', 'back to image');
+        return detail;
+      } finally { await videoCleanup(); }
+    });
+
     async function audioCleanup() {
       try {
         const st = await snap();
@@ -1093,6 +1195,72 @@
       assert(Math.abs(q.outerY - (q.monitorTop + 160)) <= 1, 'far position kept ' + JSON.stringify({ outerY: q.outerY, want: q.monitorTop + 160 }));
       assert(q.visibleTopGap >= 100, 'far position untouched ' + JSON.stringify({ vgap: q.visibleTopGap, outerY: q.outerY }));
       return { borderPx: p.borderPx, vgapAfterSnap: p.visibleTopGap, vgapFar: q.visibleTopGap };
+    });
+
+    await step('context_menu', async () => {
+      if (!window.__pot.ctxAt) return { skipped: true };
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      const r = window.__pot.ctxAt('stage', 40, 40);
+      assert(r && r.defaultPrevented === true, 'contextmenu default prevented ' + JSON.stringify(r));
+      await sleep(80);
+      assert(window.__pot.ctxVisible() === true, 'custom ctx menu visible');
+      const items = window.__pot.ctxItems();
+      assert(items.indexOf('属性信息') !== -1, 'ctx has 属性信息 ' + JSON.stringify(items));
+      assert(items.indexOf('打开目标文件夹') !== -1, 'ctx has 打开目标文件夹 ' + JSON.stringify(items));
+      assert(items.every((x) => x !== '复制图像链接' && x !== '共享' && x !== '打印...' && x !== '发送链接'), 'no Edge default items ' + JSON.stringify(items));
+      /* 属性信息弹窗内容 */
+      window.__pot.ctxClick('属性信息');
+      await waitUntil(async () => { const x = await snap(); return x.modalVisible === true && x.modalTitle.indexOf('属性信息') === 0; }, 5000, 'props modal');
+      let s = await snap();
+      assert(s.modalText.indexOf('01-日落山景.png') !== -1, 'props name: ' + s.modalText.slice(0, 200));
+      assert(s.modalText.indexOf('1280 × 720') !== -1, 'props dims: ' + s.modalText.slice(0, 240));
+      assert(s.modalText.indexOf('图片') !== -1, 'props kind: ' + s.modalText.slice(0, 120));
+      assert(s.modalText.indexOf('字节') !== -1, 'props size: ' + s.modalText.slice(0, 200));
+      window.__pot.clickModalButton('props-close');
+      await waitUntil(async () => (await snap()).modalVisible === false, 4000, 'props closed');
+      /* 打开目标文件夹 → 调用 reveal */
+      const path0 = (await snap()).path;
+      window.__pot.ctxAt('stage', 40, 40);
+      await sleep(60);
+      window.__pot.ctxClick('打开目标文件夹');
+      await sleep(260);
+      assert(window.__pot.lastRevealPath() === path0, 'reveal invoked: ' + window.__pot.lastRevealPath());
+      /* 列表项（视频行）右键 */
+      await pot().openFolder(cfg.mediaDir);
+      await waitImage();
+      await sleep(150);
+      const r3 = window.__pot.ctxAt('playlistVideo', 30, 6);
+      assert(r3 && r3.defaultPrevented === true, 'playlist ctx prevented ' + JSON.stringify(r3));
+      await sleep(80);
+      const items3 = window.__pot.ctxItems();
+      assert(items3.indexOf('属性信息') !== -1 && items3.indexOf('打开目标文件夹') !== -1, 'playlist ctx items ' + JSON.stringify(items3));
+      window.__pot.ctxClick('属性信息');
+      await waitUntil(async () => (await snap()).modalVisible === true, 6000, 'video props modal');
+      s = await snap();
+      assert(s.modalText.indexOf('视频') !== -1, 'video props kind: ' + s.modalText.slice(0, 200));
+      window.__pot.clickModalButton('props-close');
+      await waitUntil(async () => (await snap()).modalVisible === false, 4000, 'video props closed');
+      /* 网格项右键 + 复制路径 */
+      pot().cmd('toggleGrid');
+      await sleep(320);
+      const r4 = window.__pot.ctxAt('grid', 40, 40);
+      assert(r4 && r4.defaultPrevented === true, 'grid ctx prevented');
+      await sleep(80);
+      assert(window.__pot.ctxItems().indexOf('复制文件路径') !== -1, 'grid ctx items ' + JSON.stringify(window.__pot.ctxItems()));
+      window.__pot.ctxClick('复制文件路径');
+      await sleep(200);
+      assert(!!window.__pot.lastCopyPath(), 'copy path recorded');
+      pot().cmd('toggleGrid');
+      await sleep(220);
+      /* Esc 关闭右键菜单 */
+      window.__pot.ctxAt('stage', 40, 40);
+      await sleep(80);
+      assert(window.__pot.ctxVisible() === true, 'ctx open before esc');
+      pot().key('Escape');
+      await sleep(120);
+      assert(window.__pot.ctxVisible() === false, 'ctx closed by Esc');
+      return { items: items, revealPath: path0 };
     });
 
     await step('settings_persistence', async () => {
