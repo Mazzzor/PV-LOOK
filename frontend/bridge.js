@@ -168,6 +168,13 @@
       }, 200);
       return Promise.resolve(true);
     },
+    /* 立即落盘（不等待 200ms 防抖）：用于音量/静音等需要“改完立刻关闭也不丢”的设置 */
+    savePrefsNow: function (patch) {
+      if (patch) Object.assign(pendingPatch, patch);
+      if (patch && patch.lastFolder) lastFolderForDialog = patch.lastFolder;
+      clearTimeout(prefsTimer);
+      return flushPrefsInternal();
+    },
     flushPrefs: function () {
       clearTimeout(prefsTimer);
       return flushPrefsInternal();
@@ -179,6 +186,11 @@
       return invoke('app_memory');
     },
     quit: async function () {
+      try {
+        /* 先把手头尚未发出的防抖补丁发出去并等待落盘，再通知后端刷盘/保存窗口状态，最后关窗 */
+        clearTimeout(prefsTimer);
+        await flushPrefsInternal();
+      } catch (err) { /* ignore */ }
       try {
         await invoke('flush_settings');
         await invoke('save_window_state');
@@ -210,6 +222,8 @@
       return invoke('video_prepare_seek', { path: String(p), mode: String(mode || 'transcode'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0), startMs: Math.round(Number(startMs) || 0) });
     },
     cleanupSeekTemps: function () { return invoke('cleanup_seek_temps'); },
+    persistWrite: function (report) { return invoke('persist_write', { report: report }); },
+    persistFail: function (report) { return invoke('persist_fail', { report: report }); },
     clearMediaCache: function () { return invoke('clear_media_cache'); },
     videoJob: function (id) { return invoke('video_job', { id: Number(id) }); },
     videoCancel: function (id) { return invoke('video_cancel', { id: Number(id) }); },
@@ -263,9 +277,13 @@
   };
 
   async function flushPrefsInternal() {
+    const patch = pendingPatch;
+    pendingPatch = {};
     try {
-      await invoke('save_settings', { patch: pendingPatch });
-      pendingPatch = {};
-    } catch (err) { /* ignore */ }
+      await invoke('save_settings', { patch: patch });
+    } catch (err) {
+      /* 失败时把未落盘的补丁放回队列，等待下一次重试 */
+      Object.assign(pendingPatch, patch);
+    }
   }
 })();

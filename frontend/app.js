@@ -1588,12 +1588,24 @@
     els.btnVMute.title = muted ? '取消静音 (M)' : '静音 (M)';
   }
 
+  /* 音量/静音：立即写入 settings.json（绕过 200ms 防抖），保证“改完立刻关闭窗口”也不丢 */
+  function persistVolumePrefs() {
+    const patch = {
+      videoVolume: state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume,
+      videoMuted: !!state.prefs.videoMuted,
+    };
+    try {
+      if (api.savePrefsNow) api.savePrefsNow(patch);
+      else savePrefs(patch);
+    } catch (e) { /* ignore */ }
+  }
+
   function toggleMute() {
     if (!state.video.active) return;
     const next = !videoEl.muted;
     videoEl.muted = next;
     state.prefs.videoMuted = next;
-    savePrefs({ videoMuted: next });
+    persistVolumePrefs();
     updateVolumeUI();
     updateVideoUI();
     showToast(next ? '已静音' : '取消静音');
@@ -1606,9 +1618,8 @@
     if (val > 0 && videoEl.muted) {
       videoEl.muted = false;
       state.prefs.videoMuted = false;
-      savePrefs({ videoMuted: false });
     }
-    savePrefs({ videoVolume: val });
+    persistVolumePrefs();
     if (els.videoVolume) els.videoVolume.value = String(val);
     updateVolumeUI();
   }
@@ -4928,6 +4939,10 @@
         videoSrc: state.video.active ? (videoEl.currentSrc || '') : '',
         videoMuted: state.video.active ? !!videoEl.muted : !!state.prefs.videoMuted,
         videoVolume: state.video.active ? Math.round((videoEl.volume || 0) * 100) : (state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume),
+        volumeSliderValue: els.videoVolume ? String(els.videoVolume.value) : '',
+        videoElVolume: Math.round((videoEl.volume || 0) * 100),
+        videoElMuted: !!videoEl.muted,
+        muteButtonMuted: !!(els.btnVMute && els.btnVMute.classList.contains('active-toggle')),
         videoSpeed: state.video.active ? (videoEl.playbackRate || 1) : (state.prefs.videoSpeed || 1),
         videoBuffered: state.video.buffered || 0,
         subtitleEnabled: !!state.sub.enabled,

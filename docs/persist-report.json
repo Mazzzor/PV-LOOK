@@ -1,0 +1,57 @@
+{
+  "time": "2026-12-28T11:53:15.761Z",
+  "exe": "<project>\\dist\\PVLOOK-Portable-2.2.4.exe",
+  "ok": true,
+  "total": 4,
+  "passed": 4,
+  "phases": [
+    {
+      "phase": 1,
+      "ok": true,
+      "ms": 788,
+      "exitCode": 0,
+      "checks": [
+        "default_100_unmuted",
+        "video_ready",
+        "set_37_applied"
+      ]
+    },
+    {
+      "phase": 2,
+      "ok": true,
+      "ms": 786,
+      "exitCode": 0,
+      "checks": [
+        "restored_37_state",
+        "video_ready",
+        "restored_37_in_playback",
+        "mute_applied"
+      ]
+    },
+    {
+      "phase": 3,
+      "ok": true,
+      "ms": 798,
+      "exitCode": 0,
+      "checks": [
+        "restored_muted_state",
+        "video_ready",
+        "restored_muted_in_playback",
+        "unmute_keeps_37",
+        "set_0_applied"
+      ]
+    },
+    {
+      "phase": 4,
+      "ok": true,
+      "ms": 782,
+      "exitCode": 0,
+      "checks": [
+        "restored_zero_state",
+        "video_ready",
+        "restored_zero_in_playback",
+        "reset_to_100"
+      ]
+    }
+  ]
+}

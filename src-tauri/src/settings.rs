@@ -15,7 +15,14 @@ pub fn default_settings() -> Value {
             "wheelMode": "zoom",
             "sortMode": "name-asc",
             "treeRoots": [],
-            "hiddenFolders": []
+            "hiddenFolders": [],
+            "videoVolume": 100,
+            "videoMuted": false,
+            "videoSpeed": 1,
+            "subtitleEnabled": true,
+            "subtitleSize": 28,
+            "subtitleDelayMs": 0,
+            "videoPositions": {}
         }
     })
 }
@@ -131,6 +138,47 @@ pub fn sanitize(raw: &Value) -> Value {
                 op.insert(k.into(), json!(cleaned));
             }
         }
+        /* 播放器设置（音量/静音/倍速/字幕/续播位置）—— 必须纳入白名单，否则 merge_patch/load 会把它们过滤掉 */
+        if let Some(v) = p.get("videoVolume").and_then(|v| v.as_f64()) {
+            if v.is_finite() {
+                op.insert("videoVolume".into(), json!(v.round().clamp(0.0, 100.0) as i64));
+            }
+        }
+        if let Some(v) = p.get("videoMuted").and_then(|v| v.as_bool()) {
+            op.insert("videoMuted".into(), json!(v));
+        }
+        if let Some(v) = p.get("videoSpeed").and_then(|v| v.as_f64()) {
+            if [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].contains(&v) {
+                op.insert("videoSpeed".into(), json!(v));
+            }
+        }
+        if let Some(v) = p.get("subtitleEnabled").and_then(|v| v.as_bool()) {
+            op.insert("subtitleEnabled".into(), json!(v));
+        }
+        if let Some(v) = p.get("subtitleSize").and_then(|v| v.as_f64()) {
+            if v.is_finite() {
+                op.insert("subtitleSize".into(), json!(v.round().clamp(12.0, 72.0) as i64));
+            }
+        }
+        if let Some(v) = p.get("subtitleDelayMs").and_then(|v| v.as_f64()) {
+            if v.is_finite() {
+                op.insert("subtitleDelayMs".into(), json!(v.round().clamp(-10000.0, 10000.0) as i64));
+            }
+        }
+        if let Some(obj) = p.get("videoPositions").and_then(|v| v.as_object()) {
+            let mut map = serde_json::Map::new();
+            for (k, v) in obj {
+                if k.is_empty() || map.len() >= 200 {
+                    continue;
+                }
+                if let Some(n) = v.as_f64() {
+                    if n.is_finite() && n > 0.0 && n < 100000.0 {
+                        map.insert(k.clone(), json!((n * 10.0).round() / 10.0));
+                    }
+                }
+            }
+            op.insert("videoPositions".into(), Value::Object(map));
+        }
     }
     out
 }
@@ -225,10 +273,49 @@ mod tests {
     }
 
     #[test]
+    fn media_prefs_survive_merge_and_sanitize() {
+        let mut cur = default_settings();
+        merge_patch(
+            &mut cur,
+            &json!({
+                "videoVolume": 37,
+                "videoMuted": true,
+                "videoSpeed": 1.5,
+                "subtitleEnabled": false,
+                "subtitleSize": 30,
+                "subtitleDelayMs": 250,
+                "videoPositions": { "D:\\v\\a.mp4": 42.5, "bad": -3 }
+            }),
+        );
+        assert_eq!(cur["prefs"]["videoVolume"], 37);
+        assert_eq!(cur["prefs"]["videoMuted"], true);
+        assert_eq!(cur["prefs"]["videoSpeed"], 1.5);
+        assert_eq!(cur["prefs"]["subtitleEnabled"], false);
+        assert_eq!(cur["prefs"]["subtitleSize"], 30);
+        assert_eq!(cur["prefs"]["subtitleDelayMs"], 250);
+        assert_eq!(cur["prefs"]["videoPositions"], json!({ "D:\\v\\a.mp4": 42.5 }));
+        // 重新载入时的 sanitize 不得丢失这些字段
+        let again = sanitize(&cur);
+        assert_eq!(again["prefs"]["videoVolume"], 37);
+        assert_eq!(again["prefs"]["videoMuted"], true);
+        assert_eq!(again["prefs"]["videoSpeed"], 1.5);
+        assert_eq!(again["prefs"]["videoPositions"]["D:\\v\\a.mp4"], 42.5);
+        // 非法/越界值：夹取或回落默认
+        let mut c2 = default_settings();
+        merge_patch(&mut c2, &json!({ "videoVolume": 999, "videoSpeed": 9, "videoMuted": "x", "subtitleSize": 1 }));
+        assert_eq!(c2["prefs"]["videoVolume"], 100);
+        assert_eq!(c2["prefs"]["videoSpeed"], 1);
+        assert_eq!(c2["prefs"]["videoMuted"], false);
+        assert_eq!(c2["prefs"]["subtitleSize"], 12);
+    }
+
+    #[test]
     fn default_shape() {
         let d = default_settings();
         assert_eq!(d["window"]["width"], 1280);
         assert_eq!(d["prefs"]["sortMode"], "name-asc");
         assert_eq!(d["prefs"]["treeRoots"], json!([]));
+        assert_eq!(d["prefs"]["videoVolume"], 100);
+        assert_eq!(d["prefs"]["videoMuted"], false);
     }
 }

@@ -13,7 +13,7 @@
   "contentState": "shown",
   "count": 12,
   "dropVisible": false,
-  "elapsedMs": 1268,
+  "elapsedMs": 995,
   "embeddedSubs": 0,
   "emptyTitle": "打开图片或文件夹开始浏览",
   "emptyVisible": false,
@@ -25,7 +25,7 @@
   "gridCurrent": -1,
   "gridSelected": 0,
   "gridVisible": false,
-  "imageSrc": "blob:http://tauri.localhost/1ad77d46-f281-4880-bcda-cda44cb4eba7",
+  "imageSrc": "blob:http://tauri.localhost/726786a1-7fcd-4801-9994-1d3038c17158",
   "imageState": "ready",
   "index": 0,
   "items": [
@@ -44,7 +44,7 @@
   ],
   "lastContent": {
     "kind": "full",
-    "ms": 24.1
+    "ms": 13.2
   },
   "mediaKind": "",
   "modalButtons": [],
@@ -52,6 +52,7 @@
   "modalInput": null,
   "modalTitle": null,
   "modalVisible": false,
+  "muteButtonMuted": false,
   "name": "01-日落山景.png",
   "naturalH": 720,
   "naturalW": 1280,
@@ -104,6 +105,8 @@
   "videoCurrentTime": 0,
   "videoDuration": 0,
   "videoElDuration": -1,
+  "videoElMuted": false,
+  "videoElVolume": 100,
   "videoError": null,
   "videoHeight": 0,
   "videoMode": "",
@@ -118,6 +121,7 @@
   "videoVolume": 100,
   "videoWidth": 0,
   "view": "single",
+  "volumeSliderValue": "100",
   "wheelMode": "zoom",
   "zoomLabel": "77%",
   "zoomMode": "fit"

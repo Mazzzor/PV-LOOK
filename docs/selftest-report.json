@@ -19,7 +19,7 @@
         "count": 12,
         "stage": "988x710"
       },
-      "ms": 22,
+      "ms": 19,
       "name": "open_folder",
       "pass": true
     },
@@ -86,7 +86,7 @@
           "ok": true
         }
       ],
-      "ms": 153,
+      "ms": 91,
       "name": "all_formats_load",
       "pass": true
     },
@@ -94,7 +94,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 18,
+      "ms": 11,
       "name": "navigation",
       "pass": true
     },
@@ -110,7 +110,7 @@
       "detail": {
         "roots": 1
       },
-      "ms": 890,
+      "ms": 839,
       "name": "tree_panel",
       "pass": true
     },
@@ -119,7 +119,7 @@
         "after": 2300,
         "before": 2300
       },
-      "ms": 1015,
+      "ms": 989,
       "name": "long_list_scroll",
       "pass": true
     },
@@ -129,7 +129,7 @@
         "duration": 8,
         "subtitle": "02-clip.srt"
       },
-      "ms": 97,
+      "ms": 78,
       "name": "video_mixed_list",
       "pass": true
     },
@@ -137,7 +137,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 3452,
+      "ms": 3428,
       "name": "video_playback_controls",
       "pass": true
     },
@@ -146,16 +146,16 @@
         "ok": true,
         "step": 2
       },
-      "ms": 1308,
+      "ms": 1288,
       "name": "wheel_volume_step",
       "pass": true
     },
     {
       "detail": {
         "mode": "remux",
-        "reopenMs": 149
+        "reopenMs": 106
       },
-      "ms": 852,
+      "ms": 677,
       "name": "video_remux_embedded_sub",
       "pass": true
     },
@@ -166,7 +166,7 @@
         "hevc": "transcode",
         "webm": "direct"
       },
-      "ms": 4114,
+      "ms": 3099,
       "name": "video_formats_transcode",
       "pass": true
     },
@@ -174,27 +174,27 @@
       "detail": {
         "hev1": "transcode",
         "hvc1": {
-          "avgLuma": 127.63,
+          "avgLuma": 127.68,
           "mode": "transcode",
           "nonBlack": 1
         },
         "main10": "transcode"
       },
-      "ms": 4371,
+      "ms": 3810,
       "name": "hevc_mp4_transcode",
       "pass": true
     },
     {
       "detail": {
-        "doneMs": 6588,
-        "firstMs": 964,
-        "frame40Luma": 127.82,
+        "doneMs": 3004,
+        "firstMs": 489,
+        "frame40Luma": 127.79,
         "frameLuma": 127.87,
-        "reopenMs": 492,
+        "reopenMs": 272,
         "streamingAtReady": true,
         "streamingBeforeSeek": true
       },
-      "ms": 8378,
+      "ms": 4336,
       "name": "hevc_88s_stream_bench",
       "pass": true
     },
@@ -204,7 +204,7 @@
         "cover": true,
         "title": "夜曲测试"
       },
-      "ms": 198,
+      "ms": 162,
       "name": "audio_mixed_list",
       "pass": true
     },
@@ -212,7 +212,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 2844,
+      "ms": 2804,
       "name": "audio_playback_controls",
       "pass": true
     },
@@ -227,7 +227,7 @@
         "wav": "direct",
         "wma": "audio"
       },
-      "ms": 2856,
+      "ms": 2157,
       "name": "audio_formats_transcode",
       "pass": true
     },
@@ -235,7 +235,7 @@
       "detail": {
         "cells": 30
       },
-      "ms": 583,
+      "ms": 428,
       "name": "grid_view",
       "pass": true
     },
@@ -243,7 +243,7 @@
       "detail": {
         "advancedTo": 1
       },
-      "ms": 3335,
+      "ms": 3322,
       "name": "slideshow",
       "pass": true
     },
@@ -251,7 +251,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 1140,
+      "ms": 943,
       "name": "rename_delete",
       "pass": true
     },
@@ -259,7 +259,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 200,
+      "ms": 63,
       "name": "robustness",
       "pass": true
     },
@@ -267,17 +267,17 @@
       "detail": {
         "ok": true
       },
-      "ms": 338,
+      "ms": 343,
       "name": "menus_dialogs",
       "pass": true
     },
     {
       "detail": {
-        "privateMB": 7.23,
+        "privateMB": 7.58,
         "settingsFile": "%APPDATA%\\PVLOOK\\settings.json",
-        "workingSetMB": 40.07
+        "workingSetMB": 40.39
       },
-      "ms": 37,
+      "ms": 24,
       "name": "settings_persistence",
       "pass": true
     },
@@ -285,11 +285,11 @@
       "detail": {
         "folder": "<project>\\test\\.data\\sample"
       },
-      "ms": 5,
+      "ms": 4,
       "name": "cleanup",
       "pass": true
     }
   ],
-  "time": "2026-12-28T11:28:28.186Z",
+  "time": "2026-12-28T11:53:54.690Z",
   "total": 24
 }

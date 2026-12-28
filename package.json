@@ -1,6 +1,6 @@
 {
   "name": "pv-look",
-  "version": "2.2.3",
+  "version": "2.2.4",
   "private": true,
   "description": "PV LOOK —— 仿 PotPlayer 布局的 Windows 图片/视频/音频查看器（Tauri 2，内置解码器）",
   "author": "Mazzzor",
@@ -14,6 +14,7 @@
     "test:perf": "node scripts/run-perf.js --label latest",
     "bench:startup": "node scripts/bench-startup.js --runs 5 --label latest",
     "pack:portable": "node scripts/build-portable.js",
-    "fetch:ffmpeg": "node scripts/fetch-ffmpeg.js"
+    "fetch:ffmpeg": "node scripts/fetch-ffmpeg.js",
+    "test:persist": "node scripts/run-persist.js"
   }
 }

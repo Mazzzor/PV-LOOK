@@ -30,6 +30,8 @@ pub struct AppState {
     pub perf_out: Option<PathBuf>,
     pub perf_label: String,
     pub perf_config: Option<Value>,
+    pub persist_out: Option<PathBuf>,
+    pub persist_config: Option<Value>,
     pub argv_paths: Vec<String>,
     pub always_on_top: Mutex<bool>,
     pub ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -80,6 +82,7 @@ fn app_init(state: State<AppState>) -> Value {
         "smokeShot": state.smoke_shot.as_ref().map(|p| p.display().to_string()),
         "selftest": state.selftest_config.clone(),
         "perf": state.perf_config.clone(),
+        "persist": state.persist_config.clone(),
     })
 }
 
@@ -477,6 +480,26 @@ fn subtitle_extract(path: String, index: usize) -> Value {
 }
 
 #[tauri::command]
+fn persist_write(state: State<AppState>, report: Value) -> bool {
+    if let Some(out) = &state.persist_out {
+        if let Some(dir) = out.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
+        true
+    } else {
+        false
+    }
+}
+
+#[tauri::command]
+fn persist_fail(state: State<AppState>, report: Value) {
+    let _ = persist_write(state, report);
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    std::process::exit(1);
+}
+
+#[tauri::command]
 fn audio_meta(path: String) -> Value {
     audio_meta::read_meta(&path)
 }
@@ -513,6 +536,8 @@ pub fn run() {
         perf_out: env_path("POT_PERF_OUT"),
         perf_label: std::env::var("POT_PERF_LABEL").unwrap_or_else(|_| "latest".into()),
         perf_config: env_json("POT_PERF_CONFIG"),
+        persist_out: env_path("POT_PERSIST_OUT"),
+        persist_config: env_json("POT_PERSIST_CONFIG"),
         argv_paths: argv_paths(),
         always_on_top: Mutex::new(false),
         ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -576,6 +601,8 @@ pub fn run() {
             subtitle_extract,
             audio_meta,
             media_codecs,
+            persist_write,
+            persist_fail,
             rename_image,
             trash_image,
             reveal,
