@@ -433,6 +433,11 @@ fn emit_open_paths(app: AppHandle, paths: Vec<String>) {
 
 // ---------------------------------------------------------------- 窗口贴顶缝隙补偿
 
+/// 恢复上次窗口尺寸：不再设业务下限（用户要求最小宽高不设下限），仅拒绝明显非法的数值
+pub fn restore_size_allowed(w: f64, h: f64) -> bool {
+    w.is_finite() && h.is_finite() && w >= 80.0 && h >= 60.0 && w <= 20000.0 && h <= 20000.0
+}
+
 /// 计算贴顶补偿后的窗口外框 Y：把无边框窗口保留的不可见 resize/阴影边框推到屏幕外，
 /// 使菜单栏在窗口化贴顶时真正贴住屏幕上沿。仅当窗口顶部落在屏幕上边缘 ±2×边框范围内才补偿。
 pub fn snap_top_y(monitor_top: i32, outer_y: i32, border: i32) -> Option<i32> {
@@ -512,10 +517,19 @@ fn window_probe(app: AppHandle) -> Value {
         "monitorHeight": mon.as_ref().map(|m| m.size().height as i64).unwrap_or(0),
         "maximized": w.is_maximized().unwrap_or(false),
         "fullscreen": w.is_fullscreen().unwrap_or(false),
+        "innerWidth": w.inner_size().ok().map(|s| (s.width as f64 / scale).round() as i64).unwrap_or(0),
+        "innerHeight": w.inner_size().ok().map(|s| (s.height as f64 / scale).round() as i64).unwrap_or(0),
         "clientTopGap": ih - mt,
         /* 用户可见缝隙：窗口外框 Y + 不可见边框 - 屏幕上边缘（贴顶补偿后应 ≈ 0） */
         "visibleTopGap": outer.map(|p| p.x).unwrap_or(0) * 0 + (outer.map(|p| p.y).unwrap_or(0) + border - mt),
     })
+}
+
+#[tauri::command]
+fn window_set_size(app: AppHandle, width: u32, height: u32) -> Value {
+    let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
+    let _ = w.set_size(tauri::LogicalSize::new(width.max(40), height.max(40)));
+    json!({ "ok": true, "wantWidth": width, "wantHeight": height })
 }
 
 #[tauri::command]
@@ -784,7 +798,7 @@ pub fn run() {
                     }
                 }
                 if let (Some(ww), Some(hh)) = (win_w, win_h) {
-                    if ww >= 780.0 && hh >= 520.0 {
+                    if restore_size_allowed(ww, hh) {
                         let _ = w.set_size(PhysicalSize::new((ww * scale) as u32, (hh * scale) as u32));
                     }
                 }
@@ -831,6 +845,7 @@ pub fn run() {
             update_apply,
             open_external,
             window_probe,
+            window_set_size,
             window_move_to,
             window_move_to_top,
             rename_image,
@@ -874,7 +889,23 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::restore_size_allowed;
     use super::snap_top_y;
+
+    #[test]
+    fn restore_size_has_no_business_lower_bound() {
+        // 小尺寸必须允许（原先被 780x520 拒绝）
+        assert!(restore_size_allowed(320.0, 200.0));
+        assert!(restore_size_allowed(200.0, 140.0));
+        assert!(restore_size_allowed(80.0, 60.0));
+        assert!(restore_size_allowed(779.0, 519.0));
+        assert!(restore_size_allowed(1280.0, 820.0));
+        // 仅拒绝明显非法值
+        assert!(!restore_size_allowed(79.0, 500.0));
+        assert!(!restore_size_allowed(300.0, 59.0));
+        assert!(!restore_size_allowed(f64::NAN, 400.0));
+        assert!(!restore_size_allowed(30000.0, 400.0));
+    }
 
     #[test]
     fn snap_top_y_only_near_edge() {

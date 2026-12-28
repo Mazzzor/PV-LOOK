@@ -1,6 +1,6 @@
 {
-  "time": "2026-12-28T15:05:08.571Z",
-  "exe": "F:\\AI\\Cindy\\PV\\dist\\PVLOOK-Portable-2.3.1.exe",
+  "time": "2026-12-28T17:16:19.943Z",
+  "exe": "F:\\AI\\Cindy\\PV\\src-tauri\\target\\release\\pv-look.exe",
   "ok": true,
   "total": 9,
   "passed": 9,
@@ -9,7 +9,7 @@
       "phase": "ui_flow",
       "scenario": "new",
       "ok": true,
-      "ms": 4398,
+      "ms": 4516,
       "exitCode": 0,
       "checks": [
         "status_update",
@@ -46,7 +46,7 @@
       "phase": "bad_digest",
       "scenario": "badsha",
       "ok": true,
-      "ms": 4146,
+      "ms": 4265,
       "exitCode": 0,
       "checks": [
         "status_update",
@@ -68,7 +68,7 @@
       "phase": "latest",
       "scenario": "same",
       "ok": true,
-      "ms": 1779,
+      "ms": 1537,
       "exitCode": 0,
       "checks": [
         "phase_latest",
@@ -81,7 +81,7 @@
           "text_is_latest",
           "status_flag"
         ],
-        "latest": "2.3.1",
+        "latest": "2.3.2",
         "ok": true,
         "phase": "latest",
         "status": "latest"
@@ -91,7 +91,7 @@
       "phase": "older",
       "scenario": "older",
       "ok": true,
-      "ms": 1903,
+      "ms": 1651,
       "exitCode": 0,
       "checks": [
         "phase_latest",
@@ -114,7 +114,7 @@
       "phase": "prerelease",
       "scenario": "prerelease",
       "ok": true,
-      "ms": 2022,
+      "ms": 2151,
       "exitCode": 0,
       "checks": [
         "picks_stable",
@@ -125,7 +125,7 @@
           "digest": "sha256:bfe74807c87a64433433238baa29cb800d0e4b5f3b8c96037ab15b620e9633c5",
           "name": "PVLOOK-Portable-9.9.8.exe",
           "size": 3145728,
-          "url": "http://127.0.0.1:8145/scenario/prerelease/assets/PVLOOK-Portable-9.9.8.exe"
+          "url": "http://127.0.0.1:4450/scenario/prerelease/assets/PVLOOK-Portable-9.9.8.exe"
         },
         "checks": [
           "picks_stable",
@@ -140,7 +140,7 @@
       "phase": "net_fail",
       "scenario": "fail500",
       "ok": true,
-      "ms": 3025,
+      "ms": 2899,
       "exitCode": 0,
       "checks": [
         "error_modal",
@@ -160,7 +160,7 @@
       "phase": "startup_silent",
       "scenario": "new",
       "ok": true,
-      "ms": 2158,
+      "ms": 2769,
       "exitCode": 0,
       "checks": [
         "toast_shown",
@@ -182,7 +182,7 @@
       "phase": "replace",
       "scenario": "real",
       "ok": true,
-      "ms": 1783,
+      "ms": 1269,
       "exitCode": 0,
       "checks": [
         "apply_ok",
@@ -196,18 +196,18 @@
         ],
         "log": "",
         "mode": "sync",
-        "newFile": "<temp>\\pvupd-replace-CZeAUY\\new.exe",
+        "newFile": "<temp>\\pvupd-replace-kVpQQW\\new.exe",
         "ok": true,
         "phase": "replace",
         "script": "",
-        "target": "<temp>\\pvupd-replace-CZeAUY\\PVLOOK.exe"
+        "target": "<temp>\\pvupd-replace-kVpQQW\\PVLOOK.exe"
       }
     },
     {
       "phase": "replace_fail",
       "scenario": "real",
       "ok": true,
-      "ms": 1154,
+      "ms": 1653,
       "exitCode": 0,
       "checks": [
         "apply_denied"

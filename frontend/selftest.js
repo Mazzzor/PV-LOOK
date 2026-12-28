@@ -1174,6 +1174,70 @@
       return { ok: true };
     });
 
+    await step('window_min_size', async () => {
+      if (!api.windowSetSize || !api.windowProbe) return { skipped: true };
+      const detail = {};
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      const start = await api.windowProbe();
+      assert(start.ok === true, 'probe start ' + JSON.stringify(start));
+      detail.startInner = [start.innerWidth, start.innerHeight];
+      /* 1) 远小于旧的 780×520 下限：必须真的生效（不被夹回） */
+      await api.windowSetSize(320, 200);
+      await sleep(420);
+      let p = await api.windowProbe();
+      assert(p.innerWidth <= 340, 'width must go below old min 780, got ' + p.innerWidth);
+      assert(p.innerHeight <= 215, 'height must go below old min 520, got ' + p.innerHeight);
+      detail.at320 = [p.innerWidth, p.innerHeight];
+      let L = window.__pot.layoutProbe();
+      assert(L.overflowX <= 2, 'no horizontal overflow at 320x200: ' + JSON.stringify({ ox: L.overflowX, vw: L.vw }));
+      ['btnPrev', 'btnNext', 'btnSlideshow', 'progress', 'menubar', 'titlebar', 'stage'].forEach((k) => {
+        assert(L.clickable.indexOf(k) !== -1, 'control in view at 320x200: ' + k + ' ' + JSON.stringify(L.items[k]) + ' clickable=' + JSON.stringify(L.clickable));
+      });
+      assert(L.sidebarShown === false, 'sidebar auto-hidden when narrow');
+      assert(L.bodyClasses.indexOf('tiny') !== -1, 'tiny class applied: ' + L.bodyClasses);
+      /* 2) 更小 */
+      await api.windowSetSize(200, 140);
+      await sleep(380);
+      p = await api.windowProbe();
+      detail.at200 = [p.innerWidth, p.innerHeight];
+      L = window.__pot.layoutProbe();
+      assert(p.innerWidth < 700, 'still below old limit at 200 request: ' + p.innerWidth);
+      assert(L.overflowX <= 2, 'no overflow at 200: ' + L.overflowX);
+      assert(L.clickable.indexOf('btnPrev') !== -1 && L.clickable.indexOf('menubar') !== -1, 'controls at 200: ' + JSON.stringify(L.clickable));
+      /* 3) 极限尺寸：核心控件仍可点 */
+      await api.windowSetSize(150, 110);
+      await sleep(380);
+      p = await api.windowProbe();
+      detail.at150 = [p.innerWidth, p.innerHeight];
+      L = window.__pot.layoutProbe();
+      assert(L.clickable.indexOf('btnPrev') !== -1 && L.clickable.indexOf('btnNext') !== -1, 'transport usable at min: ' + JSON.stringify(L.clickable));
+      detail.minAchieved = [p.innerWidth, p.innerHeight];
+      /* 4) 小窗口下仍可切换图片 */
+      pot().loadImage(3);
+      await waitImage();
+      let s = await snap();
+      assert(s.index === 3 && (s.imageState === 'ready' || s.imageState === 'loading'), 'navigate at tiny window ' + JSON.stringify({ i: s.index, st: s.imageState }));
+      /* 5) 窄窗口侧栏可手动展开 */
+      window.__pot.cmd('toggleSidebar');
+      await sleep(240);
+      L = window.__pot.layoutProbe();
+      assert(L.sidebarShown === true, 'sidebar can be forced open while narrow');
+      /* 6) 恢复常规尺寸：布局复原、侧栏回来 */
+      await api.windowSetSize(1280, 820);
+      await sleep(520);
+      p = await api.windowProbe();
+      assert(p.innerWidth >= 1100, 'restored size ' + p.innerWidth);
+      L = window.__pot.layoutProbe();
+      assert(L.bodyClasses.indexOf('tiny') === -1, 'tiny class removed: ' + L.bodyClasses);
+      assert(L.sidebarShown === true, 'sidebar visible at normal size');
+      pot().loadImage(0);
+      await waitImage();
+      s = await snap();
+      assert(s.name === cfg.expectedNames[0], 'state after restore ' + s.name);
+      return detail;
+    });
+
     await step('window_top_edge_gap', async () => {
       if (!api.windowProbe || !api.windowMoveToTop) return { skipped: true, reason: 'no window api' };
       const before = await api.windowProbe();
@@ -1238,7 +1302,8 @@
       window.__pot.ctxClick('属性信息');
       await waitUntil(async () => (await snap()).modalVisible === true, 6000, 'video props modal');
       s = await snap();
-      assert(s.modalText.indexOf('视频') !== -1, 'video props kind: ' + s.modalText.slice(0, 200));
+      assert(s.modalText.indexOf('完整路径') !== -1 && (s.modalText.indexOf('视频') !== -1 || s.modalText.indexOf('音频') !== -1), 'media props: ' + s.modalText.slice(0, 220));
+      assert(s.modalText.indexOf('字节') !== -1 && /\d{4}-\d{2}-\d{2}/.test(s.modalText), 'props has size + mtime: ' + s.modalText.slice(0, 220));
       window.__pot.clickModalButton('props-close');
       await waitUntil(async () => (await snap()).modalVisible === false, 4000, 'video props closed');
       /* 网格项右键 + 复制路径 */

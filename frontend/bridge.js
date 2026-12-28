@@ -232,6 +232,7 @@
     openExternal: function (url) { return invoke('open_external', { url: String(url) }); },
     windowProbe: function () { return invoke('window_probe'); },
     windowMoveTo: function (x, y) { return invoke('window_move_to', { x: Number(x) || 0, y: Number(y) || 0 }); },
+    windowSetSize: function (w, h) { return invoke('window_set_size', { width: Math.round(Number(w) || 0), height: Math.round(Number(h) || 0) }); },
     windowMoveToTop: function (offset) { return invoke('window_move_to_top', { offset: offset == null ? 2 : Number(offset) }); },
     updateTestWrite: function (report) { return invoke('update_test_write', { report: report }); },
     updateTestFail: function (report) { return invoke('update_test_fail', { report: report }); },

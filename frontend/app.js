@@ -215,6 +215,7 @@
     fullscreen: false,
     alwaysOnTop: false,
     sidebarVisible: true,
+    sidebarOverride: false,
     wheelMode: 'zoom',
     sortMode: 'name-asc',
     searchQuery: '',
@@ -1412,7 +1413,20 @@
     updateChrome();
   }
 
+  /* 极小窗口自适应：宽度/高度不足时隐藏次要控件、自动收起侧栏（可手动开关）、控制条缩写 */
+  function applyResponsiveLayout() {
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1200;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const cls = document.body.classList;
+    cls.toggle('narrow', vw < 660);
+    cls.toggle('tiny', vw < 470);
+    cls.toggle('short', vh < 380);
+    if (vw >= 700) state.sidebarOverride = false;
+    cls.toggle('auto-narrow', vw < 640 && !state.sidebarOverride);
+  }
+
   function relayout() {
+    applyResponsiveLayout();
     if (state.view === 'grid') {
       gridRelayout();
       return;
@@ -2424,7 +2438,14 @@
   }
 
   function toggleSidebar() {
-    state.sidebarVisible = !state.sidebarVisible;
+    const autoHidden = document.body.classList.contains('auto-narrow');
+    if (autoHidden && state.sidebarVisible) {
+      /* 窄窗口下侧栏是被自动收起的：本次点击视为强制展开 */
+      state.sidebarOverride = true;
+    } else {
+      state.sidebarOverride = true;
+      state.sidebarVisible = !state.sidebarVisible;
+    }
     document.body.classList.toggle('no-sidebar', !state.sidebarVisible);
     savePrefs({ sidebarVisible: state.sidebarVisible });
     if (state.sidebarVisible) {
@@ -3268,6 +3289,10 @@
     const total = state.items.length;
     const list = els.gridList;
     const listW = list.clientWidth || (list.getBoundingClientRect().width) || 800;
+    /* 小窗口下缩小卡片尺寸，保证至少能显示列且按钮可点 */
+    if (listW < 380) { GRID.minCellW = 92; GRID.cellH = 98; GRID.padX = 8; GRID.gap = 8; }
+    else if (listW < 560) { GRID.minCellW = 118; GRID.cellH = 122; GRID.padX = 12; GRID.gap = 10; }
+    else { GRID.minCellW = 164; GRID.cellH = 156; GRID.padX = 18; GRID.gap = 14; }
     const scrollbarW = Math.max(0, list.offsetWidth - list.clientWidth);
     const innerW = Math.max(160, listW - scrollbarW - GRID.padX * 2);
     const cols = Math.max(1, Math.floor((innerW + GRID.gap) / (GRID.minCellW + GRID.gap)));
@@ -3808,7 +3833,8 @@
       card.className = 'modal-card';
       card.setAttribute('role', 'dialog');
       card.setAttribute('aria-modal', 'true');
-      card.style.width = (opts.width || 430) + 'px';
+      const maxW = Math.max(240, (window.innerWidth || 1200) - 20);
+      card.style.width = Math.min(opts.width || 430, maxW) + 'px';
       const head = document.createElement('div');
       head.className = 'modal-head';
       const h3 = document.createElement('h3');
@@ -5797,6 +5823,30 @@
     waitVideo: waitVideo,
     videoState: videoStateInfo,
     updateState: updateStateInfo,
+    layoutProbe: function () {
+      const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), visible: r.width > 0 && r.height > 0 }; };
+      const inView = (r) => !!r && r.visible && r.x >= -1 && r.y >= -1 && r.x + r.w <= (window.innerWidth || 0) + 2 && r.y + r.h <= (window.innerHeight || 0) + 2;
+      const items = {
+        titlebar: rect(document.getElementById('titlebar') || document.querySelector('.titlebar') || document.querySelector('#app > div')),
+        menubar: rect(els.menubar),
+        btnPrev: rect(els.btnPrev),
+        btnNext: rect(els.btnNext),
+        btnSlideshow: rect(els.btnSlideshow),
+        progress: rect(els.progressWrap),
+        statusbar: rect(document.getElementById('statusbar')),
+        sidebar: rect(els.sidebar),
+        stage: rect(els.stage),
+      };
+      return {
+        vw: window.innerWidth, vh: window.innerHeight,
+        bodyClasses: document.body.className,
+        overflowX: Math.max(0, (document.documentElement.scrollWidth || 0) - (window.innerWidth || 0)),
+        overflowY: Math.max(0, (document.documentElement.scrollHeight || 0) - (window.innerHeight || 0)),
+        items: items,
+        clickable: ['titlebar', 'menubar', 'btnPrev', 'btnNext', 'btnSlideshow', 'progress', 'stage'].filter((k) => inView(items[k])),
+        sidebarShown: !!(items.sidebar && items.sidebar.visible),
+      };
+    },
     ctxItems: function () { return Array.prototype.map.call(document.querySelectorAll('#ctx-menu .ctx-item'), (b) => b.textContent); },
     ctxVisible: function () { return !!document.getElementById('ctx-menu'); },
     ctxTargetPath: function () { return ctxTarget ? ctxTarget.path : ''; },

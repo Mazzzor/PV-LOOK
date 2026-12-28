@@ -1267,3 +1267,28 @@ body.grid-mode #audio-layer { display: none !important; }
 .ctx-sep { height: 1px; margin: 4px 6px; background: #2c3543; }
 .props-grid dt { white-space: nowrap; }
 .props-grid dd { word-break: break-all; }
+
+/* ===== 极小窗口自适应（v2.3.2） ===== */
+.menubar { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.menubar::-webkit-scrollbar { display: none; }
+.menu-btn { flex: 0 0 auto; }
+body.narrow #sidebar { width: 208px; }
+body.tiny #sidebar { width: 172px; }
+body.narrow .st-path { display: none; }
+body.tiny .st-filesize, body.tiny .st-index { display: none; }
+body.tiny .brand-name { display: none; }
+body.tiny .ctl-zoom, body.tiny .interval-wrap { display: none; }
+body.tiny .progress-text { min-width: 48px; font-size: 11px; }
+body.tiny .tb { width: 28px; height: 28px; }
+body.tiny .tb-play { width: 32px; height: 30px; }
+body.tiny .tb-text { padding: 0 6px; font-size: 11px; }
+body.tiny .ctl-sep { margin: 0 2px; }
+body.tiny #video-volume { width: 52px; }
+body.short #statusbar { display: none; }
+body.auto-narrow #sidebar { display: none; }
+body.tiny .titlebar { padding-left: 6px; }
+body.tiny .brand { padding-right: 2px; }
+body.tiny #app { gap: 0; }
+body.tiny .grid-cell { }
+.modal-card { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
+.modal-foot { flex-wrap: wrap; }
