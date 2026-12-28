@@ -31,7 +31,7 @@ pub fn base_cache_dir() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
-    base.join("PotImageViewer")
+    base.join("PVLOOK")
 }
 
 fn no_window(cmd: &mut Command) {
@@ -107,6 +107,9 @@ pub struct ProbeInfo {
     pub fps: f64,
     pub audio_codec: String,
     pub channels: u32,
+    pub sample_rate: u32,
+    pub bitrate_kbps: u32,
+    pub media: String,
     pub subs: Vec<SubStream>,
     pub mode: String,
     pub error: Option<String>,
@@ -130,6 +133,14 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
         }
         if line.starts_with("Duration:") {
             let rest = line.trim_start_matches("Duration:").trim();
+            if let Some(bp) = rest.find("bitrate:") {
+                let bt = rest[bp + "bitrate:".len()..].trim();
+                if let Some(tokb) = bt.split_whitespace().next() {
+                    if let Ok(v) = tokb.parse::<f64>() {
+                        info.bitrate_kbps = v.round() as u32;
+                    }
+                }
+            }
             let tok = rest.split(',').next().unwrap_or("").trim();
             if tok != "N/A" {
                 let parts: Vec<&str> = tok.split(':').collect();
@@ -187,6 +198,7 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
                     if info.audio_codec.is_empty() {
                         info.audio_codec = codec;
                         info.channels = find_channels(detail);
+                        info.sample_rate = find_sample_rate(detail);
                     }
                 }
                 "Subtitle" => {
@@ -208,11 +220,32 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
             }
         }
     }
-    info.ok = info.width > 0 && !info.video_codec.is_empty();
+    let has_video = info.width > 0 && !info.video_codec.is_empty();
+    let has_audio = !info.audio_codec.is_empty();
+    info.media = if has_video {
+        "video".into()
+    } else if has_audio {
+        "audio".into()
+    } else {
+        String::new()
+    };
+    info.ok = has_video || has_audio;
     if !info.ok && info.error.is_none() {
-        info.error = Some("无法识别的视频流或格式不受支持".into());
+        info.error = Some("无法识别的媒体流或格式不受支持".into());
     }
     info
+}
+
+fn find_sample_rate(detail: &str) -> u32 {
+    let toks: Vec<&str> = detail.split(|c: char| c == ',' || c == ' ').filter(|t| !t.is_empty()).collect();
+    for win in toks.windows(2) {
+        if win[1] == "Hz" {
+            if let Ok(v) = win[0].parse::<u32>() {
+                return v;
+            }
+        }
+    }
+    0
 }
 
 fn extract_lang(meta: &str) -> String {
@@ -305,11 +338,21 @@ fn find_channels(detail: &str) -> u32 {
     0
 }
 
-/// 根据容器扩展名与编码决定播放方式
+/// 根据容器扩展名与编码决定播放方式（视频文件；兼容旧签名）
 pub fn decide_mode(ext: &str, video_codec: &str, audio_codec: &str) -> &'static str {
+    decide_mode2(ext, "video", video_codec, audio_codec)
+}
+
+/// 通用播放方式判定：音频文件 → direct（浏览器原生可播）或 audio（内置 ffmpeg 解码转 mp3）
+pub fn decide_mode2(ext: &str, media: &str, video_codec: &str, audio_codec: &str) -> &'static str {
     let ext = ext.to_lowercase();
     let vc = video_codec.to_lowercase();
     let ac = audio_codec.to_lowercase();
+    if media == "audio" {
+        let native_ext = matches!(ext.as_str(), "mp3" | "flac" | "wav" | "ogg" | "oga" | "opus" | "m4a" | "weba");
+        let codec_ok = ac == "mp3" || ac == "flac" || ac == "vorbis" || ac == "opus" || ac == "aac" || ac.starts_with("pcm_");
+        return if native_ext && codec_ok { "direct" } else { "audio" };
+    }
     let native_v = matches!(vc.as_str(), "h264" | "vp8" | "vp9" | "av1");
     let native_a = matches!(ac.as_str(), "aac" | "mp3" | "opus" | "vorbis" | "flac" | "");
     if matches!(ext.as_str(), "mp4" | "m4v" | "webm" | "mov" | "ogv") && native_v && native_a {
@@ -353,9 +396,9 @@ pub fn probe(path: &str) -> ProbeInfo {
     let text = String::from_utf8_lossy(&out.stderr);
     let mut info = parse_probe_stderr(&text);
     let ext = crate::natural::ext_of(path);
-    info.mode = decide_mode(&ext, &info.video_codec, &info.audio_codec).to_string();
+    info.mode = decide_mode2(&ext, &info.media, &info.video_codec, &info.audio_codec).to_string();
     if !info.ok && info.error.is_none() {
-        info.error = Some("无法解析该视频文件（可能已损坏或格式不受支持）".into());
+        info.error = Some("无法解析该媒体文件（可能已损坏或格式不受支持）".into());
     }
     info
 }
@@ -399,11 +442,25 @@ fn cache_key(path: &str, mtime_ms: f64, size: u64, mode: &str) -> String {
 }
 
 fn out_ext_for(mode: &str, video_codec: &str) -> &'static str {
-    if mode == "remux" && matches!(video_codec, "vp8" | "vp9" | "av1") {
+    if mode == "audio" {
+        "mp3"
+    } else if mode == "remux" && matches!(video_codec, "vp8" | "vp9" | "av1") {
         "webm"
     } else {
         "mp4"
     }
+}
+
+/// 音频转码参数：任意 ffmpeg 可解码音频 → MP3（libmp3lame VBR q1 ≈ 220kbps，保留 ID3 元数据/封面）
+fn audio_args(input: &str, out_part: &Path) -> Vec<String> {
+    let mut a: Vec<String> = vec![
+        "-y".into(), "-hide_banner".into(), "-nostdin".into(), "-loglevel".into(), "error".into(), "-nostats".into(),
+        "-progress".into(), "pipe:1".into(), "-i".into(), input.into(),
+        "-vn".into(), "-map".into(), "0:a:0".into(), "-c:a".into(), "libmp3lame".into(), "-q:a".into(), "1".into(),
+        "-map_metadata".into(), "0".into(), "-id3v2_version".into(), "3".into(),
+    ];
+    a.push(out_part.to_string_lossy().to_string());
+    a
 }
 
 fn encoder_candidates(exe: &Path) -> Vec<&'static str> {
@@ -563,7 +620,12 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         };
         let lp = crate::fs_ops::long_path(&input);
         let mut last_err = String::new();
-        if mode == "remux" {
+        if mode == "audio" {
+            let args = audio_args(&lp, &part);
+            if let Err(e) = run_one(args, &job2) {
+                last_err = e;
+            }
+        } else if mode == "remux" {
             let mut args = remux_args(&lp, &part, &out_ext);
             if let Err(e) = run_one(args.drain(..).collect(), &job2) {
                 last_err = e;
@@ -614,7 +676,13 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         } else {
             let _ = std::fs::remove_file(&part);
             st.state = "error".into();
-            st.error = Some(if last_err.is_empty() { "转码失败".into() } else { format!("视频转换失败：{}", last_err) });
+            st.error = Some(if last_err.is_empty() {
+                if mode == "audio" { "音频转换失败".into() } else { "转码失败".into() }
+            } else if mode == "audio" {
+                format!("音频转换失败：{}", last_err)
+            } else {
+                format!("视频转换失败：{}", last_err)
+            });
         }
     });
     id
@@ -625,10 +693,10 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, duration_ms: u64) -> V
     let lp = crate::fs_ops::long_path(path);
     let md = match std::fs::metadata(&lp) {
         Ok(m) => m,
-        Err(_) => return json!({ "ok": false, "error": "视频文件不存在或已被移动" }),
+        Err(_) => return json!({ "ok": false, "error": "媒体文件不存在或已被移动" }),
     };
     if !md.is_file() {
-        return json!({ "ok": false, "error": "不是有效的视频文件" });
+        return json!({ "ok": false, "error": "不是有效的媒体文件" });
     }
     let mtime_ms = md
         .modified()
@@ -636,10 +704,10 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, duration_ms: u64) -> V
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs_f64() * 1000.0)
         .unwrap_or(0.0);
-    let m = if mode == "remux" { "remux" } else { "transcode" };
+    let m = if mode == "remux" { "remux" } else if mode == "audio" { "audio" } else { "transcode" };
     let out_ext = out_ext_for(m, video_codec);
     let key = cache_key(path, mtime_ms, md.len(), &format!("{}-{}", m, out_ext));
-    let dir = base_cache_dir().join("video-cache");
+    let dir = base_cache_dir().join("media-cache");
     let out_path = dir.join(format!("{}.{}", key, out_ext));
     if let Ok(om) = std::fs::metadata(&out_path) {
         if om.is_file() && om.len() > 0 {
@@ -853,6 +921,36 @@ mod tests {
         assert_eq!(decide_mode("mp4", "hevc", "aac"), "transcode");
         assert_eq!(decide_mode("flv", "flv1", "mp3"), "transcode");
         assert_eq!(decide_mode("mkv", "h264", "ac3"), "transcode");
+    }
+
+    #[test]
+    fn parses_audio_only_probe_and_modes() {
+        let mp3 = "Input #0, mp3, from 'song.mp3':\n  Metadata:\n    title           : T\n  Duration: 00:03:25.30, start: 0.025057, bitrate: 320 kb/s\n  Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 320 kb/s\n";
+        let p = parse_probe_stderr(mp3);
+        assert!(p.ok, "{:?}", p);
+        assert_eq!(p.media, "audio");
+        assert_eq!(p.video_codec, "");
+        assert_eq!(p.audio_codec, "mp3");
+        assert_eq!(p.sample_rate, 44100);
+        assert_eq!(p.channels, 2);
+        assert_eq!(p.bitrate_kbps, 320);
+        assert_eq!(p.duration_ms, 205300);
+        assert_eq!(decide_mode2("mp3", &p.media, "", "mp3"), "direct");
+        // wma → 需要转码
+        let wma = "Input #0, asf, from 'old.wma':\n  Duration: 00:00:10.00, start: 0.000000, bitrate: 128 kb/s\n  Stream #0:0: Audio: wmav2, 44100 Hz, stereo, fltp, 128 kb/s\n";
+        let w = parse_probe_stderr(wma);
+        assert_eq!(w.media, "audio");
+        assert_eq!(w.audio_codec, "wmav2");
+        assert_eq!(decide_mode2("wma", &w.media, "", "wmav2"), "audio");
+        // m4a 里是 ALAC → 转码；AAC → 直连
+        assert_eq!(decide_mode2("m4a", "audio", "", "alac"), "audio");
+        assert_eq!(decide_mode2("m4a", "audio", "", "aac"), "direct");
+        assert_eq!(decide_mode2("aac", "audio", "", "aac"), "audio");
+        assert_eq!(decide_mode2("wav", "audio", "", "pcm_s16le"), "direct");
+        assert_eq!(decide_mode2("flac", "audio", "", "flac"), "direct");
+        assert_eq!(decide_mode2("ogg", "audio", "", "vorbis"), "direct");
+        assert_eq!(decide_mode2("opus", "audio", "", "opus"), "direct");
+        assert_eq!(out_ext_for("audio", ""), "mp3");
     }
 
     #[test]

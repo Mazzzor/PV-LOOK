@@ -1,4 +1,4 @@
-/* Pot 看图 —— Tauri 版性能基准（仅在 app_init 返回 perf 配置时运行；窗口隐藏） */
+/* PV LOOK —— Tauri 版性能基准（仅在 app_init 返回 perf 配置时运行；窗口隐藏） */
 (function () {
   'use strict';
 
@@ -192,6 +192,38 @@
           check('video_playable', vt.directOk && vt.remuxOk && vt.transcodeOk && vt.transcodeCachedOk, vt);
         } catch (e) {
           check('video_playable', false, { error: String(e && e.message || e) });
+        }
+        await pot().openFolder(cfg.manyDir);
+        await waitImage();
+      }
+
+      /* 音频能力（同样懒加载：直连格式零解码器；wma/aac/alac 等走内置 ffmpeg 转码缓存） */
+      if (cfg.hasAudio) {
+        try {
+          const at = {};
+          await pot().openFolder(cfg.audioDir);
+          await waitImage();
+          let t0 = Date.now();
+          pot().loadImage(1);
+          let av = await pot().waitVideo(15000);
+          at.mp3DirectMs = Date.now() - t0;
+          at.mp3Ok = !!(av && av.ok && av.mode === 'direct');
+          t0 = Date.now();
+          pot().loadImage(8);
+          av = await pot().waitVideo(30000);
+          at.wmaTranscodeMs = Date.now() - t0;
+          at.wmaOk = !!(av && av.ok && av.mode === 'audio');
+          pot().loadImage(0);
+          await waitImage();
+          t0 = Date.now();
+          pot().loadImage(8);
+          av = await pot().waitVideo(15000);
+          at.wmaCachedMs = Date.now() - t0;
+          at.wmaCachedOk = !!(av && av.ok);
+          metrics.audio = at;
+          check('audio_playable', at.mp3Ok && at.wmaOk && at.wmaCachedOk, at);
+        } catch (e) {
+          check('audio_playable', false, { error: String(e && e.message || e) });
         }
         await pot().openFolder(cfg.manyDir);
         await waitImage();

@@ -1,4 +1,4 @@
-/* Pot 看图 —— 渲染进程逻辑（性能优化版：虚拟列表/网格 + 缩略图队列与缓存 + Blob LRU + 渐进预览 + 预取） */
+/* PV LOOK —— 渲染进程逻辑（性能优化版：虚拟列表/网格 + 缩略图队列与缓存 + Blob LRU + 渐进预览 + 预取） */
 (function () {
   'use strict';
   try { if (window.potApi && window.potApi.debug) window.potApi.debug('app.js start'); } catch (e) { /* ignore */ }
@@ -19,6 +19,13 @@
     videoSpinnerText: $('#video-spinner-text'),
     videoMsg: $('#video-msg'),
     videoBigPlay: $('#video-bigplay'),
+    audioLayer: $('#audio-layer'),
+    audioCoverImg: $('#audio-cover-img'),
+    audioTitle: $('#audio-title'),
+    audioArtist: $('#audio-artist'),
+    audioAlbum: $('#audio-album'),
+    audioFile: $('#audio-file'),
+    audioBigPlay: $('#audio-bigplay'),
     emptyState: $('#empty-state'),
     emptyTitle: $('#empty-title'),
     emptySub: $('#empty-sub'),
@@ -153,6 +160,7 @@
     videoColor: '<svg viewBox="0 0 16 16"><rect x="1.2" y="3" width="13.6" height="10" rx="1.8" fill="#2b4a6b"/><rect x="1.2" y="3" width="13.6" height="10" rx="1.8" fill="none" stroke="#9fd0ff" stroke-width="0.9"/><path d="M6.4 5.4v5.2L11 8Z" fill="#ffd768"/></svg>',
     volume: SVG_OPEN + '<path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5Z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18 6.6a7.6 7.6 0 0 1 0 10.8"/></svg>',
     mute: SVG_OPEN + '<path d="M4 9.5v5h3.2L12 18.5v-13L7.2 9.5Z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>',
+    audioColor: '<svg viewBox="0 0 16 16"><path d="M12.1 2.1v7.5a2.35 2.35 0 1 1-1.4-2.13V4.7L6.4 5.8v5.25a2.35 2.35 0 1 1-1.4-2.13V3.55l7.1-1.45z" fill="#ffb45e"/></svg>',
   };
 
   const iconTemplates = {};
@@ -219,7 +227,7 @@
     video: {
       active: false, ready: false, loading: false, mode: '', gen: 0, jobId: 0, converting: false, convertProgress: 0, convertMode: '',
       probe: null, fallbackTried: false, duration: 0, currentTime: 0, buffered: 0, width: 0, height: 0, paused: true, ended: false,
-      error: null, src: '', lastSaveAt: 0,
+      error: null, src: '', lastSaveAt: 0, kind: '', meta: null,
     },
     sub: { enabled: true, size: 28, delayMs: 0, cues: [], label: '', lastText: '', items: [], activeSource: null },
     videoWaiters: [],
@@ -254,6 +262,18 @@
 
   function currentIsVideo() {
     return itemIsVideo(currentItem());
+  }
+
+  function itemIsAudio(item) {
+    return !!item && core.isAudioFile(item.name);
+  }
+
+  function currentIsAudio() {
+    return itemIsAudio(currentItem());
+  }
+
+  function currentIsPlayable() {
+    return !!(state.video.active);
   }
 
   function currentItem() {
@@ -666,12 +686,12 @@
       { label: '最后一张', accel: 'End', cmd: 'last', enabled: hasImage },
       { sep: true },
       { label: '幻灯片 / 连续播放 播放 / 暂停', accel: '空格', cmd: 'toggleSlideshow', check: () => state.slideshow.active, enabled: hasImage },
-      { label: '静音（视频）', accel: 'M', cmd: 'toggleMute', check: () => !!state.prefs.videoMuted, enabled: () => currentIsVideo() },
+      { label: '静音（视频/音频）', accel: 'M', cmd: 'toggleMute', check: () => !!state.prefs.videoMuted, enabled: () => currentIsPlayable() },
       { label: '字幕开关（视频）', accel: 'V', cmd: 'toggleSubtitle', check: () => !!state.sub.enabled, enabled: () => currentIsVideo() },
       { label: '选择字幕…', cmd: 'pickSubtitle', enabled: () => currentIsVideo() },
       { sep: true },
-      { label: '减速', accel: '[', cmd: 'speedDown', enabled: () => currentIsVideo() },
-      { label: '加速', accel: ']', cmd: 'speedUp', enabled: () => currentIsVideo() },
+      { label: '减速', accel: '[', cmd: 'speedDown', enabled: () => currentIsPlayable() },
+      { label: '加速', accel: ']', cmd: 'speedUp', enabled: () => currentIsPlayable() },
       { section: '幻灯片间隔' },
       { label: '2 秒', cmd: 'setInterval:2000', check: () => state.slideshow.intervalMs === 2000 },
       { label: '3 秒', cmd: 'setInterval:3000', check: () => state.slideshow.intervalMs === 3000 },
@@ -680,7 +700,7 @@
     ],
     help: [
       { label: '快捷键说明', accel: 'F1', cmd: 'shortcuts' },
-      { label: '关于 Pot 看图', cmd: 'about' },
+      { label: '关于 PV LOOK', cmd: 'about' },
     ],
   };
 
@@ -827,6 +847,7 @@
       if (info && info.kind === 'folder') { await openFolder(info.folder); return true; }
       if (info && info.kind === 'image') { await openFolder(info.folder, { selectFile: info.file }); return true; }
       if (info && info.kind === 'video') { await openFolder(info.folder, { selectFile: info.file }); return true; }
+      if (info && info.kind === 'audio') { await openFolder(info.folder, { selectFile: info.file }); return true; }
       if (info && info.kind === 'unsupported') unsupported = p;
     }
     if (unsupported) showToast('不支持的文件类型：' + unsupported);
@@ -1067,7 +1088,7 @@
     state.index = i;
     state.gridSelected = i;
     const item = state.items[i];
-    if (itemIsVideo(item)) { loadVideo(i, item); return; }
+    if (itemIsVideo(item) || itemIsAudio(item)) { loadVideo(i, item); return; }
     stopVideo();
     state.rotation = 0;
     state.zoomMode = 'fit';
@@ -1279,6 +1300,7 @@
       const it = state.items[idx];
       if (!it) continue;
       if (itemIsVideo(it)) continue;
+      if (itemIsAudio(it)) continue;
       if (it.size > LIMITS.prefetchMaxBlobBytes) { perfStats.prefetchSkips++; continue; }
       if (blobCache.has(itemKey(it)) || blobInflight.has(itemKey(it))) continue;
       try {
@@ -1417,7 +1439,8 @@
     const k = pathKey(p);
     const dur = state.video.duration || 0;
     let changed = false;
-    if (t > 3 && (!dur || t < dur - 3)) {
+    const tail = dur > 12 ? 3 : Math.max(1.5, dur * 0.15);
+    if (t > 3 && (!dur || t < dur - tail)) {
       const v = Math.round(t * 10) / 10;
       if (m[k] !== v) { m[k] = v; changed = true; }
     } else if (Object.prototype.hasOwnProperty.call(m, k)) {
@@ -1431,9 +1454,51 @@
     savePrefs({ videoPositions: m });
   }
 
-  function showVideoLayer(show) {
-    if (els.videoLayer) els.videoLayer.hidden = !show;
-    document.body.classList.toggle('video-mode', !!show);
+  function showMediaLayer(kind) {
+    const video = kind === 'video';
+    const audio = kind === 'audio';
+    document.body.classList.toggle('video-mode', video);
+    document.body.classList.toggle('audio-mode', audio);
+    if (els.videoLayer) els.videoLayer.hidden = !video;
+    if (els.audioLayer) els.audioLayer.hidden = !audio;
+  }
+
+  function resetAudioLayer(item) {
+    state.video.meta = null;
+    if (els.audioCoverImg) { els.audioCoverImg.hidden = true; els.audioCoverImg.removeAttribute('src'); }
+    setText(els.audioTitle, item ? baseName(item.name) : '音频');
+    setText(els.audioArtist, '');
+    setText(els.audioAlbum, '');
+    setText(els.audioFile, item ? item.name : '');
+    if (els.audioBigPlay) els.audioBigPlay.hidden = true;
+  }
+
+  async function loadAudioMeta(item, gen) {
+    const v = state.video;
+    let meta = null;
+    try { meta = await api.audioMeta(item.path); } catch (e) { meta = null; }
+    if (gen !== state.video.gen || !v.active) return;
+    const probe = v.probe || null;
+    const m = {
+      title: (meta && meta.title) || '',
+      artist: (meta && meta.artist) || '',
+      album: (meta && meta.album) || '',
+      format: (meta && meta.format) || core.extOf(item.name).toUpperCase(),
+      bitrateKbps: (meta && meta.bitrateKbps) || (probe && probe.bitrateKbps) || 0,
+      sampleRate: (meta && meta.sampleRate) || (probe && probe.sampleRate) || 0,
+      channels: (meta && meta.channels) || (probe && probe.channels) || 0,
+      cover: (meta && meta.cover) || '',
+    };
+    v.meta = m;
+    setText(els.audioTitle, m.title || baseName(item.name));
+    setText(els.audioArtist, m.artist);
+    setText(els.audioAlbum, m.album);
+    setText(els.audioFile, item.name + (m.format ? ' · ' + m.format : ''));
+    if (m.cover && els.audioCoverImg) {
+      els.audioCoverImg.src = m.cover;
+      els.audioCoverImg.hidden = false;
+    }
+    updateStatus();
   }
   function setVideoSpinner(text) {
     if (!els.videoSpinner) return;
@@ -1448,9 +1513,15 @@
     els.videoMsg.hidden = false;
   }
   function updateVideoBigPlay() {
-    if (!els.videoBigPlay) return;
     const v = state.video;
     const show = v.active && v.ready && v.paused && !v.ended && !v.error;
+    if (v.kind === 'audio') {
+      if (els.videoBigPlay) els.videoBigPlay.hidden = true;
+      if (els.audioBigPlay) els.audioBigPlay.hidden = !show;
+      return;
+    }
+    if (els.audioBigPlay) els.audioBigPlay.hidden = true;
+    if (!els.videoBigPlay) return;
     els.videoBigPlay.hidden = !show;
   }
 
@@ -1465,12 +1536,14 @@
     try { videoEl.removeAttribute('src'); videoEl.load(); } catch (e) { /* ignore */ }
     v.active = false; v.ready = false; v.loading = false; v.mode = ''; v.converting = false; v.convertProgress = 0; v.convertMode = '';
     v.error = null; v.duration = 0; v.currentTime = 0; v.buffered = 0; v.width = 0; v.height = 0; v.paused = true; v.ended = false;
-    v.probe = null; v.fallbackTried = false; v.src = '';
+    v.probe = null; v.fallbackTried = false; v.src = ''; v.kind = ''; v.meta = null;
+    if (els.audioCoverImg) { els.audioCoverImg.hidden = true; els.audioCoverImg.removeAttribute('src'); }
+    if (els.audioBigPlay) els.audioBigPlay.hidden = true;
     clearSubtitleCues('');
     state.sub.items = [];
     state.sub.activeSource = null;
     updateSubtitleButton();
-    showVideoLayer(false);
+    showMediaLayer('');
     setVideoSpinner(null);
     showVideoMessage(null);
     if (els.videoBigPlay) els.videoBigPlay.hidden = true;
@@ -1634,7 +1707,9 @@
     state.video.gen++;
     const gen = state.video.gen;
     const v = state.video;
+    const isAudio = itemIsAudio(item);
     v.active = true; v.ready = false; v.loading = true; v.mode = ''; v.error = null; v.duration = 0; v.currentTime = 0; v.buffered = 0;
+    v.kind = isAudio ? 'audio' : 'video'; v.meta = null;
     v.width = 0; v.height = 0; v.paused = true; v.ended = false; v.converting = false; v.convertProgress = 0; v.convertMode = '';
     v.probe = null; v.fallbackTried = false; v.jobId = 0; v.src = '';
     state.imageState = 'video';
@@ -1651,16 +1726,20 @@
     clearSubtitleCues('');
     state.sub.items = [];
     updateSubtitleButton();
-    showVideoLayer(true);
+    showMediaLayer(v.kind);
     showVideoMessage(null);
-    setVideoSpinner('正在打开视频…');
+    if (isAudio) resetAudioLayer(item);
+    setVideoSpinner(isAudio ? '正在打开音频…' : '正在打开视频…');
     if (state.slideshow.active) { clearTimeout(state.slideshow.timerId); state.slideshow.timerId = 0; }
     savePrefs({ lastFile: item.path, lastFolder: state.folder });
     applyVideoPrefs();
     updateChrome();
     if (currentRowIndexNow() < 0 && state.folder && !state.searchQuery) scheduleRevealCurrentFolder();
 
-    if (core.isDirectVideo(item.name)) {
+    if (isAudio) {
+      if (core.isDirectAudio(item.name)) attachVideo(item, videoUrl(item.path, item.mtimeMs), gen, 'direct', o);
+      else await prepareAndPlay(item, gen, o);
+    } else if (core.isDirectVideo(item.name)) {
       attachVideo(item, videoUrl(item.path, item.mtimeMs), gen, 'direct', o);
     } else {
       await prepareAndPlay(item, gen, o);
@@ -1683,8 +1762,9 @@
 
   async function prepareAndPlay(item, gen, o) {
     const v = state.video;
+    const isAudio = v.kind === 'audio';
     try {
-      setVideoSpinner('正在解析视频格式…');
+      setVideoSpinner(isAudio ? '正在解析音频格式…' : '正在解析视频格式…');
       const probe = await api.videoProbe(item.path);
       if (gen !== v.gen || !v.active) return;
       v.probe = probe;
@@ -1714,7 +1794,7 @@
         if (st.state === 'running') {
           v.convertProgress = st.progress || 0;
           const pct = Math.round((st.progress || 0) * 100);
-          setVideoSpinner((probe.mode === 'remux' ? '正在转封装（无需重编码） ' : '正在转码 ') + pct + '%');
+          setVideoSpinner((isAudio ? '正在转码音频 ' : (probe.mode === 'remux' ? '正在转封装（无需重编码） ' : '正在转码 ')) + pct + '%');
           updateVideoProgressBar();
           updateStatus();
           videoPollTimer = setTimeout(tick, 220);
@@ -1732,7 +1812,7 @@
           showVideoError(st.error || '视频转换失败');
         }
       };
-      setVideoSpinner(probe.mode === 'remux' ? '正在转封装（无需重编码）…' : '正在转码…');
+      setVideoSpinner(isAudio ? '正在转码音频…' : (probe.mode === 'remux' ? '正在转封装（无需重编码）…' : '正在转码…'));
       updateChrome();
       tick();
     } catch (err) {
@@ -1752,17 +1832,25 @@
     setVideoSpinner(null);
     showVideoMessage(null);
     applyVideoPrefs();
+    const isAudio = v.kind === 'audio';
     let startAt = pendingStartAt;
     pendingStartAt = 0;
     if (!startAt) {
       const saved = getSavedVideoPos(item.path);
-      if (saved > 3 && (!v.duration || saved < v.duration - 2)) startAt = saved;
+      const resTail = v.duration > 12 ? 3 : Math.max(1.5, v.duration * 0.15);
+      if (saved > 3 && (!v.duration || saved < v.duration - resTail)) startAt = saved;
     }
     if (startAt > 0.2) {
       try { videoEl.currentTime = startAt; } catch (e) { /* ignore */ }
       if (startAt > 3) showToast('已从 ' + core.formatTime(startAt) + ' 续播');
     }
-    loadSubtitlesFor(item, v.gen);
+    if (isAudio) {
+      clearSubtitleCues('');
+      updateSubtitleButton();
+      loadAudioMeta(item, v.gen);
+    } else {
+      loadSubtitlesFor(item, v.gen);
+    }
     if (pendingAutoplay) tryPlayVideo();
     updateVideoUI();
     updateChrome();
@@ -2413,7 +2501,7 @@
         flat.push({
           kind: 'image', key: ik, path: im.path, name: im.name, depth: depth + 1,
           folderKey: key, dataIndex: dataIndex, currentFolder: isCurrentFolder,
-          selected: selKey === ik, mtimeMs: im.mtimeMs, isVideo: core.isVideoFile(im.name),
+          selected: selKey === ik, mtimeMs: im.mtimeMs, isVideo: core.isVideoFile(im.name), isAudio: core.isAudioFile(im.name),
         });
         imgRows++;
       }
@@ -2493,8 +2581,8 @@
       const arrow = document.createElement('span');
       arrow.className = 'pl-arrow leaf';
       const icon = document.createElement('span');
-      icon.className = 'pl-icon ' + (row.isVideo ? 'video' : 'image');
-      icon.appendChild(cloneIcon(row.isVideo ? 'videoColor' : 'imageColor'));
+      icon.className = 'pl-icon ' + (row.isVideo ? 'video' : (row.isAudio ? 'audio' : 'image'));
+      icon.appendChild(cloneIcon(row.isVideo ? 'videoColor' : (row.isAudio ? 'audioColor' : 'imageColor')));
       const name = document.createElement('span');
       name.className = 'pl-name';
       name.textContent = row.name;
@@ -2969,6 +3057,23 @@
     cell.style.height = GRID.cellH + 'px';
     const thumb = document.createElement('div');
     thumb.className = 'grid-thumb';
+    if (core.isAudioFile(item.name)) {
+      thumb.classList.add('audio-thumb');
+      thumb.appendChild(cloneIcon('audioColor'));
+      const aext = document.createElement('span');
+      aext.className = 'video-ext';
+      aext.textContent = core.extOf(item.name).toUpperCase();
+      const aidx = document.createElement('span');
+      aidx.className = 'grid-idx';
+      aidx.textContent = String(i + 1);
+      thumb.append(aext, aidx);
+      const acap = document.createElement('div');
+      acap.className = 'grid-name';
+      acap.textContent = item.name;
+      cell.append(thumb, acap);
+      cell.addEventListener('click', () => { openIndex(i); });
+      return cell;
+    }
     if (core.isVideoFile(item.name)) {
       thumb.classList.add('video-thumb');
       thumb.appendChild(cloneIcon('videoColor'));
@@ -3352,6 +3457,23 @@
     setTitle(els.stName, item.path);
     setText(els.stPath, folder);
     setTitle(els.stPath, folder);
+    if (state.video.active && state.video.kind === 'audio') {
+      const v = state.video;
+      const m = v.meta || {};
+      setText(els.stDims, m.cover ? '内嵌封面' : '音频');
+      setText(els.stFileSize, core.formatBytes(item.size));
+      setText(els.stIndex, (state.index + 1) + ' / ' + state.items.length);
+      setText(els.stZoom, '—');
+      const fmtA = (m.format || core.extOf(item.name).toUpperCase());
+      const parts = ['音频 ' + fmtA];
+      if (m.bitrateKbps) parts.push(m.bitrateKbps + ' kbps');
+      if (m.sampleRate) parts.push((m.sampleRate % 1000 ? (m.sampleRate / 1000).toFixed(1) : String(m.sampleRate / 1000)) + ' kHz');
+      if (m.channels) parts.push(m.channels === 1 ? '单声道' : (m.channels === 2 ? '立体声' : m.channels + ' 声道'));
+      parts.push(core.formatTime(v.duration));
+      if (v.mode) parts.push(v.mode === 'audio' ? '转码' : (v.mode === 'direct' ? '直连' : v.mode));
+      setText(els.stVideo, parts.join(' · '));
+      return;
+    }
     if (state.video.active) {
       const v = state.video;
       setText(els.stDims, (v.width && v.height) ? v.width + ' × ' + v.height : (v.ready ? '—' : '读取中…'));
@@ -3751,6 +3873,13 @@
         ['Shift + 滚轮', '翻页（滚轮模式为翻页时则为缩放）'],
         ['点击进度条 / 拖动', '跳转到对应图片'],
       ]],
+      ['音频播放', [
+        ['空格 / 点击封面', '播放 / 暂停'],
+        ['← / →', '快退 / 快进 5 秒；Shift 为 30 秒'],
+        ['↑ / ↓、PgUp / PgDn', '上一首 / 下一首（与图片、视频混排切换）'],
+        ['M / [ / ]', '静音 / 减速 / 加速'],
+        ['滚轮', '调节音量'],
+      ]],
       ['缩放与旋转', [
         ['滚轮 / + / -', '以光标为中心放大 / 缩小'],
         ['0', '适应窗口'],
@@ -3812,11 +3941,12 @@
     const dl = document.createElement('dl');
     dl.className = 'about-grid';
     const rows = [
-      ['名称', 'Pot 看图（PotPlayer 风格图片查看器）'],
+      ['名称', 'PV LOOK（PotPlayer 风格图片 / 视频 / 音频查看器）'],
       ['版本', info.version || '1.0.0'],
       ['运行环境', 'Tauri 2 · WebView2 ' + (info.chrome || '-')],
       ['平台', info.platform || '-'],
-      ['支持格式', core.IMAGE_EXTENSIONS.join(' / ')],
+      ['支持格式', '图片：' + core.IMAGE_EXTENSIONS.join(' / ')],
+      ['视频 / 音频', '视频：' + core.VIDEO_EXTENSIONS.join(' / ') + '\n音频：' + core.AUDIO_EXTENSIONS.join(' / ')],
     ];
     rows.forEach(([k, v]) => {
       const dt = document.createElement('dt');
@@ -3826,7 +3956,7 @@
       dl.append(dt, dd);
     });
     openModal({
-      title: '关于 Pot 看图',
+      title: '关于 PV LOOK',
       content: dl,
       buttons: [{ label: '关闭', kind: 'primary', value: true }],
     });
@@ -3872,6 +4002,7 @@
     videoEl.addEventListener('error', onVideoError);
     videoEl.addEventListener('playing', onVideoPlayPause);
     els.video.addEventListener('click', (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); });
+    if (els.audioLayer) els.audioLayer.addEventListener('click', (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); });
     bindClick(els.emptyOpenFile, () => runCommand('openFile'));
     bindClick(els.emptyOpenFolder, () => runCommand('openFolder'));
     bindClick(document.getElementById('btn-win-min'), () => { if (api.minimize) api.minimize(); });
@@ -4541,6 +4672,16 @@
         imageSrc: els.image.getAttribute('src') || '',
         ready: !!window.__potReady,
         videoActive: state.video.active,
+        mediaKind: state.video.kind || '',
+        audioActive: state.video.active && state.video.kind === 'audio',
+        audioTitle: (state.video.meta && state.video.meta.title) || '',
+        audioArtist: (state.video.meta && state.video.meta.artist) || '',
+        audioAlbum: (state.video.meta && state.video.meta.album) || '',
+        audioFormat: (state.video.meta && state.video.meta.format) || '',
+        audioBitrateKbps: (state.video.meta && state.video.meta.bitrateKbps) || 0,
+        audioSampleRate: (state.video.meta && state.video.meta.sampleRate) || 0,
+        audioCover: !!(state.video.meta && state.video.meta.cover),
+        audioLayerVisible: els.audioLayer ? !els.audioLayer.hidden : false,
         videoReady: state.video.ready,
         videoPaused: state.video.active ? !!videoEl.paused : true,
         videoCurrentTime: state.video.active ? +((videoEl.currentTime || 0)).toFixed(2) : 0,

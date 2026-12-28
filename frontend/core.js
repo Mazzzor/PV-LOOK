@@ -12,6 +12,9 @@
   const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'flv', 'wmv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'ogv', '3gp', '3g2', 'rmvb', 'rm', 'asf', 'vob', 'f4v', 'divx', 'mxf', 'm2v'];
   /* WebView2 可直接播放（无需内置解码器）的容器：其余视频交给 ffmpeg 转封装/转码 */
   const DIRECT_VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov', 'ogv'];
+  const AUDIO_EXTENSIONS = ['mp3', 'flac', 'wav', 'm4a', 'm4b', 'aac', 'ogg', 'oga', 'opus', 'weba', 'wma', 'ape', 'aiff', 'aif', 'mka', 'amr', 'ac3', 'dts', 'mp2', 'wv', 'tak'];
+  /* 浏览器原生可播的音频容器（其余如 wma/ape 等交给内置 ffmpeg 解码转 MP3） */
+  const DIRECT_AUDIO_EXTENSIONS = ['mp3', 'flac', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'weba'];
   const SUBTITLE_EXTENSIONS = ['srt', 'ass', 'ssa', 'vtt'];
   const VIDEO_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
   const ZOOM_MIN = 0.02; // 2%
@@ -34,8 +37,16 @@
     return VIDEO_EXTENSIONS.indexOf(extOf(name)) !== -1;
   }
 
+  function isAudioFile(name) {
+    return AUDIO_EXTENSIONS.indexOf(extOf(name)) !== -1;
+  }
+
+  function isDirectAudio(name) {
+    return DIRECT_AUDIO_EXTENSIONS.indexOf(extOf(name)) !== -1;
+  }
+
   function isMediaFile(name) {
-    return isImageFile(name) || isVideoFile(name);
+    return isImageFile(name) || isVideoFile(name) || isAudioFile(name);
   }
 
   function isDirectVideo(name) {
@@ -200,7 +211,7 @@
     if (/[. ]$/.test(newName)) return { ok: false, error: '文件名不能以空格或点结尾' };
     if (RESERVED_NAMES.test(newName)) return { ok: false, error: '该名称为系统保留名称' };
     if (newName.length > 200) return { ok: false, error: '文件名过长' };
-    if (!isMediaFile(newName)) return { ok: false, error: '新文件名必须保留图片或视频扩展名（如 .png/.jpg）' };
+    if (!isMediaFile(newName)) return { ok: false, error: '新文件名必须保留图片、视频或音频扩展名（如 .png/.jpg/.mp4/.mkv/.mp3）' };
     return { ok: true, name: newName };
   }
 
@@ -401,9 +412,13 @@
     IMAGE_EXTENSIONS: IMAGE_EXTENSIONS,
     VIDEO_EXTENSIONS: VIDEO_EXTENSIONS,
     DIRECT_VIDEO_EXTENSIONS: DIRECT_VIDEO_EXTENSIONS,
+    AUDIO_EXTENSIONS: AUDIO_EXTENSIONS,
+    DIRECT_AUDIO_EXTENSIONS: DIRECT_AUDIO_EXTENSIONS,
     SUBTITLE_EXTENSIONS: SUBTITLE_EXTENSIONS,
     VIDEO_SPEEDS: VIDEO_SPEEDS,
     isVideoFile: isVideoFile,
+    isAudioFile: isAudioFile,
+    isDirectAudio: isDirectAudio,
     isMediaFile: isMediaFile,
     isDirectVideo: isDirectVideo,
     formatTime: formatTime,

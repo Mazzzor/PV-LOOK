@@ -1,4 +1,4 @@
-/* ===== Pot 看图 —— 深色主题（布局仿 PotPlayer） ===== */
+/* ===== PV LOOK —— 深色主题（布局仿 PotPlayer） ===== */
 :root {
   --bg-0: #0b0d10;
   --bg-1: #111418;
@@ -1073,3 +1073,100 @@ body.video-mode #sidebar { display: flex; }
 body.grid-mode #video-layer { display: none !important; }
 .sub-menu { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
 .sub-menu .sub-item { justify-content: flex-start; text-align: left; }
+
+/* ===== 音频播放层（v2.2.0） ===== */
+#audio-layer {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  background: radial-gradient(ellipse at 50% 35%, #18202c 0%, #0a0d12 62%, #050607 100%);
+  z-index: 5;
+  cursor: pointer;
+}
+body.audio-mode #audio-layer { display: flex; }
+body.audio-mode #video-layer,
+body.audio-mode #image,
+body.audio-mode #preview,
+body.audio-mode .ctl-zoom,
+body.audio-mode .ctl-tools #btn-grid,
+body.audio-mode #btn-v-sub,
+body.audio-mode #grid-view { display: none !important; }
+body.grid-mode #audio-layer { display: none !important; }
+.audio-card {
+  display: flex;
+  align-items: center;
+  gap: 30px;
+  max-width: min(760px, 86%);
+  padding: 26px 34px;
+  border-radius: 18px;
+  background: rgba(18, 23, 31, 0.86);
+  border: 1px solid #2a3341;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+.audio-cover {
+  width: 190px;
+  height: 190px;
+  flex: 0 0 190px;
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 32% 28%, #33445c 0%, #141a24 78%);
+  border: 1px solid #2f3b4c;
+}
+.audio-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#audio-cover img[hidden] { display: none; }
+.audio-note svg { width: 92px; height: 92px; display: block; opacity: 0.92; }
+#audio-cover img:not([hidden]) + .audio-note { display: none; }
+.audio-info { min-width: 0; max-width: 430px; }
+.audio-title { font-size: 24px; font-weight: 700; color: #f1f5fa; line-height: 1.3; word-break: break-word; }
+.audio-artist { margin-top: 8px; font-size: 16px; color: #a9d4ff; word-break: break-word; }
+.audio-artist:empty, .audio-album:empty { display: none; }
+.audio-album { margin-top: 4px; font-size: 14px; color: #8b95a5; word-break: break-word; }
+.audio-file { margin-top: 14px; font-size: 12px; color: #6d7786; word-break: break-all; }
+.audio-bigplay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 76px;
+  height: 76px;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+  pointer-events: none;
+  z-index: 6;
+}
+.audio-bigplay[hidden] { display: none; }
+.audio-bigplay svg { width: 36px; height: 36px; margin-left: 3px; }
+.pl-icon.audio svg { width: 15px; height: 15px; display: block; }
+.grid-thumb.audio-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 42%, #2c2433 0%, #0d0a12 80%);
+  color: #ffb45e;
+}
+.grid-thumb.audio-thumb svg { width: 46px; height: 46px; opacity: 0.95; }
+.grid-thumb.audio-thumb .video-ext {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #ffd9ae;
+  letter-spacing: 0.4px;
+}
+.brand-mark { width: 27px; font-size: 11px; letter-spacing: -0.4px; }

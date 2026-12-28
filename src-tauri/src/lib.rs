@@ -1,3 +1,4 @@
+mod audio_meta;
 mod capture;
 mod fs_ops;
 mod image_meta;
@@ -137,6 +138,9 @@ fn resolve_path(path: String) -> Value {
     } else if natural::is_video_file(&name) {
         let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         json!({ "kind": "video", "folder": parent, "file": path })
+    } else if natural::is_audio_file(&name) {
+        let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        json!({ "kind": "audio", "folder": parent, "file": path })
     } else {
         json!({ "kind": "unsupported" })
     }
@@ -455,6 +459,11 @@ fn subtitle_extract(path: String, index: usize) -> Value {
     video::subtitle_extract(&path, index)
 }
 
+#[tauri::command]
+fn audio_meta(path: String) -> Value {
+    audio_meta::read_meta(&path)
+}
+
 // ---------------------------------------------------------------- run
 
 pub fn run() {
@@ -522,7 +531,7 @@ pub fn run() {
                     let _ = w.set_always_on_top(true);
                     *app.state::<AppState>().always_on_top.lock().unwrap() = true;
                 }
-                let _ = w.set_title("Pot 看图");
+                let _ = w.set_title("PV LOOK");
             }
             Ok(())
         })
@@ -540,6 +549,7 @@ pub fn run() {
             subtitle_find,
             subtitle_read,
             subtitle_extract,
+            audio_meta,
             rename_image,
             trash_image,
             reveal,
@@ -559,7 +569,7 @@ pub fn run() {
             emit_open_paths
         ])
         .build(tauri::generate_context!())
-        .expect("构建 Pot 看图 失败")
+        .expect("构建 PV LOOK 失败")
         .run(move |app, event| {
             if let tauri::RunEvent::WindowEvent { label, event, .. } = &event {
                 if label == "main" {

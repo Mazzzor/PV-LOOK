@@ -3,12 +3,12 @@
   "consoleErrors": [],
   "failed": 0,
   "ok": true,
-  "passed": 18,
+  "passed": 21,
   "results": [
     {
       "detail": {
         "panel": "播放列表",
-        "title": "Pot 看图"
+        "title": "PV LOOK"
       },
       "ms": 0,
       "name": "app_ready",
@@ -19,7 +19,7 @@
         "count": 12,
         "stage": "988x710"
       },
-      "ms": 33,
+      "ms": 22,
       "name": "open_folder",
       "pass": true
     },
@@ -86,7 +86,7 @@
           "ok": true
         }
       ],
-      "ms": 133,
+      "ms": 85,
       "name": "all_formats_load",
       "pass": true
     },
@@ -94,7 +94,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 11,
+      "ms": 13,
       "name": "navigation",
       "pass": true
     },
@@ -102,7 +102,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 85,
+      "ms": 82,
       "name": "zoom_pan_rotate",
       "pass": true
     },
@@ -110,7 +110,7 @@
       "detail": {
         "roots": 1
       },
-      "ms": 839,
+      "ms": 811,
       "name": "tree_panel",
       "pass": true
     },
@@ -119,7 +119,7 @@
         "after": 2300,
         "before": 2300
       },
-      "ms": 998,
+      "ms": 986,
       "name": "long_list_scroll",
       "pass": true
     },
@@ -129,7 +129,7 @@
         "duration": 8,
         "subtitle": "02-clip.srt"
       },
-      "ms": 84,
+      "ms": 78,
       "name": "video_mixed_list",
       "pass": true
     },
@@ -137,16 +137,16 @@
       "detail": {
         "ok": true
       },
-      "ms": 3491,
+      "ms": 3486,
       "name": "video_playback_controls",
       "pass": true
     },
     {
       "detail": {
         "mode": "remux",
-        "reopenMs": 114
+        "reopenMs": 91
       },
-      "ms": 813,
+      "ms": 728,
       "name": "video_remux_embedded_sub",
       "pass": true
     },
@@ -157,15 +157,48 @@
         "hevc": "transcode",
         "webm": "direct"
       },
-      "ms": 3139,
+      "ms": 3017,
       "name": "video_formats_transcode",
+      "pass": true
+    },
+    {
+      "detail": {
+        "count": 11,
+        "cover": true,
+        "title": "夜曲测试"
+      },
+      "ms": 153,
+      "name": "audio_mixed_list",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true
+      },
+      "ms": 2711,
+      "name": "audio_playback_controls",
+      "pass": true
+    },
+    {
+      "detail": {
+        "aac": "audio",
+        "aacCached": true,
+        "alac": "audio",
+        "m4a": "direct",
+        "ogg": "direct",
+        "opus": "direct",
+        "wav": "direct",
+        "wma": "audio"
+      },
+      "ms": 2379,
+      "name": "audio_formats_transcode",
       "pass": true
     },
     {
       "detail": {
         "cells": 30
       },
-      "ms": 431,
+      "ms": 425,
       "name": "grid_view",
       "pass": true
     },
@@ -181,7 +214,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 1070,
+      "ms": 883,
       "name": "rename_delete",
       "pass": true
     },
@@ -189,7 +222,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 77,
+      "ms": 45,
       "name": "robustness",
       "pass": true
     },
@@ -197,17 +230,17 @@
       "detail": {
         "ok": true
       },
-      "ms": 350,
+      "ms": 336,
       "name": "menus_dialogs",
       "pass": true
     },
     {
       "detail": {
-        "privateMB": 8.1,
-        "settingsFile": "%APPDATA%\\PotImageViewer\\settings.json",
-        "workingSetMB": 40.64
+        "privateMB": 40.75,
+        "settingsFile": "%APPDATA%\\PVLOOK\\settings.json",
+        "workingSetMB": 83.66
       },
-      "ms": 34,
+      "ms": 16,
       "name": "settings_persistence",
       "pass": true
     },
@@ -215,11 +248,11 @@
       "detail": {
         "folder": "<project>\\test\\.data\\sample"
       },
-      "ms": 8,
+      "ms": 71,
       "name": "cleanup",
       "pass": true
     }
   ],
-  "time": "2026-12-28T07:07:01.629Z",
-  "total": 18
+  "time": "2026-12-28T09:30:46.029Z",
+  "total": 21
 }

@@ -78,7 +78,7 @@ const SVG = `<?xml version="1.0" encoding="UTF-8"?>
   <circle cx="448" cy="144" r="52" fill="#ffd977"/>
   <polygon points="0,480 0,350 150,250 290,370 390,290 520,390 640,320 640,480" fill="#0c1220"/>
   <g fill="none" stroke="#c9e04a" stroke-width="2" opacity="0.75"><rect x="26" y="26" width="588" height="428" rx="14"/></g>
-  <text x="44" y="68" font-family="Segoe UI, sans-serif" font-size="26" font-weight="700" fill="#eef2f7">Pot 看图 · SVG 矢量样张</text>
+  <text x="44" y="68" font-family="Segoe UI, sans-serif" font-size="26" font-weight="700" fill="#eef2f7">PV LOOK · SVG 矢量样张</text>
 </svg>
 `;
 
@@ -159,7 +159,7 @@ function prepare(root, opts) {
     delDir: del,
     tree: { rootA, sub1, sub2, a1: path.join(sub1, 'a1.png'), b1File: path.join(sub2, 'b1.png'), pic1 },
     longList,
-    settingsFile: '%APPDATA%\\PotImageViewer\\settings.json',
+    settingsFile: '%APPDATA%\\PVLOOK\\settings.json',
   };
   fs.mkdirSync(cfg.tmpDir, { recursive: true });
 
@@ -178,7 +178,44 @@ function prepare(root, opts) {
     cfg.hugeDir = huge;
   }
   try { prepareVideos(root, cfg); } catch (e) { cfg.hasVideos = false; cfg.videoError = String(e && e.message || e); }
+  try { prepareAudio(root, cfg); } catch (e) { cfg.hasAudio = false; cfg.audioError = String(e && e.message || e); }
   return cfg;
+}
+
+/* 音频样张：mp3(ID3+封面) / flac / wav / 原始 aac / m4a / ogg / opus / wma(需转码) / alac(需转码)，与图片混排 */
+function prepareAudio(root, cfg) {
+  const ff = findFfmpeg();
+  cfg.hasAudio = false;
+  if (!ff) return;
+  const A = path.join(root, 'audio');
+  fs.mkdirSync(A, { recursive: true });
+  w(A, '01-pic.png', encodePNG(320, 240, gradientRow(320, 240, 0.2)));
+  w(A, '11-end.png', encodePNG(320, 240, gradientRow(320, 240, 0.6)));
+  const cover = path.join(root, 'tmp', 'cover.png');
+  fs.mkdirSync(path.dirname(cover), { recursive: true });
+  fs.writeFileSync(cover, encodePNG(160, 160, gradientRow(160, 160, 0.3)));
+  const run = (args, what) => {
+    const r = cp.spawnSync(ff, ['-y', '-hide_banner', '-loglevel', 'error', '-nostdin'].concat(args), { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: 120000 });
+    if (r.status !== 0) throw new Error('fixture audio ' + what + ' failed: ' + String(r.stderr || '').slice(0, 300));
+  };
+  const sine = (freq, dur) => ['-f', 'lavfi', '-i', 'sine=frequency=' + freq + ':duration=' + dur];
+  run(sine(440, 6).concat(['-i', cover, '-map', '0:a', '-map', '1:v', '-c:a', 'libmp3lame', '-b:a', '192k', '-c:v', 'png', '-disposition:v', 'attached_pic', '-id3v2_version', '3',
+    '-metadata', 'title=夜曲测试', '-metadata', 'artist=歌手A', '-metadata', 'album=专辑X', '-metadata:s:v', 'title=Album cover', '-metadata:s:v', 'comment=Cover (front)', path.join(A, '02-song.mp3')]), 'mp3');
+  run(sine(330, 2).concat(['-c:a', 'flac', path.join(A, '03-voice.flac')]), 'flac');
+  run(sine(550, 2).concat(['-c:a', 'pcm_s16le', path.join(A, '04-tone.wav')]), 'wav');
+  run(sine(660, 2).concat(['-c:a', 'aac', '-b:a', '64k', '-f', 'adts', path.join(A, '05-raw.aac')]), 'aac');
+  run(sine(770, 2).concat(['-c:a', 'aac', '-b:a', '64k', path.join(A, '06-track.m4a')]), 'm4a');
+  run(sine(880, 2).concat(['-c:a', 'libvorbis', '-q:a', '3', path.join(A, '07-loop.ogg')]), 'ogg');
+  run(sine(990, 2).concat(['-c:a', 'libopus', '-b:a', '48k', path.join(A, '08-voice.opus')]), 'opus');
+  run(sine(220, 2).concat(['-c:a', 'wmav2', '-b:a', '96k', path.join(A, '09-legacy.wma')]), 'wma');
+  run(sine(123, 2).concat(['-c:a', 'alac', path.join(A, '10-alac.m4a')]), 'alac');
+  cfg.audioDir = A;
+  cfg.audioExpected = ['01-pic.png', '02-song.mp3', '03-voice.flac', '04-tone.wav', '05-raw.aac', '06-track.m4a', '07-loop.ogg', '08-voice.opus', '09-legacy.wma', '10-alac.m4a', '11-end.png'];
+  cfg.audioFiles = {
+    mp3: path.join(A, '02-song.mp3'), flac: path.join(A, '03-voice.flac'), wav: path.join(A, '04-tone.wav'), aac: path.join(A, '05-raw.aac'),
+    m4a: path.join(A, '06-track.m4a'), ogg: path.join(A, '07-loop.ogg'), opus: path.join(A, '08-voice.opus'), wma: path.join(A, '09-legacy.wma'), alac: path.join(A, '10-alac.m4a'),
+  };
+  cfg.hasAudio = true;
 }
 
 module.exports = { prepare, sampleNames, findFfmpeg };

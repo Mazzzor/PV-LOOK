@@ -1,4 +1,4 @@
-/* Pot 看图 —— Tauri 版端到端自测（仅在 app_init 返回 selftest 配置时运行；窗口保持隐藏） */
+/* PV LOOK —— Tauri 版端到端自测（仅在 app_init 返回 selftest 配置时运行；窗口保持隐藏） */
 (function () {
   'use strict';
 
@@ -475,6 +475,199 @@
       await pot().openFolder(cfg.longList);
       await waitImage();
       return detail;
+    });
+
+    async function audioCleanup() {
+      try {
+        const st = await snap();
+        if (st.videoActive || st.slideshowActive) {
+          if (st.slideshowActive) pot().cmd('toggleSlideshow');
+          await sleep(80);
+          await pot().openFolder(cfg.longList);
+          await waitImage();
+          const st2 = await snap();
+          if (st2.slideshowActive) pot().cmd('toggleSlideshow');
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    await step('audio_mixed_list', async () => {
+      if (!cfg.hasAudio) return { skipped: true, reason: cfg.audioError || 'no ffmpeg' };
+      try {
+        await pot().openFolder(cfg.audioDir);
+        await waitImage();
+        let s = await snap();
+        assert(s.count === 11, 'audio mixed count ' + s.count);
+        assert(JSON.stringify(s.items) === JSON.stringify(cfg.audioExpected), 'audio mixed order ' + JSON.stringify(s.items));
+        assert(s.name === '01-pic.png' && !s.audioActive, 'first is image');
+        const audioIcons = document.querySelectorAll('#playlist .pl-icon.audio svg').length;
+        assert(audioIcons >= 1, 'audio icon in playlist ' + audioIcons);
+        /* 点击列表中的 mp3（索引 1） */
+        pot().clickPlaylist(1);
+        const v = await pot().waitVideo(15000);
+        assert(v.ok && v.mode === 'direct', 'mp3 direct ' + JSON.stringify(v));
+        await waitUntil(async () => (await snap()).audioTitle.length > 0, 4000, 'id3 meta loaded');
+        s = await snap();
+        assert(s.audioActive && s.audioLayerVisible && s.mediaKind === 'audio' && s.name === '02-song.mp3', 'audio active ' + JSON.stringify({ a: s.audioActive, l: s.audioLayerVisible, k: s.mediaKind, n: s.name }));
+        assert(s.audioTitle === '夜曲测试' && s.audioArtist === '歌手A' && s.audioAlbum === '专辑X', 'id3 text ' + JSON.stringify({ t: s.audioTitle, ar: s.audioArtist, al: s.audioAlbum }));
+        assert(s.audioCover === true, 'id3 cover art');
+        assert(s.audioFormat === 'MP3' && s.audioSampleRate === 44100 && s.audioBitrateKbps >= 128, 'audio params ' + JSON.stringify({ f: s.audioFormat, sr: s.audioSampleRate, br: s.audioBitrateKbps }));
+        assert(s.statusVideo.indexOf('音频 MP3') !== -1 && s.statusVideo.indexOf('44.1 kHz') !== -1 && s.statusVideo.indexOf('kbps') !== -1, 'audio status ' + s.statusVideo);
+        assert(s.playlistCurrent === 1, 'playlist current ' + s.playlistCurrent);
+        assert(s.videoDuration > 5.5 && s.videoDuration < 6.5, 'audio duration ' + s.videoDuration);
+        assert(s.bodyClasses.indexOf('audio-mode') !== -1, 'audio-mode class');
+        return { count: s.count, title: s.audioTitle, cover: s.audioCover };
+      } finally { await audioCleanup(); }
+    });
+
+    await step('audio_playback_controls', async () => {
+      if (!cfg.hasAudio) return { skipped: true };
+      try {
+        await pot().openFolder(cfg.audioDir);
+        await waitImage();
+        pot().loadImage(1);
+        let v = await pot().waitVideo(15000);
+        assert(v.ok, 'mp3 ready');
+        let s = await snap();
+        if (!s.videoMuted) pot().toggleMute();
+        s = await snap();
+        assert(s.videoMuted === true, 'muted');
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.4, 10000, 'audio playback progress');
+        s = await snap();
+        assert(s.videoPaused === false, 'audio playing');
+        assert(s.progressText.indexOf(' / 0:06') !== -1, 'audio progress text ' + s.progressText);
+        /* 暂停冻结 */
+        pot().togglePlay();
+        await sleep(200);
+        s = await snap();
+        assert(s.videoPaused === true, 'audio paused');
+        const p1 = s.videoCurrentTime;
+        await sleep(500);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - p1) < 0.06, 'paused stays ' + p1 + '->' + s.videoCurrentTime);
+        /* seek */
+        pot().videoSeek(4.0);
+        await sleep(350);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - 4.0) < 0.5, 'audio seek ' + s.videoCurrentTime);
+        /* 倍速 / 音量 */
+        pot().videoSpeed(2);
+        s = await snap();
+        assert(s.videoSpeed === 2, 'audio speed ' + s.videoSpeed);
+        pot().videoSpeed(1);
+        pot().videoVolume(60);
+        s = await snap();
+        assert(Math.abs(s.videoVolume - 60) <= 1, 'audio volume ' + s.videoVolume);
+        pot().videoVolume(100);
+        /* 续播记忆：停在 3.6s 切到图片再回来 */
+        pot().videoSeek(3.6);
+        await sleep(300);
+        pot().loadImage(0);
+        await waitImage();
+        s = await snap();
+        assert(s.videoActive === false && s.name === '01-pic.png', 'left audio');
+        pot().loadImage(1);
+        v = await pot().waitVideo(15000);
+        assert(v.ok, 'reopen mp3');
+        await sleep(450);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - 3.6) < 1.3, 'audio resume ' + s.videoCurrentTime);
+        /* 播完自动下一首（03-voice.flac） */
+        pot().videoSeek(Math.max(0, s.videoDuration - 0.15));
+        s = await snap();
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => { const x = await snap(); return x.audioActive && x.name === '03-voice.flac'; }, 10000, 'auto next audio');
+        v = await pot().waitVideo(10000);
+        assert(v.ok, 'next audio ready');
+        await waitUntil(async () => { const x = await snap(); return x.audioFormat === 'FLAC'; }, 4000, 'flac meta');
+        s = await snap();
+        assert(s.audioFormat === 'FLAC' && s.statusVideo.indexOf('FLAC') !== -1, 'flac next ' + s.statusVideo);
+        return { ok: true };
+      } finally { await audioCleanup(); }
+    });
+
+    await step('audio_formats_transcode', async () => {
+      if (!cfg.hasAudio) return { skipped: true };
+      try {
+        await pot().openFolder(cfg.audioDir);
+        await waitImage();
+        const detail = {};
+        /* 04 wav 直连 */
+        pot().loadImage(3);
+        let v = await pot().waitVideo(15000);
+        assert(v.ok && v.mode === 'direct', 'wav direct ' + JSON.stringify(v));
+        detail.wav = v.mode;
+        /* 05 原始 aac → 内置 ffmpeg 转码为 mp3 */
+        pot().loadImage(4);
+        v = await pot().waitVideo(30000);
+        assert(v.ok && v.mode === 'audio', 'aac transcode ' + JSON.stringify(v));
+        let s = await snap();
+        assert(s.name === '05-raw.aac' && s.statusVideo.indexOf('转码') !== -1, 'aac status ' + s.statusVideo);
+        detail.aac = v.mode;
+        /* 06 m4a 直连 */
+        pot().loadImage(5);
+        v = await pot().waitVideo(15000);
+        assert(v.ok && v.mode === 'direct' && v.mode === 'direct', 'm4a direct ' + JSON.stringify(v));
+        detail.m4a = v.mode;
+        /* 05 转码产物再次打开命中缓存 */
+        pot().loadImage(4);
+        v = await pot().waitVideo(10000);
+        assert(v.ok && v.mode === 'audio', 'aac reopen cached');
+        detail.aacCached = true;
+        /* 07 ogg 直连 */
+        pot().loadImage(6);
+        v = await pot().waitVideo(15000);
+        assert(v.ok && v.mode === 'direct', 'ogg direct ' + JSON.stringify(v));
+        detail.ogg = v.mode;
+        /* 08 opus 直连 */
+        pot().loadImage(7);
+        v = await pot().waitVideo(15000);
+        assert(v.ok && v.mode === 'direct', 'opus direct ' + JSON.stringify(v));
+        detail.opus = v.mode;
+        /* 09 wma → 转码为 mp3 并实际播放 */
+        pot().loadImage(8);
+        v = await pot().waitVideo(30000);
+        assert(v.ok && v.mode === 'audio', 'wma transcode ' + JSON.stringify(v));
+        s = await snap();
+        assert(s.name === '09-legacy.wma' && s.statusVideo.indexOf('转码') !== -1, 'wma status ' + s.statusVideo);
+        if (!s.videoMuted) pot().toggleMute();
+        s = await snap();
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'wma transcoded playback');
+        s = await snap();
+        if (!s.videoPaused || s.slideshowActive) pot().togglePlay();
+        await sleep(180);
+        s = await snap();
+        if (!s.videoPaused) pot().togglePlay();
+        if (s.slideshowActive) pot().cmd('toggleSlideshow');
+        await sleep(100);
+        detail.wma = v.mode;
+        /* 10 alac m4a → 转码（Chromium 不支持 ALAC） */
+        pot().loadImage(9);
+        v = await pot().waitVideo(30000);
+        assert(v.ok && v.mode === 'audio', 'alac transcode ' + JSON.stringify(v));
+        detail.alac = v.mode;
+        /* 网格视图中的音频占位卡 */
+        pot().cmd('toggleGrid');
+        await sleep(260);
+        s = await snap();
+        assert(s.view === 'grid' && s.gridCells > 0, 'grid with audio');
+        const acells = document.querySelectorAll('#grid-list .grid-thumb.audio-thumb').length;
+        assert(acells >= 1, 'audio grid placeholders ' + acells);
+        pot().cmd('toggleGrid');
+        await sleep(200);
+        /* ↓ 切到下一项图片 11-end.png */
+        pot().loadImage(9);
+        await pot().waitVideo(15000);
+        pot().key('ArrowDown');
+        await waitImage();
+        s = await snap();
+        assert(!s.videoActive && s.name === '11-end.png', 'down key to next image ' + s.name);
+        await pot().openFolder(cfg.longList);
+        await waitImage();
+        return detail;
+      } finally { await audioCleanup(); }
     });
 
     await step('grid_view', async () => {

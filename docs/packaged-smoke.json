@@ -1,10 +1,19 @@
 {
   "alwaysOnTop": false,
+  "audioActive": false,
+  "audioAlbum": "",
+  "audioArtist": "",
+  "audioBitrateKbps": 0,
+  "audioCover": false,
+  "audioFormat": "",
+  "audioLayerVisible": false,
+  "audioSampleRate": 0,
+  "audioTitle": "",
   "bodyClasses": "",
   "contentState": "shown",
   "count": 12,
   "dropVisible": false,
-  "elapsedMs": 1371,
+  "elapsedMs": 1507,
   "embeddedSubs": 0,
   "emptyTitle": "打开图片或文件夹开始浏览",
   "emptyVisible": false,
@@ -16,7 +25,7 @@
   "gridCurrent": -1,
   "gridSelected": 0,
   "gridVisible": false,
-  "imageSrc": "blob:http://tauri.localhost/c4ba84bf-202c-4e91-b94d-4ada94334193",
+  "imageSrc": "blob:http://tauri.localhost/30ab4ca6-d3ba-4c8d-a046-208e02a3a3cf",
   "imageState": "ready",
   "index": 0,
   "items": [
@@ -35,8 +44,9 @@
   ],
   "lastContent": {
     "kind": "full",
-    "ms": 29.5
+    "ms": 16.3
   },
+  "mediaKind": "",
   "modalButtons": [],
   "modalError": null,
   "modalInput": null,

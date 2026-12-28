@@ -22,10 +22,10 @@ if (!process.argv.includes('--no-build')) {
   if (r.status !== 0) throw new Error('cargo build 失败');
 }
 console.log('[2/2] 复制便携版 exe ...');
-const candidates = ['PotImageViewer.exe', 'Pot看图.exe', 'pot-image-viewer.exe'].map((n) => path.join(target, 'release', n));
+const candidates = ['pv-look.exe', 'PV LOOK.exe', 'PVLOOK.exe', 'PotImageViewer.exe', 'Pot看图.exe', 'pot-image-viewer.exe'].map((n) => path.join(target, 'release', n));
 const src = candidates.find((p) => fs.existsSync(p));
 if (!src) throw new Error('未找到 release 产物：' + candidates.join(', '));
-const dst = path.join(outDir, 'PotImageViewer-Portable-' + version + '.exe');
+const dst = path.join(outDir, 'PVLOOK-Portable-' + version + '.exe');
 fs.copyFileSync(src, dst);
 const st = fs.statSync(dst);
 const sha = crypto.createHash('sha256').update(fs.readFileSync(dst)).digest('hex');

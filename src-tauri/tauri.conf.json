@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Pot看图",
-  "version": "2.0.0",
-  "identifier": "com.mazzzor.potimageviewer",
+  "productName": "PV LOOK",
+  "version": "2.2.0",
+  "identifier": "com.mazzzor.pvlook",
   "build": {
     "frontendDist": "../frontend"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Pot 看图",
+        "title": "PV LOOK",
         "width": 1280,
         "height": 820,
         "minWidth": 780,

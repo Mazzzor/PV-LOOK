@@ -3,7 +3,7 @@
 //! 与 Electron 版同源协议方案等价：零 base64、可流式、可 CORS。
 
 use crate::fs_ops::{long_path, mime_of};
-use crate::natural::{is_image_file, is_video_file};
+use crate::natural::{is_audio_file, is_image_file, is_video_file};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,7 +99,7 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
         return Ok(());
     }
     let path = match q.get("p") {
-        Some(p) if if is_video_ep { is_video_file(p) } else { is_image_file(p) } => p.clone(),
+        Some(p) if if is_video_ep { is_video_file(p) || is_audio_file(p) } else { is_image_file(p) } => p.clone(),
         Some(_) => {
             respond(&mut stream, 403, "text/plain", b"forbidden type")?;
             return Ok(());

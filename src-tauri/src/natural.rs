@@ -30,9 +30,19 @@ pub fn is_video_file(name: &str) -> bool {
     VIDEO_EXTENSIONS.contains(&e.as_str())
 }
 
-/// 图片或视频（播放列表混排的媒体条目）
+/// 音频扩展名白名单（mp3/flac/wav/m4a/aac/ogg/opus 等直连，其余如 wma 走内置 ffmpeg 解码为 mp3）
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "wav", "m4a", "m4b", "aac", "ogg", "oga", "opus", "weba", "wma", "ape", "aiff", "aif", "mka", "amr", "ac3", "dts", "mp2", "wv", "tak",
+];
+
+pub fn is_audio_file(name: &str) -> bool {
+    let e = ext_of(name);
+    AUDIO_EXTENSIONS.contains(&e.as_str())
+}
+
+/// 图片、视频或音频（播放列表混排的媒体条目）
 pub fn is_media_file(name: &str) -> bool {
-    is_image_file(name) || is_video_file(name)
+    is_image_file(name) || is_video_file(name) || is_audio_file(name)
 }
 
 /// 自然排序比较：数字段按数值比较，大小写不敏感，最后用原始字符串兜底
@@ -193,7 +203,7 @@ pub fn validate_rename(old_name: &str, raw_new: &str) -> Result<String, String> 
         return Err("文件名过长".into());
     }
     if !is_media_file(new_name) {
-        return Err("新文件名必须保留图片或视频扩展名（如 .png/.jpg/.mp4/.mkv）".into());
+        return Err("新文件名必须保留图片、视频或音频扩展名（如 .png/.jpg/.mp4/.mkv/.mp3）".into());
     }
     Ok(new_name.to_string())
 }
@@ -222,6 +232,14 @@ mod tests {
         assert!(!is_video_file("notes.txt"));
         assert!(is_media_file("pic.png") && is_media_file("movie.mkv"));
         assert!(!is_media_file("readme.md"));
+        assert!(is_audio_file("song.MP3"));
+        assert!(is_audio_file("a.flac") && is_audio_file("b.wav") && is_audio_file("c.m4a") && is_audio_file("d.ogg") && is_audio_file("e.opus"));
+        assert!(is_audio_file("legacy.wma"));
+        assert!(!is_audio_file("movie.mp4") && !is_audio_file("pic.png") && !is_audio_file("notes.txt"));
+        assert!(is_media_file("song.mp3") && is_media_file("movie.mkv") && is_media_file("pic.png"));
+        assert!(!is_media_file("readme.md"));
+        assert!(validate_rename("a.png", "b.mp3").is_ok());
+        assert!(validate_rename("song.mp3", "song2.flac").is_ok());
         assert!(validate_rename("a.png", "b.mp4").is_ok());
         assert!(validate_rename("a.mkv", "a.mkv").is_err());
         assert!(validate_rename("a.mkv", "b.avi").is_ok());

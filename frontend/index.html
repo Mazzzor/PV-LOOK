@@ -2,16 +2,16 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>Pot 看图</title>
+  <title>PV LOOK</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <!-- 顶部标题 / 菜单栏 -->
   <header id="titlebar">
     <div class="tb-left">
-      <div class="brand" title="Pot 看图">
-        <span class="brand-mark">P</span>
-        <span class="brand-name">Pot 看图</span>
+      <div class="brand" title="PV LOOK">
+        <span class="brand-mark">PV</span>
+        <span class="brand-name">PV LOOK</span>
       </div>
       <nav class="menubar" id="menubar"></nav>
     </div>
@@ -40,10 +40,27 @@
           <div id="video-bigplay" class="video-bigplay" hidden data-icon="play"></div>
         </div>
 
+        <!-- 音频播放层：封面 / 曲目信息（仅当前项为音频时显示） -->
+        <div id="audio-layer" hidden>
+          <div class="audio-card">
+            <div class="audio-cover" id="audio-cover">
+              <img id="audio-cover-img" alt="封面" hidden>
+              <span class="audio-note" id="audio-note" data-icon="audioColor"></span>
+            </div>
+            <div class="audio-info">
+              <div class="audio-title" id="audio-title">音频</div>
+              <div class="audio-artist" id="audio-artist"></div>
+              <div class="audio-album" id="audio-album"></div>
+              <div class="audio-file" id="audio-file"></div>
+            </div>
+          </div>
+          <div class="audio-bigplay" id="audio-bigplay" hidden data-icon="play"></div>
+        </div>
+
         <div id="empty-state">
           <div class="empty-art" data-icon="empty"></div>
           <div class="empty-title" id="empty-title">打开图片或文件夹开始浏览</div>
-          <div class="empty-sub" id="empty-sub">支持 jpg / png / gif / bmp / webp / svg / avif / ico 与 mp4 / mkv / avi / mov / flv / webm 等视频，可直接把文件或文件夹拖进窗口</div>
+          <div class="empty-sub" id="empty-sub">支持 jpg / png / gif / bmp / webp / svg / avif / ico，mp4 / mkv / avi / mov / flv / webm 等视频，mp3 / flac / wav / m4a / aac / ogg / opus / wma 等音频，可直接把文件或文件夹拖进窗口</div>
           <div class="empty-actions">
             <button class="btn btn-primary" id="empty-open-file" data-icon-text="folder">打开图片</button>
             <button class="btn" id="empty-open-folder" data-icon-text="folder-open">打开文件夹</button>

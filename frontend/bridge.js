@@ -1,4 +1,4 @@
-/* Pot 看图 —— Tauri 2 桥接层：把 window.potApi 映射到 Rust 命令 / 窗口 API */
+/* PV LOOK —— Tauri 2 桥接层：把 window.potApi 映射到 Rust 命令 / 窗口 API */
 (function () {
   'use strict';
 
@@ -211,6 +211,7 @@
     subtitleFind: function (p) { return invoke('subtitle_find', { path: String(p) }); },
     subtitleRead: function (p) { return invoke('subtitle_read', { path: String(p) }); },
     subtitleExtract: function (p, index) { return invoke('subtitle_extract', { path: String(p), index: Number(index) }); },
+    audioMeta: function (p) { return invoke('audio_meta', { path: String(p) }); },
 
     onOpenPaths: function (cb) {
       openPathListeners.push(cb);

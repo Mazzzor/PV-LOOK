@@ -1,0 +1,296 @@
+{
+  "backend": "tauri",
+  "checks": [
+    {
+      "detail": {
+        "count": 1200,
+        "rows": 29
+      },
+      "name": "playlist_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "cells": 30
+      },
+      "name": "grid_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "after": 2300,
+        "before": 2300,
+        "visible": true
+      },
+      "name": "long_list_scroll_anchor",
+      "pass": true
+    },
+    {
+      "detail": {
+        "directMs": 18,
+        "directOk": true,
+        "remuxMs": 347,
+        "remuxOk": true,
+        "transcodeCachedMs": 92,
+        "transcodeCachedOk": true,
+        "transcodeMs": 550,
+        "transcodeOk": true
+      },
+      "name": "video_playable",
+      "pass": true
+    },
+    {
+      "detail": {
+        "mp3DirectMs": 17,
+        "mp3Ok": true,
+        "wmaCachedMs": 86,
+        "wmaCachedOk": true,
+        "wmaOk": true,
+        "wmaTranscodeMs": 354
+      },
+      "name": "audio_playable",
+      "pass": true
+    },
+    {
+      "detail": {
+        "growthMB": -0.1
+      },
+      "name": "memory_growth_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 1554368,
+        "limit": 167772160
+      },
+      "name": "blob_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 0,
+        "limit": 50331648
+      },
+      "name": "thumb_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "folder": "<project>\\test\\.data\\huge"
+      },
+      "name": "rapid_open_latest_wins",
+      "pass": true
+    },
+    {
+      "detail": {
+        "toast": "无法读取文件夹：文件夹不存在或已被移动"
+      },
+      "name": "missing_folder_friendly",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true,
+        "w": 640
+      },
+      "name": "long_path_ok",
+      "pass": true
+    }
+  ],
+  "consoleErrors": [],
+  "meta": {
+    "initElapsedMs": 844,
+    "label": "v22"
+  },
+  "metrics": {
+    "audio": {
+      "mp3DirectMs": 17,
+      "mp3Ok": true,
+      "wmaCachedMs": 86,
+      "wmaCachedOk": true,
+      "wmaOk": true,
+      "wmaTranscodeMs": 354
+    },
+    "grid_many": {
+      "cellsInitial": 30,
+      "domNodes": 639,
+      "firstThumbsMs": 87,
+      "renderMs": 5.1,
+      "scrollStopsMs": [
+        115.5,
+        90.2,
+        91.5,
+        95
+      ]
+    },
+    "ipc": {
+      "listChildrenMedian": 4.7,
+      "listChildrenMs": [
+        4.7,
+        6,
+        3.9
+      ],
+      "listImagesMedian": 5.2,
+      "listImagesMs": [
+        5.9,
+        3.9,
+        5.2,
+        6.1,
+        4.3
+      ]
+    },
+    "large_image": {
+      "coldFirstContentMs": 28.9,
+      "coldFullMs": 28.9,
+      "dims": "8000x6000",
+      "ok": true,
+      "warmFirstContentMs": 13.8,
+      "warmFullMs": 13.8
+    },
+    "long_list_scroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "memory_stress": {
+      "memAfter": {
+        "peakWorkingSetMB": 79.93,
+        "privateMB": 40.43,
+        "workingSetMB": 71.89
+      },
+      "memBefore": {
+        "peakWorkingSetMB": 79.93,
+        "privateMB": 40.63,
+        "workingSetMB": 71.66
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "switchesMs": 633,
+          "totalMs": 669,
+          "workingSetMB": 71.95
+        },
+        {
+          "round": 2,
+          "switchesMs": 633,
+          "totalMs": 699,
+          "workingSetMB": 71.93
+        },
+        {
+          "round": 3,
+          "switchesMs": 634,
+          "totalMs": 686,
+          "workingSetMB": 71.89
+        }
+      ],
+      "workingSetGrowthRound1to3MB": -0.1
+    },
+    "open_many": {
+      "count": 1200,
+      "domNodes": 479,
+      "openMs": 11,
+      "openMsRuns": [
+        95,
+        11,
+        11
+      ],
+      "playlistRenderedRows": 29
+    },
+    "startup": {
+      "toReadyMs": 844
+    },
+    "stats": {
+      "blobCacheBytes": 1554368,
+      "blobCacheEntries": 16,
+      "blobCacheHits": 24,
+      "blobCacheLimitBytes": 167772160,
+      "blobCacheLimitEntries": 16,
+      "blobCacheMisses": 1095,
+      "blobEvictions": 901,
+      "blobFetchBytes": 105418975,
+      "blobFetches": 917,
+      "displayUrlActive": false,
+      "fullFromCache": 24,
+      "fullLoads": 568,
+      "gridDomCells": 30,
+      "gridWindows": 5,
+      "lastBlobWaitMs": 5,
+      "lastDecodeMs": 0.8,
+      "lastFirstContentMs": null,
+      "lastFullLoadMs": 5.6,
+      "playlistDomRows": 36,
+      "playlistRowsTotal": 1229,
+      "playlistWindows": 1658,
+      "prefetchSkips": 0,
+      "prefetches": 552,
+      "previewCancelled": 1,
+      "previewFailed": 0,
+      "previewFromBlob": 0,
+      "previewFromThumb": 0,
+      "previewShown": 0,
+      "previewVisible": false,
+      "thumbActive": 0,
+      "thumbCacheBytes": 0,
+      "thumbCacheEntries": 0,
+      "thumbCacheLimitBytes": 50331648,
+      "thumbCacheLimitEntries": 400,
+      "thumbEvictions": 0,
+      "thumbQueueLength": 0,
+      "thumbsCacheHits": 0,
+      "thumbsCanceled": 122,
+      "thumbsDecoded": 75,
+      "thumbsFailed": 0,
+      "thumbsRequested": 185,
+      "treeRowCount": 1229
+    },
+    "switch_random": {
+      "avgMs": 7.45,
+      "worstMs": 17.6
+    },
+    "switch_seq_cold": {
+      "avgMs": 6.18,
+      "runs": [
+        5.98,
+        6.18,
+        6.21
+      ]
+    },
+    "video": {
+      "directMs": 18,
+      "directOk": true,
+      "remuxMs": 347,
+      "remuxOk": true,
+      "transcodeCachedMs": 92,
+      "transcodeCachedOk": true,
+      "transcodeMs": 550,
+      "transcodeOk": true
+    },
+    "zoom_pan": {
+      "zoom40OpsMs": 3.2
+    }
+  },
+  "ok": true,
+  "summary": {
+    "checksPassed": 11,
+    "checksTotal": 11,
+    "consoleErrors": 0,
+    "gridFirstThumbsMs": 87,
+    "gridRenderMs": 5.1,
+    "hugeFirstContentMs": 28.9,
+    "hugeWarmMs": 13.8,
+    "listChildrenMedianMs": 4.7,
+    "listIpcMedianMs": 5.2,
+    "longScroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "openManyMs": 11,
+    "privateMB": 40.43,
+    "startupMs": 844,
+    "switchColdAvgMs": 6.18,
+    "switchRandomAvgMs": 7.45,
+    "workingSetMB": 71.89
+  },
+  "time": "2026-12-28T09:30:00.055Z"
+}

@@ -364,3 +364,22 @@ test('validateRename：允许图片或视频扩展名，拒绝其它', () => {
   assert.equal(bad.ok, false);
   assert.ok(bad.error.indexOf('扩展名') !== -1);
 });
+
+test('音频扩展名与直连判定（mp3/flac/wav/m4a/aac/ogg/opus/wma…）', () => {
+  for (const name of ['song.MP3', 'a.flac', 'b.wav', 'c.m4a', 'd.aac', 'e.ogg', 'f.oga', 'g.opus', 'h.wma', 'i.ape', 'j.mka']) {
+    assert.equal(core.isAudioFile(name), true, name + ' 应为音频');
+    assert.equal(core.isMediaFile(name), true, name + ' 应为媒体');
+  }
+  for (const name of ['pic.png', 'clip.mp4', 'notes.txt', 'noext', '']) {
+    assert.equal(core.isAudioFile(name), false, String(name) + ' 不应为音频');
+  }
+  for (const name of ['a.mp3', 'b.flac', 'c.wav', 'd.ogg', 'e.oga', 'f.opus', 'g.m4a', 'h.weba']) {
+    assert.equal(core.isDirectAudio(name), true, name + ' 应直连');
+  }
+  for (const name of ['x.aac', 'y.wma', 'z.ape', 'w.mka', 'v.mp4']) {
+    assert.equal(core.isDirectAudio(name), false, name + ' 需内置解码或不是音频');
+  }
+  assert.equal(core.validateRename('a.png', 'b.mp3').ok, true);
+  assert.equal(core.validateRename('song.mp3', 'song2.flac').ok, true);
+  assert.equal(core.validateRename('a.png', 'b.txt').ok, false);
+});

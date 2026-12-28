@@ -1,0 +1,31 @@
+{
+  "label": "v22",
+  "time": "2026-12-28T09:30:06.205Z",
+  "exe": "src-tauri\\target\\release\\pv-look.exe",
+  "runs": [
+    {
+      "wallMs": 965,
+      "elapsedMs": 901
+    },
+    {
+      "wallMs": 872,
+      "elapsedMs": 830
+    },
+    {
+      "wallMs": 852,
+      "elapsedMs": 810
+    },
+    {
+      "wallMs": 886,
+      "elapsedMs": 841
+    },
+    {
+      "wallMs": 870,
+      "elapsedMs": 829
+    }
+  ],
+  "wallMedianMs": 872,
+  "wallMinMs": 852,
+  "elapsedMedianMs": 830,
+  "elapsedMinMs": 810
+}

@@ -29,7 +29,13 @@ pub fn settings_dir() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| dirs_fallback());
-    base.join("PotImageViewer")
+    base.join("PVLOOK")
+}
+
+/// 旧版（v2.1.0 及更早，应用名 Pot 看图）设置目录：仅用于首次迁移读取
+fn legacy_settings_path() -> Option<PathBuf> {
+    let base = std::env::var("APPDATA").ok().map(PathBuf::from)?;
+    Some(base.join("PotImageViewer").join("settings.json"))
 }
 
 fn dirs_fallback() -> PathBuf {
@@ -45,7 +51,19 @@ pub fn load() -> Value {
     let path = settings_path();
     let raw = match std::fs::read_to_string(&path) {
         Ok(s) => s,
-        Err(_) => return default_settings(),
+        Err(_) => {
+            // 首次运行 PV LOOK：尝试沿用旧版设置（不修改旧文件，仅读取）
+            if std::env::var("POT_USER_DATA").is_err() {
+                if let Some(legacy) = legacy_settings_path() {
+                    if let Ok(s) = std::fs::read_to_string(legacy) {
+                        if let Ok(v) = serde_json::from_str::<Value>(&s) {
+                            return sanitize(&v);
+                        }
+                    }
+                }
+            }
+            return default_settings();
+        }
     };
     let parsed: Value = match serde_json::from_str(&raw) {
         Ok(v) => v,

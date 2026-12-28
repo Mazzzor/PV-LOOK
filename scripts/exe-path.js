@@ -8,7 +8,7 @@ function findExe() {
   if (process.env.POT_TAURI_EXE) cands.push(process.env.POT_TAURI_EXE);
   const target = process.env.CARGO_TARGET_DIR || path.join(__dirname, '..', 'src-tauri', 'target');
   for (const profile of ['release', 'debug']) {
-    for (const name of ['PotImageViewer.exe', 'Pot看图.exe', 'pot-image-viewer.exe']) {
+    for (const name of ['pv-look.exe', 'PV LOOK.exe', 'PVLOOK.exe', 'PotImageViewer.exe', 'Pot看图.exe', 'pot-image-viewer.exe']) {
       cands.push(path.join(target, profile, name));
     }
   }
