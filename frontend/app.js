@@ -75,7 +75,6 @@
     btnDelete: $('#btn-delete'),
     btnFullscreen: $('#btn-fullscreen'),
     stName: $('#st-name'),
-    stPath: $('#st-path'),
     stDims: $('#st-dims'),
     stFileSize: $('#st-filesize'),
     stIndex: $('#st-index'),
@@ -3745,12 +3744,9 @@
 
   function updateStatus() {
     const item = currentItem();
-    const folder = state.folder || '';
     if (!item) {
       setText(els.stName, '未打开图片');
       setTitle(els.stName, '');
-      setText(els.stPath, folder);
-      setTitle(els.stPath, folder);
       setText(els.stDims, '');
       setText(els.stFileSize, '');
       setText(els.stIndex, '0 / 0');
@@ -3760,8 +3756,6 @@
     }
     setText(els.stName, item.name);
     setTitle(els.stName, item.path);
-    setText(els.stPath, folder);
-    setTitle(els.stPath, folder);
     if (state.video.active && state.video.kind === 'audio') {
       const v = state.video;
       const m = v.meta || {};
@@ -5651,11 +5645,12 @@
         treeRowCount: state.treeFlat.length,
         searchQuery: state.searchQuery,
         sortMode: state.sortMode,
-        statusName: els.stName.textContent,
-        statusDims: els.stDims.textContent,
-        statusFileSize: els.stFileSize.textContent,
-        statusIndex: els.stIndex.textContent,
-        statusZoom: els.stZoom.textContent,
+        statusName: els.stName ? els.stName.textContent : '',
+        statusNameTitle: els.stName ? els.stName.title : '',
+        statusDims: els.stDims ? els.stDims.textContent : '',
+        statusFileSize: els.stFileSize ? els.stFileSize.textContent : '',
+        statusIndex: els.stIndex ? els.stIndex.textContent : '',
+        statusZoom: els.stZoom ? els.stZoom.textContent : '',
         zoomLabel: els.zoomLabel.textContent,
         emptyVisible: !els.emptyState.hidden,
         emptyTitle: els.emptyTitle.textContent,
@@ -5721,6 +5716,7 @@
         subtitleItems: (state.sub.items || []).map((s) => s.name),
         embeddedSubs: (state.video.probe && state.video.probe.subs) ? state.video.probe.subs.length : 0,
         statusVideo: els.stVideo ? els.stVideo.textContent : '',
+        tbInfoVisible: !!(document.getElementById('tb-info') && document.getElementById('tb-info').getBoundingClientRect().width > 0),
       };
     },
     stats: getStats,
@@ -5972,15 +5968,18 @@
         btnNext: rect(els.btnNext),
         btnSlideshow: rect(els.btnSlideshow),
         progress: rect(els.progressWrap),
-        statusbar: rect(document.getElementById('statusbar')),
+        tbInfo: rect(document.getElementById('tb-info')),
+        controlbar: rect(document.getElementById('controlbar')),
         sidebar: rect(els.sidebar),
         stage: rect(els.stage),
       };
+      const cb = document.getElementById('controlbar');
       return {
         vw: window.innerWidth, vh: window.innerHeight,
         bodyClasses: document.body.className,
         overflowX: Math.max(0, (document.documentElement.scrollWidth || 0) - (window.innerWidth || 0)),
         overflowY: Math.max(0, (document.documentElement.scrollHeight || 0) - (window.innerHeight || 0)),
+        controlOverflowX: cb ? Math.max(0, cb.scrollWidth - cb.clientWidth) : 0,
         items: items,
         clickable: ['titlebar', 'menubar', 'btnPrev', 'btnNext', 'btnSlideshow', 'progress', 'stage'].filter((k) => inView(items[k])),
         sidebarShown: !!(items.sidebar && items.sidebar.visible),

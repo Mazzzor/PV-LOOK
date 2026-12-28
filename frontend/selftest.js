@@ -69,6 +69,7 @@
       const s = await snap();
       assert(s.ready === true, 'ready flag');
       assert(s.count === 0 && s.emptyVisible === true, 'initial empty state');
+      assert(s.statusName === '未打开图片', 'initial tb-info name ' + s.statusName);
       return { title: document.title, panel: s.panelTitle };
     });
 
@@ -1370,6 +1371,180 @@
       await waitImage();
       const s = await snap();
       assert(s.view === 'single', 'view restored single after menu tests: ' + s.view);
+      return detail;
+    });
+
+    await step('tb_info_status', async () => {
+      if (!api.windowSetSize) return { skipped: true };
+      assert(!document.getElementById('statusbar'), '#statusbar must be removed');
+      const info = document.getElementById('tb-info');
+      const minBtn = document.getElementById('btn-win-min');
+      assert(info && minBtn, '#tb-info and #btn-win-min exist');
+      await api.windowSetSize(1280, 820);
+      await sleep(420);
+      const ir = info.getBoundingClientRect();
+      const mr = minBtn.getBoundingClientRect();
+      assert(ir.width > 0 && ir.height > 0, 'tb-info visible: ' + JSON.stringify(ir));
+      assert(ir.right <= mr.left + 2, 'tb-info must be left of minimize button: ' + JSON.stringify({ right: ir.right, minLeft: mr.left }));
+      assert(ir.top >= 0 && ir.bottom <= 40, 'tb-info inside titlebar: ' + JSON.stringify(ir));
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      let s = await snap();
+      assert(s.statusName === cfg.expectedNames[0], 'st-name ' + s.statusName);
+      assert(s.statusDims === '1280 × 720', 'st-dims ' + s.statusDims);
+      assert(s.statusIndex === '1 / ' + s.items.length, 'st-index ' + s.statusIndex);
+      assert(s.statusZoom && s.statusZoom !== '—', 'st-zoom ' + s.statusZoom);
+      assert(document.getElementById('st-name').title === s.path, 'st-name title full path: ' + document.getElementById('st-name').title + ' vs ' + s.path);
+      assert(document.getElementById('st-video').textContent === '', 'st-video empty for image');
+      /* 视频 */
+      if (cfg.hasVideos) {
+        await pot().openFolder(cfg.mediaDir);
+        await waitImage();
+        pot().clickPlaylist(1);
+        const v = await pot().waitVideo(15000);
+        assert(v.ok, 'video ready for tb-info');
+        s = await snap();
+        assert(s.statusDims === '320 × 180', 'video st-dims ' + s.statusDims);
+        assert(document.getElementById('st-video').textContent.indexOf('视频') !== -1, 'video st-video ' + document.getElementById('st-video').textContent);
+        assert(document.getElementById('st-name').title === s.path, 'video st-name title full path');
+      }
+      /* 音频 */
+      if (cfg.hasAudio) {
+        await pot().openFolder(cfg.audioDir);
+        await waitImage();
+        pot().loadImage(1);
+        const v = await pot().waitVideo(15000);
+        assert(v.ok, 'audio ready for tb-info');
+        s = await snap();
+        assert(document.getElementById('st-video').textContent.indexOf('音频') !== -1, 'audio st-video ' + document.getElementById('st-video').textContent);
+        assert(s.statusDims.indexOf('封面') !== -1 || s.statusDims === '音频', 'audio st-dims ' + s.statusDims);
+        assert(document.getElementById('st-name').title === s.path, 'audio st-name title full path');
+      }
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      return { rect: { x: Math.round(ir.left), y: Math.round(ir.top), w: Math.round(ir.width), h: Math.round(ir.height) }, gapToMin: Math.round(mr.left - ir.right) };
+    });
+
+    await step('controlbar_responsive', async () => {
+      if (!api.windowSetSize) return { skipped: true };
+      const widths = [1280, 900, 750, 630, 510, 410, 320, 240, 150];
+      const detail = { image: {}, video: {} };
+      const cssShown = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden';
+      };
+      const shown = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el || !cssShown(sel)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const checkCore = (tag) => {
+        const vw = window.innerWidth, vh = window.innerHeight;
+        const cb = document.getElementById('controlbar');
+        const cbr = cb.getBoundingClientRect();
+        assert(cb.scrollWidth <= cb.clientWidth + 2, tag + ': controlbar overflow ' + JSON.stringify({ sw: cb.scrollWidth, cw: cb.clientWidth }));
+        assert(cbr.left >= -1 && cbr.right <= vw + 1 && cbr.bottom <= vh + 1, tag + ': controlbar in viewport ' + JSON.stringify({ cbr, vw, vh }));
+        const targets = { prev: document.getElementById('btn-prev'), play: document.getElementById('btn-slideshow'), next: document.getElementById('btn-next'), progress: document.getElementById('progress-wrap') };
+        for (const k of Object.keys(targets)) {
+          const el = targets[k];
+          const r = el.getBoundingClientRect();
+          assert(r.width > 0 && r.height > 0, tag + ': ' + k + ' has size ' + JSON.stringify(r));
+          assert(r.left >= -0.5 && r.top >= -0.5 && r.right <= vw + 0.5 && r.bottom <= vh + 0.5, tag + ': ' + k + ' in viewport ' + JSON.stringify({ r, vw, vh }));
+          const cx = Math.max(0, Math.min(vw - 1, r.left + r.width / 2));
+          const cy = Math.max(0, Math.min(vh - 1, r.top + r.height / 2));
+          const hit = document.elementFromPoint(cx, cy);
+          assert(hit && (hit === el || el.contains(hit)), tag + ': elementFromPoint hits ' + k + ' got ' + (hit ? (hit.id || hit.className || hit.tagName) : 'null'));
+        }
+        return { sw: cb.scrollWidth, cw: cb.clientWidth };
+      };
+      const hFor = (w) => (w <= 150 ? 110 : (w <= 240 ? 160 : (w <= 320 ? 200 : 820)));
+
+      /* ---- 图片模式：验证 tb-info 响应 + .ctl-zoom / 网格 / 重命名 等 ---- */
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      for (const w of widths) {
+        await api.windowSetSize(w, hFor(w));
+        await sleep(380);
+        const iw = window.innerWidth, ih = window.innerHeight;
+        const tag = 'image@' + w + '(' + iw + 'x' + ih + ')';
+        const core = checkCore(tag);
+        assert(shown('#tb-info') === (iw >= 560), tag + ': tb-info visibility');
+        if (iw >= 560) {
+          const ir = document.getElementById('tb-info').getBoundingClientRect();
+          const mr = document.getElementById('btn-win-min').getBoundingClientRect();
+          assert(ir.right <= mr.left + 2, tag + ': tb-info left of min button ' + JSON.stringify({ right: ir.right, minLeft: mr.left }));
+        }
+        assert(shown('#st-dims') === (iw >= 1080), tag + ': st-dims visibility');
+        assert(cssShown('#st-video') === (iw >= 900), tag + ': st-video visibility');
+        assert(shown('#st-zoom') === (iw >= 760), tag + ': st-zoom visibility');
+        assert(shown('#st-index') === (iw >= 640), tag + ': st-index visibility');
+        if (iw >= 560 && iw < 760) {
+          assert(getComputedStyle(document.getElementById('st-name')).maxWidth === '110px', tag + ': st-name max-width 110px got ' + getComputedStyle(document.getElementById('st-name')).maxWidth);
+        }
+        assert(shown('.ctl-zoom') === (iw > 640), tag + ': .ctl-zoom visibility');
+        assert(shown('.interval-wrap') === (iw > 760), tag + ': interval-wrap visibility');
+        assert(shown('#btn-actual') === (iw > 760), tag + ': btn-actual visibility');
+        assert(shown('#btn-rename') === (iw > 420), tag + ': btn-rename visibility');
+        assert(shown('#btn-grid') === (iw > 420), tag + ': btn-grid visibility');
+        assert(shown('.ctl-video') === false, tag + ': ctl-video hidden in image mode');
+        assert(shown('#progress-text') === (iw > 520), tag + ': progress-text visibility');
+        detail.image[w] = { inner: [iw, ih], core: core };
+      }
+      /* 缩回 1280：全部恢复 */
+      await api.windowSetSize(1280, 820);
+      await sleep(420);
+      ['#st-name', '#st-dims', '#st-index', '#st-zoom', '#tb-info', '.interval-wrap', '#btn-actual', '#btn-rename', '#btn-grid', '#progress-text'].forEach((sel) => {
+        assert(shown(sel), 'restored visible: ' + sel);
+      });
+      assert(shown('.ctl-zoom'), 'restored visible: .ctl-zoom');
+      assert(shown('.ctl-video') === false, 'ctl-video still hidden in image mode at 1280');
+
+      /* ---- 视频模式：验证 音量条宽度/隐藏、速度、字幕、静音，以及最紧凑布局无溢出 ---- */
+      if (cfg.hasVideos) {
+        await pot().openFolder(cfg.mediaDir);
+        await waitImage();
+        pot().clickPlaylist(1);
+        const v = await pot().waitVideo(15000);
+        assert(v.ok, 'video ready for controlbar');
+        for (const w of widths) {
+          await api.windowSetSize(w, hFor(w));
+          await sleep(380);
+          const iw = window.innerWidth, ih = window.innerHeight;
+          const tag = 'video@' + w + '(' + iw + 'x' + ih + ')';
+          const core = checkCore(tag);
+          const vol = document.getElementById('video-volume');
+          let expectVolW = '74px';
+          if (iw <= 920) expectVolW = '64px';
+          if (iw <= 760) expectVolW = '52px';
+          if (iw <= 640) expectVolW = '40px';
+          if (iw <= 520) expectVolW = 'none';
+          if (expectVolW === 'none') {
+            assert(cssShown('#video-volume') === false, tag + ': video-volume hidden');
+          } else {
+            assert(shown('#video-volume') === true, tag + ': video-volume shown');
+            assert(getComputedStyle(vol).width === expectVolW, tag + ': video-volume width expected ' + expectVolW + ' got ' + getComputedStyle(vol).width);
+          }
+          assert(shown('#video-speed') === (iw > 760), tag + ': video-speed visibility');
+          assert(shown('#btn-v-sub') === (iw > 520), tag + ': btn-v-sub visibility');
+          assert(shown('#btn-v-mute') === (iw > 200), tag + ': btn-v-mute visibility');
+          assert(shown('#btn-delete') === (iw > 200), tag + ': btn-delete visibility');
+          assert(shown('#btn-fullscreen') === (iw > 200), tag + ': btn-fullscreen visibility');
+          detail.video[w] = { inner: [iw, ih], core: core };
+        }
+        await api.windowSetSize(1280, 820);
+        await sleep(420);
+        assert(getComputedStyle(document.getElementById('video-volume')).width === '74px', 'volume restored 74px got ' + getComputedStyle(document.getElementById('video-volume')).width);
+        ['#video-speed', '#btn-v-sub', '#btn-v-mute', '#btn-delete', '#btn-fullscreen', '#video-volume'].forEach((sel) => {
+          assert(shown(sel), 'video control restored at 1280: ' + sel);
+        });
+        const cb = document.getElementById('controlbar');
+        assert(cb.scrollWidth <= cb.clientWidth + 2, 'video controlbar no overflow at 1280');
+      }
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
       return detail;
     });
 

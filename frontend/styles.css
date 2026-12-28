@@ -19,7 +19,6 @@
   --radius: 6px;
   --titlebar-h: 36px;
   --control-h: 48px;
-  --status-h: 26px;
   --font: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
 }
 
@@ -741,36 +740,35 @@ body.no-sidebar #sidebar { display: none; }
 }
 .zoom-label:hover { background: var(--bg-3); color: #fff; }
 
-/* ===== 状态栏 ===== */
-#statusbar {
-  flex: 0 0 var(--status-h);
-  height: var(--status-h);
+/* ===== 顶栏信息条（v2.3.4：原底部状态栏迁移到最小化按钮左侧） ===== */
+#tb-info {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 0 12px;
-  background: #0d1014;
-  border-top: 1px solid var(--border-soft);
+  gap: 8px;
+  min-width: 0;
+  max-width: min(46vw, 560px);
+  flex: 0 1 auto;
+  margin-right: 8px;
+  overflow: hidden;
+  white-space: nowrap;
   font-size: 11.5px;
+  line-height: 1;
   color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+}
+#tb-info > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.st-left { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1 1 auto; }
-.st-name { color: #d3d9e2; font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 45%; flex: 0 1 auto; }
-.st-path { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; flex: 1 1 auto; min-width: 0; }
-.st-right { display: flex; align-items: center; gap: 16px; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
-.st-item { position: relative; }
-.st-item + .st-item::before {
-  content: "";
-  position: absolute;
-  left: -9px; top: 50%;
-  width: 1px; height: 11px;
-  margin-top: -5px;
-  background: #2b323c;
-}
-.st-index { color: #c6cdd8; }
-.st-zoom { color: var(--accent); font-weight: 600; min-width: 70px; text-align: right; }
+#st-name { color: #e9edf3; font-weight: 600; max-width: 180px; flex: 0 1 auto; }
+#st-dims { color: var(--text-dim); flex: 0 1 auto; }
+#st-index { color: #c6cdd8; flex: 0 0 auto; }
+#st-zoom { color: var(--accent); font-weight: 600; flex: 0 0 auto; }
+#st-video { color: #9fd0ff; flex: 0 1 auto; }
 
 /* ===== 按钮 ===== */
 .btn {
@@ -899,7 +897,6 @@ body.no-sidebar #sidebar { display: none; }
 body.fullscreen #titlebar { display: none; }
 body.fullscreen #sidebar { display: none; }
 body.fullscreen #controlbar { background: rgba(13, 16, 20, 0.86); }
-body.fullscreen #statusbar { background: rgba(10, 12, 15, 0.86); }
 
 /* 窄窗口时收紧 */
 @media (max-width: 1080px) {
@@ -908,7 +905,6 @@ body.fullscreen #statusbar { background: rgba(10, 12, 15, 0.86); }
 }
 @media (max-width: 920px) {
   .brand-name { display: none; }
-  .st-path { display: none; }
 }
 
 /* ===== 视频播放层（v2.1.0） ===== */
@@ -1054,7 +1050,6 @@ body.video-mode #sidebar { display: flex; }
   background: rgba(255, 255, 255, 0.22);
   transition: width 0.2s linear;
 }
-.st-video { color: #9fd0ff; }
 /* 网格里的视频占位卡片 */
 .grid-thumb.video-thumb {
   display: flex;
@@ -1286,17 +1281,7 @@ body.narrow .menu-label { white-space: normal; overflow-wrap: anywhere; min-widt
 body.narrow .menu-accel { padding-left: 8px; }
 body.narrow #sidebar { width: 208px; }
 body.tiny #sidebar { width: 172px; }
-body.narrow .st-path { display: none; }
-body.tiny .st-filesize, body.tiny .st-index { display: none; }
 body.tiny .brand-name { display: none; }
-body.tiny .ctl-zoom, body.tiny .interval-wrap { display: none; }
-body.tiny .progress-text { min-width: 48px; font-size: 11px; }
-body.tiny .tb { width: 28px; height: 28px; }
-body.tiny .tb-play { width: 32px; height: 30px; }
-body.tiny .tb-text { padding: 0 6px; font-size: 11px; }
-body.tiny .ctl-sep { margin: 0 2px; }
-body.tiny #video-volume { width: 52px; }
-body.short #statusbar { display: none; }
 body.auto-narrow #sidebar { display: none; }
 body.tiny .titlebar { padding-left: 6px; }
 body.tiny .brand { padding-right: 2px; }
@@ -1304,3 +1289,59 @@ body.tiny #app { gap: 0; }
 body.tiny .grid-cell { }
 .modal-card { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
 .modal-foot { flex-wrap: wrap; }
+
+/* ===== 顶栏信息条宽度响应（v2.3.4，严格按视口宽度） ===== */
+@media (max-width: 1079px) { #st-dims { display: none; } }
+@media (max-width: 899px) { #st-video { display: none; } }
+@media (max-width: 759px) {
+  #st-zoom { display: none; }
+  #st-name { max-width: 110px; }
+}
+@media (max-width: 639px) { #st-index { display: none; } }
+@media (max-width: 559px) { #tb-info { display: none; } }
+
+/* ===== 底部控制条宽度自适应（v2.3.4，@media 按视口宽度逐级缩小/收起） ===== */
+#controlbar { flex-wrap: nowrap; white-space: nowrap; }
+#controlbar > * { min-width: 0; }
+
+@media (max-width: 920px) {
+  #controlbar { gap: 6px; padding: 0 8px; }
+  #controlbar .tb { width: 30px; height: 30px; }
+  #controlbar .tb svg { width: 17px; height: 17px; }
+  #controlbar .tb-play { width: 34px; height: 32px; }
+  #video-volume { width: 64px; }
+  .ctl-progress { min-width: 90px; gap: 6px; }
+  #interval-select { padding: 0 16px 0 6px; }
+}
+@media (max-width: 760px) {
+  .interval-wrap { display: none; }
+  #video-speed { display: none; }
+  #btn-actual { display: none; }
+  #controlbar .tb { width: 28px; height: 28px; }
+  #controlbar .tb svg { width: 16px; height: 16px; }
+  #video-volume { width: 52px; }
+  .ctl-progress { min-width: 70px; }
+}
+@media (max-width: 640px) {
+  .ctl-zoom { display: none; }
+  #controlbar { gap: 4px; padding: 0 6px; }
+  #controlbar .tb { width: 26px; height: 26px; }
+  #controlbar .tb svg { width: 15px; height: 15px; }
+  #controlbar .tb-text { padding: 0 6px; font-size: 11px; }
+  .progress-text { min-width: 46px; font-size: 11px; }
+  #video-volume { width: 40px; }
+}
+@media (max-width: 520px) {
+  #video-volume { display: none; }
+  #btn-v-sub { display: none; }
+  .progress-text { display: none; }
+  .ctl-progress { min-width: 36px; gap: 0; }
+  .ctl-group { gap: 2px; }
+}
+@media (max-width: 420px) {
+  #btn-rename, #btn-grid { display: none; }
+}
+/* 极窄（≤200px）：仅保留 上一张/播放/下一张/进度条，保证 150×110 下仍可点且无溢出 */
+@media (max-width: 200px) {
+  #controlbar .ctl-video, #controlbar .ctl-tools { display: none; }
+}

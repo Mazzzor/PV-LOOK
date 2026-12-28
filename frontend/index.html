@@ -16,6 +16,13 @@
       <nav class="menubar" id="menubar"></nav>
     </div>
     <div class="tb-right" id="title-drag-space" data-tauri-drag-region></div>
+    <div id="tb-info">
+      <span id="st-name">未打开图片</span>
+      <span id="st-dims" title="图片尺寸"></span>
+      <span id="st-index" title="序号 / 总数">0 / 0</span>
+      <span id="st-zoom" title="缩放比例"></span>
+      <span id="st-video" title="视频信息"></span>
+    </div>
     <div class="tb-buttons" id="tb-buttons">
       <button class="tb-btn" id="btn-win-min" type="button" title="最小化">─</button>
       <button class="tb-btn" id="btn-win-max" type="button" title="最大化 / 还原">▢</button>
@@ -176,21 +183,6 @@
       <button class="tb" id="btn-rename" data-icon="rename" title="重命名 (F2)"></button>
       <button class="tb tb-danger" id="btn-delete" data-icon="trash" title="移到回收站 (Delete)"></button>
       <button class="tb" id="btn-fullscreen" data-icon="fullscreen" title="全屏 (F11 / 双击画面)"></button>
-    </div>
-  </footer>
-
-  <!-- 状态栏 -->
-  <footer id="statusbar">
-    <div class="st-left">
-      <span class="st-name" id="st-name">未打开图片</span>
-      <span class="st-path" id="st-path"></span>
-    </div>
-    <div class="st-right">
-      <span class="st-item" id="st-dims" title="图片尺寸"></span>
-      <span class="st-item" id="st-filesize" title="文件大小"></span>
-      <span class="st-item st-index" id="st-index" title="序号 / 总数">0 / 0</span>
-      <span class="st-item st-zoom" id="st-zoom" title="缩放比例"></span>
-      <span class="st-item st-video" id="st-video" title="视频信息"></span>
     </div>
   </footer>
 
