@@ -53,6 +53,16 @@
     return DIRECT_VIDEO_EXTENSIONS.indexOf(extOf(name)) !== -1;
   }
 
+  /* 容器内实际编码 fourcc 是否可交给浏览器直连解码（HEVC hvc1/hev1、mp4v 等一律 false → 转码） */
+  function videoCodecIsDirect(codec) {
+    return ['avc1', 'avc3', 'vp09', 'av01'].indexOf(String(codec || '').toLowerCase()) !== -1;
+  }
+
+  function audioCodecIsDirect(codec) {
+    const c = String(codec || '').toLowerCase();
+    return c === 'mp4a' || c === '.mp3' || c === 'opus' || c === 'flac';
+  }
+
   function formatTime(sec) {
     const s = Math.max(0, Number(sec) || 0);
     const total = Math.floor(s);
@@ -421,6 +431,8 @@
     isDirectAudio: isDirectAudio,
     isMediaFile: isMediaFile,
     isDirectVideo: isDirectVideo,
+    videoCodecIsDirect: videoCodecIsDirect,
+    audioCodecIsDirect: audioCodecIsDirect,
     formatTime: formatTime,
     parseSubtitles: parseSubtitles,
     cueAt: cueAt,

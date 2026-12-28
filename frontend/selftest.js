@@ -477,6 +477,83 @@
       return detail;
     });
 
+    await step('hevc_mp4_transcode', async () => {
+      if (!cfg.hasHevc) return { skipped: true, reason: cfg.hevcError || 'no ffmpeg' };
+      try {
+        await pot().openFolder(cfg.hevcDir);
+        await waitImage();
+        let s = await snap();
+        assert(s.count === 5 && JSON.stringify(s.items) === JSON.stringify(cfg.hevcExpected), 'hevc dir items ' + JSON.stringify(s.items));
+        const detail = {};
+        /* 02：用户反馈规格 HEVC Main@L4 hvc1 MP4（1280x720 30fps yuv420p + AAC）—— 必须走转码，不得黑屏 */
+        pot().loadImage(1);
+        const v = await pot().waitVideo(45000);
+        assert(v.ok, 'hevc mp4 ready ' + JSON.stringify(v) + ' state=' + JSON.stringify(window.__pot.videoState()));
+        assert(v.mode === 'transcode', 'hevc mp4 must transcode, got ' + v.mode);
+        s = await snap();
+        assert(s.name === '02-hevc-hvc1.mp4' && s.videoWidth === 1280 && s.videoHeight === 720, 'hevc meta ' + JSON.stringify({ n: s.name, w: s.videoWidth, h: s.videoHeight }));
+        assert(s.statusVideo.indexOf('转码') !== -1, 'status transcode ' + s.statusVideo);
+        if (!s.videoMuted) pot().toggleMute();
+        s = await snap();
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.4, 10000, 'hevc playback progress');
+        let frame = null;
+        for (let i = 0; i < 24; i++) {
+          frame = window.__pot.videoFrameStats();
+          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
+          await sleep(120);
+        }
+        assert(frame && !frame.error, 'frame stats ' + JSON.stringify(frame));
+        assert(frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hevc frame not black ' + JSON.stringify(frame));
+        detail.hvc1 = { mode: v.mode, avgLuma: frame.avgLuma, nonBlack: frame.nonBlackRatio };
+        /* 暂停冻结 + seek 后仍出画面 */
+        pot().togglePlay();
+        await sleep(200);
+        s = await snap();
+        assert(s.videoPaused === true, 'hevc paused');
+        const p1 = s.videoCurrentTime;
+        await sleep(400);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - p1) < 0.06, 'hevc paused frozen ' + p1 + '->' + s.videoCurrentTime);
+        pot().videoSeek(1.8);
+        await sleep(320);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - 1.8) < 0.6, 'hevc seek ' + s.videoCurrentTime);
+        const frame2 = window.__pot.videoFrameStats();
+        assert(frame2 && !frame2.error && frame2.avgLuma > 8, 'hevc frame after seek not black ' + JSON.stringify(frame2));
+        /* 03：10-bit HEVC Main10（hvc1） */
+        pot().loadImage(2);
+        const v2 = await pot().waitVideo(45000);
+        assert(v2.ok && v2.mode === 'transcode', 'main10 ' + JSON.stringify(v2));
+        s = await snap();
+        assert(s.name === '03-hevc-main10.mp4' && s.videoWidth === 1280, 'main10 meta ' + JSON.stringify({ n: s.name, w: s.videoWidth }));
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'main10 playback');
+        detail.main10 = v2.mode;
+        s = await snap();
+        if (!s.videoPaused) pot().togglePlay();
+        await sleep(150);
+        /* 04：QuickTime .mov + HEVC hev1 */
+        pot().loadImage(3);
+        const v3 = await pot().waitVideo(45000);
+        assert(v3.ok && v3.mode === 'transcode', 'hev1 mov ' + JSON.stringify(v3));
+        s = await snap();
+        assert(s.name === '04-hevc-hev1.mov' && s.videoWidth === 1280, 'hev1 meta ' + JSON.stringify({ n: s.name, w: s.videoWidth }));
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'hev1 playback');
+        detail.hev1 = v3.mode;
+        s = await snap();
+        if (!s.videoPaused) pot().togglePlay();
+        await sleep(150);
+        /* 切回图片 */
+        pot().loadImage(0);
+        await waitImage();
+        s = await snap();
+        assert(!s.videoActive && s.name === '01-photo.png', 'back to image');
+        return detail;
+      } finally { await videoCleanup(); }
+    });
+
     async function audioCleanup() {
       try {
         const st = await snap();

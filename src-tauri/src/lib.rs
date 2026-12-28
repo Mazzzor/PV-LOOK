@@ -1,5 +1,6 @@
 mod audio_meta;
 mod capture;
+mod codec_sniff;
 mod fs_ops;
 mod image_meta;
 mod imgserver;
@@ -464,6 +465,11 @@ fn audio_meta(path: String) -> Value {
     audio_meta::read_meta(&path)
 }
 
+#[tauri::command]
+fn media_codecs(path: String) -> Value {
+    codec_sniff::sniff(&path)
+}
+
 // ---------------------------------------------------------------- run
 
 pub fn run() {
@@ -550,6 +556,7 @@ pub fn run() {
             subtitle_read,
             subtitle_extract,
             audio_meta,
+            media_codecs,
             rename_image,
             trash_image,
             reveal,

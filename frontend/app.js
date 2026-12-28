@@ -1421,6 +1421,8 @@
   /* ================= 视频播放（PotPlayer 风格：播放/暂停/进度/音量/倍速/字幕/续播/混排） ================= */
   const videoEl = els.video;
   let videoPollTimer = 0;
+  let directWatchdog = 0;
+  const codecSniffCache = new Map();
   let pendingAutoplay = true;
   let pendingStartAt = 0;
 
@@ -1532,6 +1534,7 @@
     v.gen++;
     if (v.jobId) { try { api.videoCancel(v.jobId); } catch (e) { /* ignore */ } v.jobId = 0; }
     clearTimeout(videoPollTimer);
+    clearTimeout(directWatchdog);
     try { videoEl.pause(); } catch (e) { /* ignore */ }
     try { videoEl.removeAttribute('src'); videoEl.load(); } catch (e) { /* ignore */ }
     v.active = false; v.ready = false; v.loading = false; v.mode = ''; v.converting = false; v.convertProgress = 0; v.convertMode = '';
@@ -1633,7 +1636,7 @@
     return videoSeek((videoEl.currentTime || 0) + delta);
   }
 
-  function vdbg(msg) { try { if (api.debug) api.debug('[v] ' + msg); } catch (e) { /* ignore */ } }
+  function vdbg(msg) { try { if (api.debug) api.debug('[v ' + Math.round(performance.now()) + 'ms] ' + msg); } catch (e) { /* ignore */ } }
 
   function tryPlayVideo() {
     vdbg('play() called paused=' + videoEl.paused + ' muted=' + videoEl.muted + ' rs=' + videoEl.readyState + ' slideshow=' + state.slideshow.active);
@@ -1701,8 +1704,53 @@
     updateChrome();
   }
 
+  async function sniffCodecs(item) {
+    if (!api.mediaCodecs) return null;
+    const ext = core.extOf(item.name);
+    if (!(ext === 'mp4' || ext === 'm4v' || ext === 'mov' || ext === 'm4a' || ext === 'm4b')) return null;
+    const key = item.path + '|' + item.mtimeMs;
+    if (codecSniffCache.has(key)) return codecSniffCache.get(key);
+    let r = null;
+    try { r = await api.mediaCodecs(item.path); } catch (e) { r = null; }
+    codecSniffCache.set(key, r || { ok: false });
+    return r || { ok: false };
+  }
+
+  /* 直连失败（error 事件 / videoWidth=0 的“无声黑屏” / 超时无响应）统一回退：内置 ffmpeg 探测并转封装/转码 */
+  function fallbackFromDirect(item, reason) {
+    const v = state.video;
+    if (!v.active) return;
+    v.fallbackTried = true;
+    v.gen++;
+    const g = v.gen;
+    v.ready = false; v.loading = true; v.error = null; v.width = 0; v.height = 0; v.duration = 0; v.currentTime = 0; v.buffered = 0;
+    v.paused = true; v.ended = false;
+    clearTimeout(directWatchdog);
+    try { videoEl.pause(); } catch (e) { /* ignore */ }
+    try { videoEl.removeAttribute('src'); videoEl.load(); } catch (e) { /* ignore */ }
+    vdbg('fallbackFromDirect reason=' + reason + ' name=' + item.name);
+    showVideoMessage(null);
+    setVideoSpinner('正在转码该媒体的编码…');
+    updateVideoUI();
+    updateChrome();
+    prepareAndPlay(item, g, { autoplay: true });
+  }
+
+  function armDirectWatchdog(gen, kind) {
+    clearTimeout(directWatchdog);
+    directWatchdog = setTimeout(() => {
+      const v = state.video;
+      if (!v.active || v.gen !== gen) return;
+      if (v.mode !== 'direct' || v.fallbackTried || v.ready || v.error) return;
+      const item = currentItem();
+      if (!item) return;
+      fallbackFromDirect(item, 'watchdog:no-metadata-' + kind);
+    }, kind === 'audio' ? 8000 : 6000);
+  }
+
   async function loadVideo(i, item, opts) {
     const o = opts || {};
+    vdbg('loadVideo index=' + i + ' name=' + item.name);
     stopVideo();
     state.video.gen++;
     const gen = state.video.gen;
@@ -1737,22 +1785,51 @@
     if (currentRowIndexNow() < 0 && state.folder && !state.searchQuery) scheduleRevealCurrentFolder();
 
     if (isAudio) {
-      if (core.isDirectAudio(item.name)) attachVideo(item, videoUrl(item.path, item.mtimeMs), gen, 'direct', o);
+      let direct = core.isDirectAudio(item.name);
+      if (direct) {
+        const sniff = await sniffCodecs(item);
+        if (gen !== state.video.gen || !v.active) return;
+        if (sniff && sniff.ok && sniff.audioCodec && !core.audioCodecIsDirect(sniff.audioCodec)) {
+          vdbg('sniff ' + item.name + ' audioCodec=' + sniff.audioCodec + ' -> 音频转码');
+          direct = false;
+        }
+      }
+      if (gen !== state.video.gen || !v.active) return;
+      if (direct) attachVideo(item, videoUrl(item.path, item.mtimeMs), gen, 'direct', o);
       else await prepareAndPlay(item, gen, o);
-    } else if (core.isDirectVideo(item.name)) {
-      attachVideo(item, videoUrl(item.path, item.mtimeMs), gen, 'direct', o);
     } else {
-      await prepareAndPlay(item, gen, o);
+      let direct = core.isDirectVideo(item.name);
+      if (direct) {
+        const ext = core.extOf(item.name);
+        if (ext === 'mp4' || ext === 'm4v' || ext === 'mov') {
+          const sniff = await sniffCodecs(item);
+          if (gen !== state.video.gen || !v.active) return;
+          if (sniff && sniff.ok) {
+            const badVideo = sniff.videoCodec && !core.videoCodecIsDirect(sniff.videoCodec);
+            const badAudio = sniff.audioCodec && !core.audioCodecIsDirect(sniff.audioCodec);
+            if (badVideo || badAudio) {
+              vdbg('sniff ' + item.name + ' videoCodec=' + sniff.videoCodec + ' audioCodec=' + sniff.audioCodec + ' -> 转码');
+              direct = false;
+            }
+          }
+        }
+      }
+      if (gen !== state.video.gen || !v.active) return;
+      if (direct) attachVideo(item, videoUrl(item.path, item.mtimeMs), gen, 'direct', o);
+      else await prepareAndPlay(item, gen, o);
     }
   }
 
   function attachVideo(item, src, gen, mode, o) {
     const v = state.video;
+    vdbg('attachVideo name=' + item.name + ' mode=' + mode + ' gen=' + gen + '/' + v.gen + ' active=' + v.active);
     if (gen !== v.gen || !v.active) return;
     v.mode = mode;
     v.src = src;
     v.loading = true;
     v.ready = false;
+    if (mode === 'direct') armDirectWatchdog(gen, v.kind || 'video');
+    else clearTimeout(directWatchdog);
     pendingAutoplay = o.autoplay !== false;
     pendingStartAt = o.startAt || 0;
     setVideoSpinner(mode === 'direct' ? '正在加载视频…' : '正在加载…');
@@ -1825,6 +1902,18 @@
     if (!v.active) return;
     const item = currentItem();
     if (!item) return;
+    const isAudioMeta = v.kind === 'audio';
+    /* 容器解析成功但画面尺寸为 0：说明视频编码无法被 WebView2 解码（如 HEVC hvc1/hev1）——
+       此时不会触发 error 事件，若继续播放就是“有声黑屏”，必须主动回退转码 */
+    if (!isAudioMeta && !(videoEl.videoWidth > 0 && videoEl.videoHeight > 0)) {
+      if (v.mode === 'direct' && !v.fallbackTried) {
+        fallbackFromDirect(item, 'no-video-frame(w=0,h=0)');
+        return;
+      }
+      showVideoError('无法解码该视频的画面（编码不受支持或文件已损坏）');
+      return;
+    }
+    clearTimeout(directWatchdog);
     v.ready = true;
     v.loading = false;
     if (isFinite(videoEl.duration) && videoEl.duration > 0) v.duration = videoEl.duration;
@@ -1832,7 +1921,7 @@
     setVideoSpinner(null);
     showVideoMessage(null);
     applyVideoPrefs();
-    const isAudio = v.kind === 'audio';
+    const isAudio = isAudioMeta;
     let startAt = pendingStartAt;
     pendingStartAt = 0;
     if (!startAt) {
@@ -1898,14 +1987,8 @@
     const item = currentItem();
     if (!item) return;
     if (v.mode === 'direct' && !v.fallbackTried) {
-      /* 直连失败（如 .mp4 里是 HEVC）：回退到内置 ffmpeg 探测并转封装/转码 */
-      v.fallbackTried = true;
-      v.gen++;
-      const gen = v.gen;
-      v.ready = false;
-      v.loading = true;
-      try { videoEl.removeAttribute('src'); videoEl.load(); } catch (e) { /* ignore */ }
-      prepareAndPlay(item, gen, { autoplay: true });
+      /* 直连失败（error 事件）：回退到内置 ffmpeg 探测并转封装/转码 */
+      fallbackFromDirect(item, 'error-code-' + (videoEl.error ? videoEl.error.code : 0));
       return;
     }
     if (v.converting) return; /* 转换期间 src 为空触发的错误忽略 */
@@ -4001,6 +4084,12 @@
     videoEl.addEventListener('ended', onVideoEnded);
     videoEl.addEventListener('error', onVideoError);
     videoEl.addEventListener('playing', onVideoPlayPause);
+    ['loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough', 'stalled', 'suspend', 'waiting', 'emptied', 'abort', 'error'].forEach((evName) => {
+      videoEl.addEventListener(evName, () => {
+        if (!state.video.active) return;
+        vdbg('ev ' + evName + ' mode=' + state.video.mode + ' rs=' + videoEl.readyState + ' w=' + videoEl.videoWidth + ' h=' + videoEl.videoHeight + ' t=' + (videoEl.currentTime || 0).toFixed(2) + ' err=' + (videoEl.error ? videoEl.error.code : 0) + ' fb=' + (state.video.fallbackTried ? 1 : 0));
+      });
+    });
     els.video.addEventListener('click', (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); });
     if (els.audioLayer) els.audioLayer.addEventListener('click', (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); });
     bindClick(els.emptyOpenFile, () => runCommand('openFile'));
@@ -4855,6 +4944,26 @@
     },
     waitVideo: waitVideo,
     videoState: videoStateInfo,
+    videoFrameStats: function () {
+      if (!state.video.active || !videoEl.videoWidth) return null;
+      try {
+        const w = 64, h = 36;
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(videoEl, 0, 0, w, h);
+        const d = ctx.getImageData(0, 0, w, h).data;
+        let sum = 0, nonBlack = 0, maxL = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          sum += l; if (l > 12) nonBlack++; if (l > maxL) maxL = l;
+        }
+        const n = d.length / 4;
+        return { avgLuma: +(sum / n).toFixed(2), nonBlackRatio: +(nonBlack / n).toFixed(3), maxLuma: Math.round(maxL), w: videoEl.videoWidth, h: videoEl.videoHeight };
+      } catch (e) {
+        return { error: String((e && e.message) || e) };
+      }
+    },
     videoSeek: function (t) { return videoSeek(t); },
     videoSeekBy: videoSeekBy,
     videoSpeed: function (x) { setVideoSpeed(x); return clampSpeed(Number(x) || 1); },

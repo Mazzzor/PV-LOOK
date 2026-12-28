@@ -212,6 +212,7 @@
     subtitleRead: function (p) { return invoke('subtitle_read', { path: String(p) }); },
     subtitleExtract: function (p, index) { return invoke('subtitle_extract', { path: String(p), index: Number(index) }); },
     audioMeta: function (p) { return invoke('audio_meta', { path: String(p) }); },
+    mediaCodecs: function (p) { return invoke('media_codecs', { path: String(p) }); },
 
     onOpenPaths: function (cb) {
       openPathListeners.push(cb);

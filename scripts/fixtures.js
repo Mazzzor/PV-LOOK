@@ -179,7 +179,34 @@ function prepare(root, opts) {
   }
   try { prepareVideos(root, cfg); } catch (e) { cfg.hasVideos = false; cfg.videoError = String(e && e.message || e); }
   try { prepareAudio(root, cfg); } catch (e) { cfg.hasAudio = false; cfg.audioError = String(e && e.message || e); }
+  try { prepareHevc(root, cfg); } catch (e) { cfg.hasHevc = false; cfg.hevcError = String(e && e.message || e); }
   return cfg;
+}
+
+/* HEVC / H.265 样张（用户反馈的 MP4：hvc1、1280x720、30fps、yuv420p、Main@L4 + AAC 音轨；另含 10-bit Main10 与 hev1 mov） */
+function prepareHevc(root, cfg) {
+  const ff = findFfmpeg();
+  cfg.hasHevc = false;
+  if (!ff) return;
+  const H = path.join(root, 'hevc');
+  fs.mkdirSync(H, { recursive: true });
+  w(H, '01-photo.png', encodePNG(320, 240, gradientRow(320, 240, 0.25)));
+  w(H, '05-photo.png', encodePNG(320, 240, gradientRow(320, 240, 0.65)));
+  const run = (args, what) => {
+    const r = cp.spawnSync(ff, ['-y', '-hide_banner', '-loglevel', 'error', '-nostdin'].concat(args), { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: 180000 });
+    if (r.status !== 0) throw new Error('fixture hevc ' + what + ' failed: ' + String(r.stderr || '').slice(0, 300));
+  };
+  const src = (dur) => ['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=' + dur, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=' + dur];
+  // 02：用户反馈规格 —— MPEG-4 容器 + HEVC Main@L4（hvc1）+ 1280x720 30fps yuv420p + AAC
+  run(src(3).concat(['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:level-idc=4.0', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-b:v', '800k', '-c:a', 'aac', '-b:a', '96k', '-shortest', '-movflags', '+faststart', path.join(H, '02-hevc-hvc1.mp4')]), 'hvc1 mp4');
+  // 03：10-bit HEVC Main10（hvc1，带音轨）
+  run(src(2).concat(['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p10le', '-b:v', '600k', '-c:a', 'aac', '-b:a', '96k', '-shortest', '-movflags', '+faststart', path.join(H, '03-hevc-main10.mp4')]), 'main10 mp4');
+  // 04：QuickTime .mov + HEVC hev1 标签（2 秒）
+  run(src(2).concat(['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-tag:v', 'hev1', '-pix_fmt', 'yuv420p', '-b:v', '600k', '-c:a', 'aac', '-b:a', '96k', '-shortest', path.join(H, '04-hevc-hev1.mov')]), 'hev1 mov');
+  cfg.hevcDir = H;
+  cfg.hevcExpected = ['01-photo.png', '02-hevc-hvc1.mp4', '03-hevc-main10.mp4', '04-hevc-hev1.mov', '05-photo.png'];
+  cfg.hevcFiles = { hvc1: path.join(H, '02-hevc-hvc1.mp4'), main10: path.join(H, '03-hevc-main10.mp4'), hev1: path.join(H, '04-hevc-hev1.mov') };
+  cfg.hasHevc = true;
 }
 
 /* 音频样张：mp3(ID3+封面) / flac / wav / 原始 aac / m4a / ogg / opus / wma(需转码) / alac(需转码)，与图片混排 */

@@ -383,3 +383,10 @@ test('音频扩展名与直连判定（mp3/flac/wav/m4a/aac/ogg/opus/wma…）',
   assert.equal(core.validateRename('song.mp3', 'song2.flac').ok, true);
   assert.equal(core.validateRename('a.png', 'b.txt').ok, false);
 });
+
+test('编码 fourcc 直连判定：HEVC（hvc1/hev1）必须转码，H.264/VP9/AV1 可直连', () => {
+  for (const vc of ['avc1', 'avc3', 'vp09', 'av01', 'AVC1']) assert.equal(core.videoCodecIsDirect(vc), true, vc);
+  for (const vc of ['hvc1', 'hev1', 'HVC1', 'mp4v', 'encv', 'dvh1', 'dvhe', '']) assert.equal(core.videoCodecIsDirect(vc), false, String(vc));
+  for (const ac of ['mp4a', '.mp3', 'Opus', 'fLaC']) assert.equal(core.audioCodecIsDirect(ac), true, ac);
+  for (const ac of ['alac', 'ac-3', 'ec-3', 'sowt', '']) assert.equal(core.audioCodecIsDirect(ac), false, String(ac));
+});
