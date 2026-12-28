@@ -516,7 +516,8 @@
         s = await snap();
         assert(Math.abs(s.videoCurrentTime - p1) < 0.06, 'hevc paused frozen ' + p1 + '->' + s.videoCurrentTime);
         pot().videoSeek(1.8);
-        await sleep(320);
+        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 1.8) < 0.6; }, 6000, 'hevc seek 1.8');
+        await sleep(150);
         s = await snap();
         assert(Math.abs(s.videoCurrentTime - 1.8) < 0.6, 'hevc seek ' + s.videoCurrentTime);
         const frame2 = window.__pot.videoFrameStats();
@@ -551,6 +552,98 @@
         s = await snap();
         assert(!s.videoActive && s.name === '01-photo.png', 'back to image');
         return detail;
+      } finally { await videoCleanup(); }
+    });
+
+    await step('hevc_88s_stream_bench', async () => {
+      if (!cfg.hasBench) return { skipped: true, reason: cfg.benchError || 'no bench fixture' };
+      try {
+        /* 清空媒体缓存，确保本次是真正的“冷转码 + 边转边播” */
+        await window.__pot.videoApi.clearMediaCache();
+        await pot().openFolder(cfg.benchDir);
+        await waitImage();
+        let s = await snap();
+        assert(s.count === 2 && s.items[1] === 'hevc-88s.mp4', 'bench dir ' + JSON.stringify(s.items));
+        /* 打开到首帧出画（目标 ≤1.5s） */
+        const t0 = Date.now();
+        pot().loadImage(1);
+        const v = await pot().waitVideo(30000);
+        const firstMs = Date.now() - t0;
+        assert(v.ok && v.mode === 'transcode', 'hevc88 ready ' + JSON.stringify(v));
+        s = await snap();
+        assert(s.videoWidth === 1280 && s.videoHeight === 720, 'hevc88 dims ' + s.videoWidth + 'x' + s.videoHeight);
+        assert(s.videoDuration > 85 && s.videoDuration < 91, 'hevc88 duration ' + s.videoDuration);
+        const streamingAtReady = !!s.videoStreaming;
+        assert(firstMs <= 1500, 'hevc88 first frame must be <=1500ms, got ' + firstMs);
+        assert(streamingAtReady === true, 'first frame should arrive while transcoding (streaming), got ' + streamingAtReady);
+        /* 边转边播期间：播放进度前进 + 画面非黑 */
+        if (!s.videoMuted) pot().toggleMute();
+        s = await snap();
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'hevc88 playback progress');
+        let frame = null;
+        for (let i = 0; i < 24; i++) {
+          frame = window.__pot.videoFrameStats();
+          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
+          await sleep(100);
+        }
+        assert(frame && !frame.error, 'hevc88 frame stats ' + JSON.stringify(frame));
+        assert(frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hevc88 frame not black ' + JSON.stringify(frame));
+        /* 暂停冻结 */
+        pot().togglePlay();
+        await sleep(150);
+        s = await snap();
+        assert(s.videoPaused === true, 'hevc88 paused');
+        const p1 = s.videoCurrentTime;
+        await sleep(300);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - p1) < 0.08, 'hevc88 paused frozen ' + p1 + '->' + s.videoCurrentTime);
+        /* 边转边播期间 seek：新起 -ss 5.0 的临时流，从 5 秒处出画面 */
+        const streamingBeforeSeek = !!s.videoStreaming;
+        const seekTarget = 5.0;
+        pot().videoSeek(seekTarget);
+        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - seekTarget) < 0.8; }, 8000, 'hevc88 seek 5s');
+        await sleep(200);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - seekTarget) < 0.8, 'hevc88 seek ' + s.videoCurrentTime + ' streaming=' + s.videoStreaming + ' diag=' + JSON.stringify({ seekable: s.videoSeekableEnd, buffered: s.videoBufferedEnd, durEl: s.videoElDuration, chunked: s.videoChunked }));
+        const frame2 = window.__pot.videoFrameStats();
+        assert(frame2 && !frame2.error && frame2.avgLuma > 8, 'hevc88 seek frame not black ' + JSON.stringify(frame2));
+        /* 继续播放，等待后台转码结束 */
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => { const x = await snap(); return x.videoStreaming === false; }, 30000, 'hevc88 transcode finished');
+        const doneMs = Date.now() - t0;
+        s = await snap();
+        assert(s.videoReady && s.videoWidth === 1280 && s.videoCurrentTime > 0.9, 'hevc88 still playing after transcode ' + JSON.stringify({ ready: s.videoReady, t: s.videoCurrentTime }));
+        /* 转码完成后整段可 seek 到 40s 且画面非黑 */
+        pot().videoSeek(40);
+        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 40) < 1.2; }, 8000, 'hevc88 seek 40s');
+        await sleep(200);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - 40) < 1.2, 'hevc88 seek 40s ' + s.videoCurrentTime);
+        const frame3 = window.__pot.videoFrameStats();
+        assert(frame3 && !frame3.error && frame3.avgLuma > 8, 'hevc88 frame at 40s not black ' + JSON.stringify(frame3));
+        if (!s.videoPaused) pot().togglePlay();
+        await sleep(120);
+        /* 缓存命中再次打开：秒开、非流式、可任意 seek */
+        pot().loadImage(0);
+        await waitImage();
+        const t1 = Date.now();
+        pot().loadImage(1);
+        const v2 = await pot().waitVideo(15000);
+        const reopenMs = Date.now() - t1;
+        assert(v2.ok && v2.mode === 'transcode', 'hevc88 reopen ' + JSON.stringify(v2));
+        s = await snap();
+        assert(s.videoStreaming === false, 'cached reopen should not stream');
+        assert(reopenMs <= 800, 'cached reopen fast, got ' + reopenMs);
+        pot().videoSeek(60);
+        await sleep(400);
+        s = await snap();
+        assert(Math.abs(s.videoCurrentTime - 60) < 1.2, 'cached seek 60s ' + s.videoCurrentTime);
+        if (!s.videoPaused) pot().togglePlay();
+        await sleep(120);
+        pot().loadImage(0);
+        await waitImage();
+        return { firstMs, streamingAtReady, streamingBeforeSeek, doneMs, reopenMs, frameLuma: frame.avgLuma, frame40Luma: frame3.avgLuma };
       } finally { await videoCleanup(); }
     });
 

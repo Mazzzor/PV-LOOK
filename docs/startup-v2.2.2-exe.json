@@ -1,0 +1,31 @@
+{
+  "label": "v222-exe",
+  "time": "2026-12-28T10:22:56.018Z",
+  "exe": "dist\\PVLOOK-Portable-2.2.2.exe",
+  "runs": [
+    {
+      "wallMs": 917,
+      "elapsedMs": 851
+    },
+    {
+      "wallMs": 821,
+      "elapsedMs": 784
+    },
+    {
+      "wallMs": 841,
+      "elapsedMs": 793
+    },
+    {
+      "wallMs": 887,
+      "elapsedMs": 839
+    },
+    {
+      "wallMs": 861,
+      "elapsedMs": 816
+    }
+  ],
+  "wallMedianMs": 861,
+  "wallMinMs": 821,
+  "elapsedMedianMs": 816,
+  "elapsedMinMs": 784
+}

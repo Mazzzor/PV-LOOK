@@ -430,8 +430,24 @@ fn video_probe(path: String) -> Value {
 }
 
 #[tauri::command]
-fn video_prepare(path: String, mode: String, video_codec: String, duration_ms: u64) -> Value {
-    video::prepare(&path, &mode, &video_codec, duration_ms)
+fn video_prepare(path: String, mode: String, video_codec: String, audio_codec: Option<String>, duration_ms: u64) -> Value {
+    video::prepare(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms)
+}
+
+#[tauri::command]
+fn video_prepare_seek(path: String, mode: String, video_codec: String, audio_codec: Option<String>, duration_ms: u64, start_ms: u64) -> Value {
+    video::prepare_seek(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms, start_ms)
+}
+
+#[tauri::command]
+fn cleanup_seek_temps() -> bool {
+    video::cleanup_seek_temps();
+    true
+}
+
+#[tauri::command]
+fn clear_media_cache() -> usize {
+    video::clear_cache()
 }
 
 #[tauri::command]
@@ -550,6 +566,9 @@ pub fn run() {
             probe_image,
             video_probe,
             video_prepare,
+            video_prepare_seek,
+            cleanup_seek_temps,
+            clear_media_cache,
             video_job,
             video_cancel,
             subtitle_find,

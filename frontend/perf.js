@@ -229,6 +229,44 @@
         await waitImage();
       }
 
+      /* 88 秒 720p30 HEVC MP4（用户反馈规格）：边转边播首画面耗时 / 完整转码 / 缓存重开 */
+      if (cfg.hasBench) {
+        try {
+          const bt = {};
+          if (api.clearMediaCache) await api.clearMediaCache();
+          await pot().openFolder(cfg.benchDir);
+          await waitImage();
+          const t0 = Date.now();
+          pot().loadImage(1);
+          let bv = await pot().waitVideo(30000);
+          bt.firstFrameMs = Date.now() - t0;
+          bt.firstOk = !!(bv && bv.ok && bv.mode === 'transcode');
+          bt.streamingAtReady = !!(await snap()).videoStreaming;
+          let done = false;
+          for (let i = 0; i < 800; i++) { const x = await snap(); if (x.videoStreaming === false) { done = true; break; } await sleep(40); }
+          bt.transcodeDoneMs = Date.now() - t0;
+          bt.doneOk = done;
+          const ss = await snap();
+          if (!ss.videoPaused) pot().togglePlay();
+          await sleep(100);
+          pot().loadImage(0); await waitImage();
+          const t1 = Date.now();
+          pot().loadImage(1);
+          bv = await pot().waitVideo(15000);
+          bt.reopenMs = Date.now() - t1;
+          bt.reopenOk = !!(bv && bv.ok && bv.mode === 'transcode');
+          const ss2 = await snap();
+          if (!ss2.videoPaused) pot().togglePlay();
+          await sleep(100);
+          metrics.transcode_bench = bt;
+          check('hevc_stream_fast_start', bt.firstOk && bt.firstFrameMs <= 1500 && bt.doneOk && bt.reopenOk && bt.reopenMs <= 800, bt);
+        } catch (e) {
+          check('hevc_stream_fast_start', false, { error: String(e && e.message || e) });
+        }
+        await pot().openFolder(cfg.manyDir);
+        await waitImage();
+      }
+
       /* 内存压力 */
       const memBefore = await api.memory();
       const rounds = [];

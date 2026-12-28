@@ -112,6 +112,9 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
     let lp = long_path(&path);
     let file = std::path::Path::new(&lp);
     if is_video_ep {
+        if crate::video::is_streaming_path(&path) && !head_only {
+            return serve_video_stream(&mut stream, file, &path);
+        }
         return serve_video(&mut stream, file, &path, range_header.as_deref(), head_only);
     }
     match std::fs::read(file) {
@@ -143,6 +146,81 @@ pub fn parse_range(h: &str) -> Option<(u64, Option<u64>)> {
     let start: u64 = a.parse().ok()?;
     let end = if b.is_empty() { None } else { Some(b.parse::<u64>().ok()?) };
     Some((start, end))
+}
+
+/// 边转边播：对仍在写入的分片 MP4（fragmented MP4）做 chunked 动态流式响应。
+/// 文件为只追加写：从头开始按块发送，读到当前末尾时等待新数据写入；转码任务结束（注销登记）后读完剩余并发送终止块。
+fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let ctype = mime_of(path);
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+        ctype
+    );
+    stream.write_all(head.as_bytes())?;
+    let _ = stream.flush();
+    let mut pos: u64 = 0;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut waits = 0usize;
+    loop {
+        let mut f = match std::fs::File::open(file) {
+            Ok(f) => f,
+            Err(_) => {
+                if crate::video::is_streaming_path(path) && waits < 500 {
+                    waits += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                }
+                break;
+            }
+        };
+        if f.seek(SeekFrom::Start(pos)).is_err() {
+            break;
+        }
+        match f.read(&mut buf) {
+            Ok(n) if n > 0 => {
+                waits = 0;
+                if stream.write_all(format!("{:x}\r\n", n).as_bytes()).is_err() {
+                    return Ok(());
+                }
+                if stream.write_all(&buf[..n]).is_err() {
+                    return Ok(());
+                }
+                if stream.write_all(b"\r\n").is_err() {
+                    return Ok(());
+                }
+                let _ = stream.flush();
+                pos += n as u64;
+            }
+            _ => {
+                if crate::video::is_streaming_path(path) {
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    continue;
+                }
+                // 登记已注销：可能恰好还有最后一批数据，再尝试读一次
+                let mut f2 = match std::fs::File::open(file) {
+                    Ok(f) => f,
+                    Err(_) => break,
+                };
+                if f2.seek(SeekFrom::Start(pos)).is_ok() {
+                    if let Ok(n) = f2.read(&mut buf) {
+                        if n > 0 {
+                            if stream.write_all(format!("{:x}\r\n", n).as_bytes()).is_err() || stream.write_all(&buf[..n]).is_err() || stream.write_all(b"\r\n").is_err() {
+                                return Ok(());
+                            }
+                            let _ = stream.flush();
+                            pos += n as u64;
+                            continue;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    let _ = stream.write_all(b"0\r\n\r\n");
+    let _ = stream.flush();
+    Ok(())
 }
 
 /// 视频响应：支持 Range（206 Partial Content）+ Accept-Ranges，供 <video> 拖动 seek

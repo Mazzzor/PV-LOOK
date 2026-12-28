@@ -5,11 +5,11 @@
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const FFMPEG_VER: &str = "9.0.2";
@@ -403,7 +403,7 @@ pub fn probe(path: &str) -> ProbeInfo {
     info
 }
 
-// ---------------------------------------------------------------- prepare（转封装 / 转码任务）
+// ---------------------------------------------------------------- prepare（转封装 / 转码任务；支持边转边播的分片 MP4 流）
 
 struct JobState {
     state: String, // running | done | error | cancelled
@@ -418,13 +418,48 @@ struct Job {
     state: Mutex<JobState>,
     child: Mutex<Option<std::process::Child>>,
     cancelled: AtomicBool,
+    /// 正在写入“分片 MP4（fragmented MP4）”且允许边转边播：本地 HTTP 服务会对该文件做动态增长流式响应
+    streaming: AtomicBool,
+    /// 首个可播放分片已落盘（可立即交给 <video> 开播）
+    stream_ready: AtomicBool,
+    out_time_us: AtomicU64,
 }
 
 static JOBS: OnceLock<Mutex<HashMap<u32, Arc<Job>>>> = OnceLock::new();
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+static STREAMING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn jobs() -> &'static Mutex<HashMap<u32, Arc<Job>>> {
     JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn streaming_set() -> &'static Mutex<HashSet<String>> {
+    STREAMING.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn stream_key(p: &str) -> String {
+    p.replace('/', "\\").to_lowercase()
+}
+
+fn add_streaming(path: &Path) {
+    if let Ok(mut set) = streaming_set().lock() {
+        set.insert(stream_key(&path.to_string_lossy()));
+    }
+}
+
+fn remove_streaming(path: &Path) {
+    if let Ok(mut set) = streaming_set().lock() {
+        set.remove(&stream_key(&path.to_string_lossy()));
+    }
+}
+
+/// 该路径当前是否处于“边转边播”写入中（本地 HTTP 服务据此使用 chunked 动态流）
+pub fn is_streaming_path(p: &str) -> bool {
+    if let Ok(set) = streaming_set().lock() {
+        set.contains(&stream_key(p))
+    } else {
+        false
+    }
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -451,16 +486,37 @@ fn out_ext_for(mode: &str, video_codec: &str) -> &'static str {
     }
 }
 
+/// 是否使用边转边播（分片 MP4 直接写入最终缓存文件，首片段就绪即可开播）
+fn is_stream_mode(mode: &str, video_codec: &str) -> bool {
+    mode == "transcode" || (mode == "remux" && !matches!(video_codec, "vp8" | "vp9" | "av1"))
+}
+
 /// 音频转码参数：任意 ffmpeg 可解码音频 → MP3（libmp3lame VBR q1 ≈ 220kbps，保留 ID3 元数据/封面）
 fn audio_args(input: &str, out_part: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-y".into(), "-hide_banner".into(), "-nostdin".into(), "-loglevel".into(), "error".into(), "-nostats".into(),
+        "-stats_period".into(), "0.2".into(),
         "-progress".into(), "pipe:1".into(), "-i".into(), input.into(),
         "-vn".into(), "-map".into(), "0:a:0".into(), "-c:a".into(), "libmp3lame".into(), "-q:a".into(), "1".into(),
         "-map_metadata".into(), "0".into(), "-id3v2_version".into(), "3".into(),
     ];
     a.push(out_part.to_string_lossy().to_string());
     a
+}
+
+/// 运行时探测硬件编码器是否真正可用（lavfi 极小样本试编 0.2 秒，结果缓存；避免每个任务都先失败再回退）
+fn encoder_usable(exe: &Path, enc: &str) -> bool {
+    let mut cmd = Command::new(exe);
+    cmd.args([
+        "-hide_banner", "-nostdin", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=black:s=256x144:d=0.2",
+        "-c:v", enc, "-f", "null", "-",
+    ]);
+    cmd.stdin(Stdio::null());
+    cmd.stdout(Stdio::null());
+    cmd.stderr(Stdio::null());
+    no_window(&mut cmd);
+    matches!(cmd.status(), Ok(s) if s.success())
 }
 
 fn encoder_candidates(exe: &Path) -> Vec<&'static str> {
@@ -471,18 +527,9 @@ fn encoder_candidates(exe: &Path) -> Vec<&'static str> {
         return v.clone();
     }
     let mut list: Vec<&'static str> = Vec::new();
-    let mut cmd = Command::new(exe);
-    cmd.args(["-hide_banner", "-nostdin", "-encoders"]);
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::null());
-    no_window(&mut cmd);
-    if let Ok(out) = cmd.output() {
-        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
-        for name in ["h264_nvenc", "h264_qsv", "h264_amf"] {
-            if text.contains(name) {
-                list.push(name);
-            }
+    for name in ["h264_nvenc", "h264_qsv", "h264_amf"] {
+        if encoder_usable(exe, name) {
+            list.push(name);
         }
     }
     list.push("libx264");
@@ -490,38 +537,79 @@ fn encoder_candidates(exe: &Path) -> Vec<&'static str> {
     list
 }
 
-fn transcode_args(enc: &str, input: &str, out_part: &Path) -> Vec<String> {
+/// 视频转码参数：
+/// - 硬件 H.264：nvenc `p1 + tune ll + rc vbr + cq 23 + g 30`（低延迟、1 秒关键帧、首片段快出）；qsv/amf 类似低延迟档
+/// - CPU 回退 libx264：`veryfast + crf 23 + bf 0 + g 30`（无 B 帧保证分片时间戳顺序、与源 SSIM≈0.993）
+/// - 音频：源为 AAC/MP3 时直接 `-c:a copy`（不重编码）；其它源转 AAC 160k
+/// - 流式：`-movflags frag_keyframe+empty_moov+default_base_moof`（分片 MP4，首片段可播）
+fn transcode_args(enc: &str, input: &str, out_part: &Path, audio_copy: bool, streaming: bool) -> Vec<String> {
+    transcode_args_seek(enc, input, out_part, audio_copy, streaming, 0)
+}
+
+/// 带起点偏移（秒）的转码参数：`-ss` 放在 -i 之前（输入端快速定位，精确解码丢弃到目标帧）
+fn transcode_args_seek(enc: &str, input: &str, out_part: &Path, audio_copy: bool, streaming: bool, seek_ms: u64) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-y".into(), "-hide_banner".into(), "-nostdin".into(), "-loglevel".into(), "error".into(), "-nostats".into(),
-        "-progress".into(), "pipe:1".into(), "-i".into(), input.into(),
-        "-map".into(), "0:v:0".into(), "-map".into(), "0:a:0?".into(),
+        "-stats_period".into(), "0.2".into(),
+        "-progress".into(), "pipe:1".into(),
     ];
+    if seek_ms > 0 {
+        a.push("-ss".into());
+        a.push(format!("{:.3}", seek_ms as f64 / 1000.0));
+    }
+    a.push("-i".into());
+    a.push(input.into());
+    a.extend(["-map".to_string(), "0:v:0".into(), "-map".into(), "0:a:0?".into()]);
     fn push_all(a: &mut Vec<String>, xs: &[&str]) {
         for x in xs {
             a.push((*x).to_string());
         }
     }
     match enc {
-        "h264_nvenc" => push_all(&mut a, &["-c:v", "h264_nvenc", "-preset", "p2", "-cq", "23", "-b:v", "0", "-pix_fmt", "yuv420p"]),
-        "h264_qsv" => push_all(&mut a, &["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23", "-pix_fmt", "nv12"]),
-        "h264_amf" => push_all(&mut a, &["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "22", "-pix_fmt", "yuv420p"]),
-        _ => push_all(&mut a, &["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]),
+        "h264_nvenc" => push_all(&mut a, &["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-pix_fmt", "yuv420p", "-g", "30", "-keyint_min", "30"]),
+        "h264_qsv" => push_all(&mut a, &["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23", "-pix_fmt", "nv12", "-g", "30"]),
+        "h264_amf" => push_all(&mut a, &["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "23", "-qp_p", "23", "-pix_fmt", "yuv420p", "-g", "30"]),
+        _ => push_all(&mut a, &["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-bf", "0", "-pix_fmt", "yuv420p", "-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-threads", "0"]),
     }
-    push_all(&mut a, &["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-movflags", "+faststart", "-dn", "-sn", "-map_metadata", "-1"]);
+    push_all(&mut a, &["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]);
+    if audio_copy {
+        push_all(&mut a, &["-c:a", "copy"]);
+    } else {
+        push_all(&mut a, &["-c:a", "aac", "-b:a", "160k", "-ac", "2"]);
+    }
+    if streaming {
+        push_all(&mut a, &["-movflags", "frag_keyframe+empty_moov+default_base_moof"]);
+    } else {
+        push_all(&mut a, &["-movflags", "+faststart"]);
+    }
+    push_all(&mut a, &["-dn", "-sn", "-map_metadata", "-1"]);
     a.push(out_part.to_string_lossy().to_string());
     a
 }
 
-fn remux_args(input: &str, out_part: &Path, ext: &str) -> Vec<String> {
+fn remux_args(input: &str, out_part: &Path, ext: &str, streaming: bool) -> Vec<String> {
+    remux_args_seek(input, out_part, ext, streaming, 0)
+}
+
+fn remux_args_seek(input: &str, out_part: &Path, ext: &str, streaming: bool, seek_ms: u64) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-y".into(), "-hide_banner".into(), "-nostdin".into(), "-loglevel".into(), "error".into(), "-nostats".into(),
-        "-progress".into(), "pipe:1".into(), "-i".into(), input.into(),
-        "-map".into(), "0:v:0".into(), "-map".into(), "0:a:0?".into(),
-        "-c".into(), "copy".into(),
+        "-stats_period".into(), "0.2".into(),
+        "-progress".into(), "pipe:1".into(),
     ];
+    if seek_ms > 0 {
+        a.push("-ss".into());
+        a.push(format!("{:.3}", seek_ms as f64 / 1000.0));
+    }
+    a.push("-i".into());
+    a.push(input.into());
+    a.extend(["-map".to_string(), "0:v:0".into(), "-map".into(), "0:a:0?".into(), "-c".into(), "copy".into()]);
     if ext == "webm" {
         a.push("-f".into());
         a.push("webm".into());
+    } else if streaming {
+        a.push("-movflags".into());
+        a.push("frag_keyframe+empty_moov+default_base_moof".into());
     } else {
         a.push("-movflags".into());
         a.push("+faststart".into());
@@ -533,7 +621,7 @@ fn remux_args(input: &str, out_part: &Path, ext: &str) -> Vec<String> {
     a
 }
 
-fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, duration_ms: u64) -> u32 {
+fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, duration_ms: u64, streaming: bool, audio_copy: bool, seek_ms: u64) -> u32 {
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
     let job = Arc::new(Job {
         id,
@@ -542,16 +630,31 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         state: Mutex::new(JobState { state: "running".into(), progress: 0.0, error: None }),
         child: Mutex::new(None),
         cancelled: AtomicBool::new(false),
+        streaming: AtomicBool::new(streaming),
+        stream_ready: AtomicBool::new(false),
+        out_time_us: AtomicU64::new(0),
     });
     jobs().lock().unwrap().insert(id, job.clone());
     let job2 = job.clone();
+    // 流式任务在返回 jobId 之前就同步登记，保证前端立刻请求流式 URL 时不会误走普通文件分支
+    if streaming {
+        let _ = std::fs::remove_file(&out_path);
+        add_streaming(&out_path);
+    }
     std::thread::spawn(move || {
-        // 临时文件保留正确扩展名（ffmpeg 按扩展名推断输出容器格式），完成后改名
-        let part = out_path.with_extension(format!("part.{}", out_ext));
+        // 流式：直接写最终缓存路径（分片 MP4 本身是完整可播放格式，边写边播）；非流式：写临时文件后改名
+        let part = if streaming {
+            out_path.clone()
+        } else {
+            out_path.with_extension(format!("part.{}", out_ext))
+        };
         let _ = std::fs::create_dir_all(out_path.parent().unwrap_or(Path::new(".")));
         let exe = match ffmpeg_path() {
             Ok(p) => p,
             Err(e) => {
+                if streaming {
+                    remove_streaming(&out_path);
+                }
                 let mut st = job2.state.lock().unwrap();
                 st.state = "error".into();
                 st.error = Some(e);
@@ -585,11 +688,23 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                     let l = line.trim();
                     if let Some(v) = l.strip_prefix("out_time_us=").or_else(|| l.strip_prefix("out_time_ms=")) {
                         if let Ok(us) = v.parse::<i64>() {
-                            if duration_ms > 0 && us >= 0 {
-                                let p = (us as f64 / 1000.0 / duration_ms as f64).clamp(0.0, 1.0);
-                                let mut st = job.state.lock().unwrap();
-                                if p > st.progress {
-                                    st.progress = p;
+                            if us >= 0 {
+                                let us = us as u64;
+                                let prev = job.out_time_us.fetch_max(us, Ordering::SeqCst);
+                                let cur = prev.max(us);
+                                if duration_ms > 0 {
+                                    let p = (us as f64 / 1000.0 / duration_ms as f64).clamp(0.0, 1.0);
+                                    let mut st = job.state.lock().unwrap();
+                                    if p > st.progress {
+                                        st.progress = p;
+                                    }
+                                }
+                                // 首片段就绪判定：已产出 ≥0.25 秒内容且文件已超过初始化段大小
+                                if job.streaming.load(Ordering::SeqCst) && !job.stream_ready.load(Ordering::SeqCst) && cur >= 250_000 {
+                                    let sz = std::fs::metadata(&job.out_path).map(|m| m.len()).unwrap_or(0);
+                                    if sz >= 8192 {
+                                        job.stream_ready.store(true, Ordering::SeqCst);
+                                    }
                                 }
                             }
                         }
@@ -626,8 +741,8 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 last_err = e;
             }
         } else if mode == "remux" {
-            let mut args = remux_args(&lp, &part, &out_ext);
-            if let Err(e) = run_one(args.drain(..).collect(), &job2) {
+            let args = remux_args_seek(&lp, &part, &out_ext, streaming, seek_ms);
+            if let Err(e) = run_one(args, &job2) {
                 last_err = e;
             }
         } else {
@@ -636,8 +751,13 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 if job2.cancelled.load(Ordering::SeqCst) {
                     break;
                 }
-                let _ = std::fs::remove_file(&part);
-                let args = transcode_args(enc, &lp, &part);
+                if streaming {
+                    let _ = std::fs::remove_file(&part);
+                } else {
+                    let _ = std::fs::remove_file(&part);
+                }
+                job2.out_time_us.store(0, Ordering::SeqCst);
+                let args = transcode_args_seek(enc, &lp, &part, audio_copy, streaming, seek_ms);
                 match run_one(args, &job2) {
                     Ok(()) => {
                         last_err.clear();
@@ -645,7 +765,6 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                     }
                     Err(e) => {
                         last_err = format!("[{}] {}", enc, e);
-                        // 硬件编码器不可用（驱动/显卡不支持）时继续尝试下一个候选
                         if enc == "libx264" {
                             break;
                         }
@@ -653,6 +772,11 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 }
             }
         }
+        // 结束：先注销流式登记（让 HTTP 流式响应读完剩余数据后收尾），再更新任务状态
+        if streaming {
+            remove_streaming(&out_path);
+        }
+        job2.streaming.store(false, Ordering::SeqCst);
         let mut st = job2.state.lock().unwrap();
         if job2.cancelled.load(Ordering::SeqCst) {
             let _ = std::fs::remove_file(&part);
@@ -660,17 +784,24 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
             st.error = None;
             return;
         }
-        if last_err.is_empty() && part.exists() && std::fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false) {
-            let _ = std::fs::remove_file(&out_path);
-            match std::fs::rename(&part, &out_path) {
-                Ok(()) => {
-                    st.state = "done".into();
-                    st.progress = 1.0;
-                    st.error = None;
-                }
-                Err(e) => {
-                    st.state = "error".into();
-                    st.error = Some(format!("写入缓存失败：{}", e));
+        let ok_file = part.exists() && std::fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
+        if last_err.is_empty() && ok_file {
+            if streaming {
+                st.state = "done".into();
+                st.progress = 1.0;
+                st.error = None;
+            } else {
+                let _ = std::fs::remove_file(&out_path);
+                match std::fs::rename(&part, &out_path) {
+                    Ok(()) => {
+                        st.state = "done".into();
+                        st.progress = 1.0;
+                        st.error = None;
+                    }
+                    Err(e) => {
+                        st.state = "error".into();
+                        st.error = Some(format!("写入缓存失败：{}", e));
+                    }
                 }
             }
         } else {
@@ -688,8 +819,8 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
     id
 }
 
-/// 准备可播放文件：命中缓存直接返回；否则启动后台转封装/转码任务
-pub fn prepare(path: &str, mode: &str, video_codec: &str, duration_ms: u64) -> Value {
+/// 准备可播放文件：命中缓存直接返回；否则启动后台转封装/转码任务（视频支持边转边播）
+pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, duration_ms: u64) -> Value {
     let lp = crate::fs_ops::long_path(path);
     let md = match std::fs::metadata(&lp) {
         Ok(m) => m,
@@ -706,16 +837,77 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, duration_ms: u64) -> V
         .unwrap_or(0.0);
     let m = if mode == "remux" { "remux" } else if mode == "audio" { "audio" } else { "transcode" };
     let out_ext = out_ext_for(m, video_codec);
+    let streaming = m != "audio" && is_stream_mode(m, video_codec);
     let key = cache_key(path, mtime_ms, md.len(), &format!("{}-{}", m, out_ext));
     let dir = base_cache_dir().join("media-cache");
     let out_path = dir.join(format!("{}.{}", key, out_ext));
     if let Ok(om) = std::fs::metadata(&out_path) {
-        if om.is_file() && om.len() > 0 {
-            return json!({ "ok": true, "cached": true, "jobId": 0, "mode": m, "outPath": out_path.to_string_lossy(), "state": "done" });
+        if om.is_file() && om.len() > 0 && !is_streaming_path(&out_path.to_string_lossy()) {
+            return json!({ "ok": true, "cached": true, "jobId": 0, "mode": m, "outPath": out_path.to_string_lossy(), "state": "done", "streaming": streaming });
         }
     }
-    let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), duration_ms);
-    json!({ "ok": true, "cached": false, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running" })
+    let audio_copy = matches!(audio_codec.to_lowercase().as_str(), "aac" | "mp3");
+    cleanup_seek_temps();
+    let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), duration_ms, streaming, audio_copy, 0);
+    json!({ "ok": true, "cached": false, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": streaming })
+}
+
+static NEXT_SEEK: AtomicU32 = AtomicU32::new(1);
+
+/// 边转边播期间的“从指定时间点起播”：新起一个带 `-ss` 的临时流式转码任务（结果不落缓存，
+/// 完整版任务仍在后台跑并最终写入缓存）。返回 { ok, jobId, outPath, streaming:true }。
+pub fn prepare_seek(path: &str, mode: &str, video_codec: &str, audio_codec: &str, duration_ms: u64, start_ms: u64) -> Value {
+    let lp = crate::fs_ops::long_path(path);
+    let md = match std::fs::metadata(&lp) {
+        Ok(m) => m,
+        Err(_) => return json!({ "ok": false, "error": "媒体文件不存在或已被移动" }),
+    };
+    if !md.is_file() {
+        return json!({ "ok": false, "error": "不是有效的媒体文件" });
+    }
+    let m = if mode == "remux" { "remux" } else { "transcode" };
+    let out_ext = out_ext_for(m, video_codec);
+    let dir = base_cache_dir().join("media-cache");
+    let _ = std::fs::create_dir_all(&dir);
+    let seq = NEXT_SEEK.fetch_add(1, Ordering::SeqCst);
+    let out_path = dir.join(format!("seek-{}-{}.{}", std::process::id(), seq, out_ext));
+    let audio_copy = matches!(audio_codec.to_lowercase().as_str(), "aac" | "mp3");
+    let remaining = duration_ms.saturating_sub(start_ms).max(1000);
+    let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), remaining, true, audio_copy, start_ms);
+    json!({ "ok": true, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": true })
+}
+
+/// 清空媒体转码缓存（测试/设置里用；跳过仍在写入的流文件）
+pub fn clear_cache() -> usize {
+    let dir = base_cache_dir().join("media-cache");
+    let mut n = 0usize;
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if ent.file_type().map(|t| t.is_file()).unwrap_or(false) && !is_streaming_path(&p.to_string_lossy()) {
+                if std::fs::remove_file(&p).is_ok() {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}
+
+/// 清理遗留的 seek-* 临时流文件（跳过仍在写入的）
+pub fn cleanup_seek_temps() {
+    let dir = base_cache_dir().join("media-cache");
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for ent in rd.flatten() {
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.starts_with("seek-") && name.ends_with(".mp4") {
+                let p = ent.path();
+                if !is_streaming_path(&p.to_string_lossy()) {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        }
+    }
 }
 
 pub fn job_status(id: u32) -> Value {
@@ -730,6 +922,9 @@ pub fn job_status(id: u32) -> Value {
                 "progress": (st.progress * 1000.0).round() / 1000.0,
                 "mode": job.mode,
                 "outPath": job.out_path.to_string_lossy(),
+                "streaming": job.streaming.load(Ordering::SeqCst),
+                "streamReady": job.stream_ready.load(Ordering::SeqCst),
+                "outTimeMs": job.out_time_us.load(Ordering::SeqCst) / 1000,
                 "error": st.error,
             })
         }
@@ -747,6 +942,10 @@ pub fn cancel(id: u32) {
         let mut st = job.state.lock().unwrap();
         if st.state == "running" {
             st.state = "cancelled".into();
+        }
+        drop(st);
+        if job.streaming.load(Ordering::SeqCst) {
+            remove_streaming(&job.out_path);
         }
     }
 }
@@ -951,6 +1150,36 @@ mod tests {
         assert_eq!(decide_mode2("ogg", "audio", "", "vorbis"), "direct");
         assert_eq!(decide_mode2("opus", "audio", "", "opus"), "direct");
         assert_eq!(out_ext_for("audio", ""), "mp3");
+    }
+
+    #[test]
+    fn transcode_args_streaming_and_audio_policy() {
+        let out = Path::new("out.mp4");
+        let nv = transcode_args("h264_nvenc", "in.mp4", out, true, true);
+        let s = nv.join(" ");
+        assert!(s.contains("-preset p1"), "{}", s);
+        assert!(s.contains("-tune ll"), "{}", s);
+        assert!(s.contains("-rc vbr"), "{}", s);
+        assert!(s.contains("-cq 23"), "{}", s);
+        assert!(s.contains("-g 30"), "{}", s);
+        assert!(s.contains("-c:a copy"), "{}", s);
+        assert!(s.contains("frag_keyframe+empty_moov+default_base_moof"), "{}", s);
+        assert!(!s.contains("+faststart"), "{}", s);
+        let x = transcode_args("libx264", "in.mp4", out, false, true).join(" ");
+        assert!(x.contains("-preset veryfast"), "{}", x);
+        assert!(x.contains("-crf 23"), "{}", x);
+        assert!(x.contains("-bf 0"), "{}", x);
+        assert!(x.contains("-c:a aac"), "{}", x);
+        let old = transcode_args("h264_nvenc", "in.mp4", out, true, false).join(" ");
+        assert!(old.contains("+faststart"), "{}", old);
+        // 流式登记表
+        let p = Path::new("Z:\\tmp-test-stream\\a.mp4");
+        assert!(!is_streaming_path(&p.to_string_lossy()));
+        add_streaming(p);
+        assert!(is_streaming_path(&p.to_string_lossy()));
+        assert!(is_streaming_path("z:/TMP-TEST-STREAM/a.mp4"));
+        remove_streaming(p);
+        assert!(!is_streaming_path(&p.to_string_lossy()));
     }
 
     #[test]

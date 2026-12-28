@@ -3,7 +3,7 @@
   "consoleErrors": [],
   "failed": 0,
   "ok": true,
-  "passed": 22,
+  "passed": 23,
   "results": [
     {
       "detail": {
@@ -19,7 +19,7 @@
         "count": 12,
         "stage": "988x710"
       },
-      "ms": 43,
+      "ms": 26,
       "name": "open_folder",
       "pass": true
     },
@@ -86,7 +86,7 @@
           "ok": true
         }
       ],
-      "ms": 103,
+      "ms": 97,
       "name": "all_formats_load",
       "pass": true
     },
@@ -94,7 +94,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 11,
+      "ms": 10,
       "name": "navigation",
       "pass": true
     },
@@ -110,7 +110,7 @@
       "detail": {
         "roots": 1
       },
-      "ms": 816,
+      "ms": 828,
       "name": "tree_panel",
       "pass": true
     },
@@ -119,7 +119,7 @@
         "after": 2300,
         "before": 2300
       },
-      "ms": 993,
+      "ms": 988,
       "name": "long_list_scroll",
       "pass": true
     },
@@ -129,7 +129,7 @@
         "duration": 8,
         "subtitle": "02-clip.srt"
       },
-      "ms": 87,
+      "ms": 77,
       "name": "video_mixed_list",
       "pass": true
     },
@@ -137,16 +137,16 @@
       "detail": {
         "ok": true
       },
-      "ms": 3468,
+      "ms": 3382,
       "name": "video_playback_controls",
       "pass": true
     },
     {
       "detail": {
         "mode": "remux",
-        "reopenMs": 106
+        "reopenMs": 87
       },
-      "ms": 750,
+      "ms": 615,
       "name": "video_remux_embedded_sub",
       "pass": true
     },
@@ -157,7 +157,7 @@
         "hevc": "transcode",
         "webm": "direct"
       },
-      "ms": 3073,
+      "ms": 2943,
       "name": "video_formats_transcode",
       "pass": true
     },
@@ -165,14 +165,28 @@
       "detail": {
         "hev1": "transcode",
         "hvc1": {
-          "avgLuma": 127.74,
+          "avgLuma": 127.68,
           "mode": "transcode",
           "nonBlack": 1
         },
         "main10": "transcode"
       },
-      "ms": 4340,
+      "ms": 3637,
       "name": "hevc_mp4_transcode",
+      "pass": true
+    },
+    {
+      "detail": {
+        "doneMs": 3054,
+        "firstMs": 698,
+        "frame40Luma": 127.79,
+        "frameLuma": 127.87,
+        "reopenMs": 222,
+        "streamingAtReady": true,
+        "streamingBeforeSeek": true
+      },
+      "ms": 4336,
+      "name": "hevc_88s_stream_bench",
       "pass": true
     },
     {
@@ -181,7 +195,7 @@
         "cover": true,
         "title": "夜曲测试"
       },
-      "ms": 155,
+      "ms": 157,
       "name": "audio_mixed_list",
       "pass": true
     },
@@ -189,7 +203,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 2691,
+      "ms": 2728,
       "name": "audio_playback_controls",
       "pass": true
     },
@@ -204,7 +218,7 @@
         "wav": "direct",
         "wma": "audio"
       },
-      "ms": 2496,
+      "ms": 2062,
       "name": "audio_formats_transcode",
       "pass": true
     },
@@ -212,7 +226,7 @@
       "detail": {
         "cells": 30
       },
-      "ms": 423,
+      "ms": 416,
       "name": "grid_view",
       "pass": true
     },
@@ -220,7 +234,7 @@
       "detail": {
         "advancedTo": 1
       },
-      "ms": 3328,
+      "ms": 3324,
       "name": "slideshow",
       "pass": true
     },
@@ -228,7 +242,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 890,
+      "ms": 867,
       "name": "rename_delete",
       "pass": true
     },
@@ -236,7 +250,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 63,
+      "ms": 46,
       "name": "robustness",
       "pass": true
     },
@@ -244,17 +258,17 @@
       "detail": {
         "ok": true
       },
-      "ms": 349,
+      "ms": 353,
       "name": "menus_dialogs",
       "pass": true
     },
     {
       "detail": {
-        "privateMB": 41.16,
+        "privateMB": 40.9,
         "settingsFile": "%APPDATA%\\PVLOOK\\settings.json",
-        "workingSetMB": 86.85
+        "workingSetMB": 83.94
       },
-      "ms": 14,
+      "ms": 15,
       "name": "settings_persistence",
       "pass": true
     },
@@ -262,11 +276,11 @@
       "detail": {
         "folder": "<project>\\test\\.data\\sample"
       },
-      "ms": 5,
+      "ms": 4,
       "name": "cleanup",
       "pass": true
     }
   ],
-  "time": "2026-12-28T09:59:21.524Z",
-  "total": 22
+  "time": "2026-12-28T10:22:50.145Z",
+  "total": 23
 }

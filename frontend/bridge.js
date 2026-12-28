@@ -203,9 +203,14 @@
       return u;
     },
     videoProbe: function (p) { return invoke('video_probe', { path: String(p) }); },
-    videoPrepare: function (p, mode, codec, durationMs) {
-      return invoke('video_prepare', { path: String(p), mode: String(mode || 'remux'), videoCodec: String(codec || ''), durationMs: Math.round(Number(durationMs) || 0) });
+    videoPrepare: function (p, mode, codec, audioCodec, durationMs) {
+      return invoke('video_prepare', { path: String(p), mode: String(mode || 'remux'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0) });
     },
+    videoPrepareSeek: function (p, mode, codec, audioCodec, durationMs, startMs) {
+      return invoke('video_prepare_seek', { path: String(p), mode: String(mode || 'transcode'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0), startMs: Math.round(Number(startMs) || 0) });
+    },
+    cleanupSeekTemps: function () { return invoke('cleanup_seek_temps'); },
+    clearMediaCache: function () { return invoke('clear_media_cache'); },
     videoJob: function (id) { return invoke('video_job', { id: Number(id) }); },
     videoCancel: function (id) { return invoke('video_cancel', { id: Number(id) }); },
     subtitleFind: function (p) { return invoke('subtitle_find', { path: String(p) }); },

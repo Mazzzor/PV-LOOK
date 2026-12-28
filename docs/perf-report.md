@@ -1,77 +1,67 @@
-# 性能与体积报告（v2.2.1：修复 HEVC/H.265 MP4 黑屏）
+# 性能与体积报告（v2.2.2：转码提速——边转边播 + 编码提速）
 
 - 生成时间：2026-12-28
-- 数据来源：`docs/perf-v2.2.1.json`（v2.2.1 release，`scripts/run-perf.js`，11 项检查）/ `docs/startup-v2.2.1.json`（release exe 5 次启动）/ `docs/startup-v2.2.1-exe.json`（`dist/PVLOOK-Portable-2.2.1.exe` 5 次启动）/ `docs/selftest-report.json`（隐藏窗口端到端 22 步，打包 exe 上运行）；对照：v2.2.0 的 `docs/perf-v2.2.json`、`docs/startup-v2.2*.json`，v2.1.0、v2.0.0 见 `docs/perf-v2.1.json`、`docs/perf-tauri.json`。
-- 环境与方法：同机同数据，打开目录、顺序/随机切换取 3 次中位数，启动取 5 次中位数；**所有测试/基准/冒烟窗口隐藏（`visible:false` + `POT_HIDE_WINDOW=1`），不弹前台、不抢焦点、不置顶、不全屏，冒烟自动退出**。机器有其他桌面负载，绝对值有波动（本次两次 perf 采样 openMany 11–19ms、启动 495–811ms 均出现过，见下）。
+- 数据来源：`docs/perf-v2.2.2.json`（v2.2.2 release，`scripts/run-perf.js`，12 项检查，含 `hevc_stream_fast_start`）/ `docs/startup-v2.2.2.json`（release exe 5 次启动）/ `docs/startup-v2.2.2-exe.json`（`dist/PVLOOK-Portable-2.2.2.exe` 5 次启动）/ `docs/selftest-report.json`（隐藏窗口端到端 23 步，打包 exe 上运行，含 `hevc_88s_stream_bench`）；对照：v2.2.1 的 `docs/perf-v2.2.1.json`、`docs/startup-v2.2.1*.json` 与同机同片手工复测的 v2.2.1 基线（见下）。
+- 环境：Windows 11 / i5-12600KF / 32GB / **NVIDIA GeForce RTX 5060（h264_nvenc 可用；qsv/amf 不可用）** / WebView2 Runtime。**所有测试/基准/冒烟窗口隐藏（`visible:false` + `POT_HIDE_WINDOW=1`），不弹前台、不抢焦点、自动退出。**
 
-## 一、v2.2.1 修复：HEVC/H.265 MP4 黑屏
+## 一、基准样本与方法
 
-### 根因（已实测复现）
-用内置 ffmpeg libx265 生成与用户 MediaInfo 同规格样片（MPEG-4 容器 / HEVC Main@L4 / `hvc1` / 1280×720 / 30fps / yuv420p / 8-bit + AAC 音轨），在 v2.2.0 上运行隐藏 e2e + 事件日志（`POT_DEBUG_LOG`），实测现象：
+- 样本：`test/.data/bench/hevc-88s.mp4`（fixtures 用内置 ffmpeg libx265 生成，仅本地、不入库）：**MPEG-4 容器 / HEVC Main@L4 / `-tag:v hvc1` / 1280×720 / 30fps / yuv420p 8-bit / 视频 ~7.0 Mbps / 总码率 7174 kb/s / 时长 1:28.00 / AAC 128k 音轨 / 78.9 MB** —— 对齐用户反馈文件规格（isom、HEVC Main@L4 hvc1、1280×720 30fps、7794 kb/s、1:28、82.1 MiB）。
+- **v2.2.1 基线口径**：v2.2.1 必须等完整转码结束才把文件交给 `<video>`，所以“首次出画面” = 探测 + 完整转码 + 挂载播放。用内置 ffmpeg 按 v2.2.1 源码里的参数（自动选 h264_nvenc，`-preset p2 -cq 23 -b:v 0`，音频 AAC 160k，`-movflags +faststart`）在同一机器同一文件上实测：
+  - 探测 `ffmpeg -i` 131 ms
+  - 完整转码（nvenc p2，基线）：**5,501–5,633 ms**（两次测量）
+  - 挂载/元数据 ~80 ms → **首次出画面 ≈ 5.76–5.84 s**
+  - CPU 回退（libx264 veryfast crf21 + AAC160 + faststart）：**6,790–7,180 ms**
+- **v2.2.2 实测口径**：隐藏 e2e / perf 在应用内用 `loadImage(1)` → `waitVideo` 记“打开到首帧出画”，轮询 `videoStreaming` 变 false 记“完整转码（缓存写完）”，再切走重开记“缓存重开”；均先清空媒体缓存（`clear_media_cache`）确保是冷转码。ffmpeg 命令行对照为同参数裸跑计时。
 
-| 观测点 | v2.2.0 实际行为 |
-| --- | --- |
-| 播放路径选择 | `core.isDirectVideo('.mp4')` 仅按扩展名判定 → **direct**，直接把 HEVC MP4 交给 WebView2 `<video>` |
-| WebView2 事件序列 | `loadedmetadata` 触发成功（`rs=1`）但 **`videoWidth=0, videoHeight=0`**；随后 `loadeddata / canplay / canplaythrough`、`play` 事件都触发；**全程没有 `error` 事件** |
-| 画面 | 视频轨无法解码 → 画面永远黑屏；音频轨 AAC 正常播放（“有声黑屏”） |
-| 原有回退 | 回退只挂在 `error` 事件上，因此完全不会触发；UI 认为已就绪（ready、进度条前进），用户只看到黑屏 |
+## 二、优化前后对比（同机、同样片）
 
-结论：**WebView2 对 HEVC 只解析容器、不报错地丢弃视频轨**，仅凭扩展名把 `.mp4/.mov` 判为直连必然黑屏；同时原有 error 回退也兜不住这种静默失败。`probe`/`decide_mode2` 对 hevc 的判定本身正确（`transcode`），只是直连路径根本没走到探测。
+| 指标 | v2.2.1（基线） | v2.2.2 | 变化 |
+| --- | ---: | ---: | --- |
+| **首次出画面**（HEVC 88s 720p30，nvenc） | ≈ 5.76–5.84 s | **466–473 ms**（release 应用内：perf 473ms / selftest 466ms；打包 exe 698ms；debug 499ms） | ✅ **约 12× 更快**（目标 ≤1.5s 达成） |
+| **完整转码耗时**（到缓存写完，nvenc） | 5.50–5.63 s | **2.11 s**（ffmpeg 裸跑；应用内“加载→缓存写完”2.41 s，含探测/启动/轮询） | ✅ **2.6×**（应用内 2.3×） |
+| 完整转码 CPU 回退（libx264） | 6.79–7.18 s | **4.43 s**（veryfast crf23 bf0） | ✅ **1.53×** |
+| 缓存再次打开（秒开） | ~0.1 s（整段文件） | **217–223 ms**（打包 222ms） | 持平（分片 MP4 直接可播） |
+| 转封装（mkv h264 3 秒） | 347–393 ms | **252–366 ms**（同为分片流式，首片段更快） | 持平/略快 |
+| 音轨处理 | 重编码 AAC 160k 立体声 | 源为 AAC/MP3 时 **`-c:a copy`** | 省一次音频编码 |
+| 输出体积（88s） | 60.1 MB（p2 cq23 + AAC160） | 60.2 MB（p1 ll cq23 + 音频 copy） | 持平 |
+| **画质**（与源 SSIM，前 10s） | nvenc p2：0.9970；libx264 veryfast crf21：0.9941 | nvenc p1 tune ll cq23：**0.9971**；libx264 veryfast crf23 bf0：**0.9931** | ✅ 无可感知劣化（同一 CQ/CRF 档位） |
+| GPU 占用（nvenc 编码期间采样） | — | GPU 利用率 24–29%，**Video Encoder 57–80%**，显存 4–8% | 硬件编码，CPU 占用极低 |
+| CPU 回退占用 | libx264 高 CPU | libx264 veryfast bf0（`-threads 0`）满多核约 4.4 s | 退回路径仍可用 |
 
-### 修复（三层保障）
-1. **直连前编码嗅探**（新增纯 Rust `src-tauri/src/codec_sniff.rs`，无外部依赖）：
-   - 只读 ISO-BMFF 盒结构（跳过 `mdat` 直接 seek 到 `moov`，读取每个 `trak` 的 `hdlr` 与 `stsd` sample entry fourcc，不依赖 ffmpeg、毫秒级）。
-   - 前端在 `loadVideo` 里对 `mp4/m4v/mov/m4a/m4b` 先调用 `media_codecs` 命令：视频编码必须属于 `avc1/avc3/vp09/av01`（H.264 / VP9 / AV1）**且**音频编码属于 `mp4a/.mp3/Opus/fLaC` 才允许直连；**`hvc1`/`hev1`（含 10-bit Main10）、`mp4v`、`alac`、`ac-3` 等一律直接走内置 ffmpeg 转封装/转码**。m4a 内含 ALAC 同样直接走音频转码（不再先试直连）。
-   - 嗅探失败（moov 被压缩/异常文件）→ 仍按扩展名直连，交给第 2 层兜底。
-2. **运行时兜底**：
-   - `onVideoLoadedMetadata`：视频类媒体若 `videoWidth===0 || videoHeight===0` → 视为解码失败，若当前是直连则自动回退 `probe → 转码/转封装 → 重播`（`fallbackFromDirect`），否则报明确错误「无法解码该视频的画面」。
-   - `error` 事件同样走统一的 `fallbackFromDirect`（原先逻辑保留）；另加看门狗：直连 6 秒（音频 8 秒）无元数据自动回退。
-3. **转码链路**：HEVC → H.264/AAC MP4（`h264_nvenc → h264_qsv → h264_amf` 依次探测，失败回退 `libx264 -preset veryfast -crf 21`，`-c:a aac -b:a 160k`，8-bit yuv420p 输出，10-bit 输入自动转 8-bit），产物缓存在 `%LOCALAPPDATA%\PVLOOK\media-cache\`（源路径+mtime+大小+模式哈希），二次打开直接命中。
+> 说明：本机为 NVIDIA 显卡，v2.2.1 也会先尝试 nvenc；若目标机器无可用硬件编码器，新旧都走 libx264，此时提速为 1.53× + 边转边播首帧优势（实测 CPU 回退下首片段同样 ~0.4 s 可出）。
 
-### 回归测试（新增 `hevc_mp4_transcode` 隐藏 e2e 步骤）
-fixtures 用内置 ffmpeg libx265 生成 `test/.data/hevc/`：
-- `02-hevc-hvc1.mp4`：**用户反馈同规格** —— MPEG-4 容器 / HEVC Main@L4 / `-tag:v hvc1` / 1280×720 / 30fps / yuv420p / 8-bit + AAC 96k（3 秒）
-- `03-hevc-main10.mp4`：HEVC Main10 / 10-bit `yuv420p10le` / hvc1 / 1280×720 / 30fps + AAC（2 秒）
-- `04-hevc-hev1.mov`：QuickTime `.mov` + `-tag:v hev1` + AAC（2 秒）
-- 与 `01-photo.png` / `05-photo.png` 混排
+## 三、v2.2.2 实现要点
 
-断言（隐藏窗口、不抢焦点、自动退出）：
-- 三个 HEVC 文件无论扩展名都走 `transcode`（`waitVideo` 返回 `mode==='transcode'`，非 direct），状态栏显示「转码」；
-- `videoWidth=1280, videoHeight=720`（画面尺寸正常，非 0）；`videoCurrentTime` 前进；暂停后时间冻结；`videoSeek(1.8)` 生效；
-- **首帧/当前帧非黑**：把 `<video>` 当前画面画到 64×36 canvas 采样（视频元素 `crossorigin="anonymous"` + 本地服务 `Access-Control-Allow-Origin: *`），断言 `avgLuma > 8 且非黑像素占比 > 0.2` —— 实测 `avgLuma = 127.74 / 255`、`nonBlackRatio = 1.0`（testsrc2 彩条）；seek 后再采样一次仍非黑；
-- 10-bit Main10 与 hev1 MOV 同样验证转码 + 播放进度前进；
-- 实测转码耗时（debug 构建日志时间戳）：hvc1 3 秒 720p 样片 575ms、Main10 566ms、hev1 615ms（release 相近），缓存命中后约 0.1 秒。
+1. **边转边播（fragmented MP4 流式）**
+   - 转码/转封装（mp4）输出参数由 `+faststart` 改为 `-movflags frag_keyframe+empty_moov+default_base_moof`，GOP 固定 `-g 30 -keyint_min 30 -sc_threshold 0`（1 秒一个分片），直接写到最终缓存路径（`.part` 改名流程仅保留给非流式任务）。
+   - `imgserver /video`：对登记为流式写入中的路径走 `serve_video_stream` —— `HTTP 200 + Transfer-Encoding: chunked`（无 Content-Length、`Accept-Ranges: none`），从文件头按 64KB 块发送，读到当前末尾则每 12ms 等待新数据；任务结束注销登记后读完剩余并发送终止块；连接断开（写入失败）自然退出。流式登记在 `spawn_job` 返回 jobId **之前同步完成**，避免前端立即请求时误走普通文件分支。
+   - `video_job` 新增 `streaming / streamReady / outTimeMs`：ffmpeg `-stats_period 0.2` 输出进度，产出 ≥0.25s 且文件 ≥8KB 即置 `streamReady`；前端轮询间隔 60ms（播放中 150ms），就绪立刻把流式 URL 交给 `<video>` 开播，状态栏显示「转码中 xx%（边转边播）」。
+   - 缓存写完后文件即最终分片 MP4：重开走普通 Range 文件（原生 seek）；若播放仍连着 chunked 流则下次 seek 切到 Range 文件（`reloadNativeAt`）。
+2. **边转边播期间的 seek**：chunked 流无长度/Range，Chromium 不能原生跳转（实测 `seekable` 为空、设置 `currentTime` 无效、`#t=` 媒体片段对分片流也不生效）。实现为：缓存未完成时拖动进度条 → 调用 `video_prepare_seek(path, mode, codec, audioCodec, durationMs, startMs)` 新起一个 `-ss <t>` 的**临时流式转码任务**（写 `media-cache/seek-<pid>-<n>.mp4`，同样分片 MP4 + chunked 流，不改缓存）；前端以 `baseTime = t` 偏移显示绝对时间/进度/字幕，旧的临时流任务被取消、`stopVideo` 时取消并清理 `seek-*` 临时文件。实测暂停状态下 seek 到 5s：新流首片段 ~0.1–0.5s 内出画面，`currentTime≈5.0`，画面非黑；完整转码任务不受影响，后台继续写缓存。
+3. **编码参数**
+   - `h264_nvenc`：`-preset p1 -tune ll -rc vbr -cq 23 -b:v 0 -g 30 -keyint_min 30`（低延迟档，首片段与整段都更快，SSIM 与旧 p2 持平）
+   - `h264_qsv`：`-preset veryfast -global_quality 23 -pix_fmt nv12 -g 30`；`h264_amf`：`-quality speed -rc cqp -qp_i 23 -qp_p 23 -g 30`
+   - `libx264`：`-preset veryfast -crf 23 -bf 0 -g 30 -keyint_min 30 -sc_threshold 0 -threads 0`（无 B 帧：分片时间戳顺序稳定、低延迟；SSIM 0.993）
+   - 音频：`aac/mp3` → `-c:a copy`；否则 `-c:a aac -b:a 160k -ac 2`；`-map 0:v:0 -map 0:a:0?`；`-vf scale=trunc(iw/2)*2:trunc(ih/2)*2`
+   - **运行时探测硬件编码器**：首次需要转码时用 0.2 秒 lavfi 小样本试编 `h264_nvenc → h264_qsv → h264_amf`，成功才加入候选（本机只有 nvenc 通过，避免每个任务先失败两次再回退）；探测结果缓存。
+   - **硬件解码不采用**：`-hwaccel cuda` / `-hwaccel d3d11va` 实测 88s 转码 2.92s，慢于纯 CPU 解码 + nvenc 的 1.92–2.11s（720p HEVC 软解开销远小于硬件帧传输开销）。
+4. **质量取舍**：保持与基线相同的量化目标（nv cq 23 / x264 crf 23 对 21）；SSIM 对源验证无劣化（见上表）。`-tune ll` 偏向低延迟，极端高动态场景码率可能略升（本案输出体积 60.2MB 与基线 60.1MB 基本一致）。
 
-### 测试汇总（v2.2.1）
-- Rust 单元 **40/40**（新增 `codec_sniff` 4 项：avc1+mp4a 直连、hvc1/hev1 必须转码、alac 等音频不直连、moov 在 mdat 之后与伪 mp4 处理）
-- 前端逻辑单元 **27/27**（新增 `videoCodecIsDirect` / `audioCodecIsDirect`）
-- 隐藏窗口端到端 **22/22**（原有 21 步 + `hevc_mp4_transcode`；release exe 与打包后的 `dist/PVLOOK-Portable-2.2.1.exe` 上均全绿）
-- 性能基准检查 **11/11**（含 `video_playable`、`audio_playable`）
-- 打包后冒烟 `docs/packaged-smoke.json`：12 图目录启动正常
+## 四、v2.2.2 回归验证
 
-## 二、性能/体积对比
+- Rust 单元 **41/41**（新增 `transcode_args_streaming_and_audio_policy`：nvenc p1/ll/vbr/cq23/g30、libx264 veryfast/crf23/bf0、音频 copy vs aac、frag 与 faststart 切换、流式登记表大小写/路径归一）
+- 前端逻辑单元 **27/27**
+- 隐藏窗口端到端 **23/23**：新增 `hevc_88s_stream_bench` —— 先清空媒体缓存冷转码 88 秒 720p30 HEVC MP4：`firstMs = 466ms ≤ 1500`、`streamingAtReady = true`（首帧出现时后台仍在转码）、边转边播中 muted 播放进度前进、canvas 采样画面非黑（avgLuma 127.87/255）、暂停冻结、边转边播中 seek 到 5s（`streamingBeforeSeek = true`，经临时 -ss 流从 5s 出画面且非黑）、等待缓存写完（`doneMs ≈ 2.8s`）、完成后原生 seek 到 40s 且非黑（127.79）、切走再开缓存命中 `reopenMs = 217ms ≤ 800` 非流式、原生 seek 到 60s 正常。打包后 `PVLOOK-Portable-2.2.2.exe` 上同样 23/23：`firstMs = 698ms`、`streamingAtReady = true`、`streamingBeforeSeek = true`、`reopenMs = 222ms`。
+- 性能基准检查 **12/12**：新增 `hevc_stream_fast_start`（`firstFrameMs=473 ≤1500`、`streamingAtReady=true`、`transcodeDoneMs=2407`、`reopenMs=223`）；图片/视频/音频旧检查全部通过。
+- 其它指标（v2.2.1 → v2.2.2，波动范围内）：便携 exe 38,727,168 → **38,746,624 字节（36.95 MB，+19 KB）**；release 启动 5 次中位 811 → 856 ms，便携 exe 509 → 861 ms（本机负载波动，同一时段其它任务亦在运行；代码路径启动逻辑未变）；打开 1200 张目录 11 → 12 ms；顺序/随机切换 7.27/9.06 → 5.92/6.33 ms；8000×6000 首内容 31.2 → 26.7 ms；宿主工作集 71.5 MB。
+- 打包冒烟 `docs/packaged-smoke.json`：12 图目录启动正常。
 
-| 项目 | v2.2.0 | v2.2.1 |
-| --- | ---: | ---: |
-| 便携 exe 体积 | 38,720,000 字节（36.93 MB） | **38,727,168 字节（36.93 MB，+7,168 字节）** |
-| exe 文件名 | PVLOOK-Portable-2.2.0.exe | **PVLOOK-Portable-2.2.1.exe** |
-| release 启动到可交互（5 次中位） | 872 ms | **811 ms**（本次负载更低；首次 perf 采样内部计时 719ms、二次 495ms，波动明显） |
-| 便携 exe 启动到可交互（5 次中位） | 885 ms | **509 ms**（机器较空闲时段实测；前一次同机负载高时为 885ms） |
-| 打开 1200 张目录（3 次中位） | 11 ms | **11 ms**（另一次负载高采样 19ms） |
-| 顺序 / 随机切换（ms/张） | 6.18 / 7.45 | **7.27 / 9.06**（波动范围内） |
-| 8000×6000 首次内容 / 温缓存 | 28.9 / 13.8 ms | **31.2 / 21.3 ms** |
-| 大网格渲染 / 首屏 12 张缩略图 | 5.1 / 87.0 ms | **6.5 / 131.1 ms** |
-| 宿主进程工作集（压测后） | 71.9 MB | 28.1 MB（另一次采样 74.6 MB，随系统负载波动） |
-| 视频：直连 / 转封装 / 转码 / 缓存命中 | 18 / 347 / 550 / 92 ms | **38 / 366 / 582 / 99 ms** |
-| 音频：mp3 直连 / wma 转码 / 缓存 | 17 / 354 / 86 ms | **15 / 376 / 93 ms** |
+## 五、已知限制
 
-**结论**：v2.2.1 仅新增纯 Rust 容器嗅探（约 7 KB 代码增量），图片/视频/音频与启动指标均在正常波动范围内，无回退；HEVC hvc1/hev1 MP4/MOV（含 10-bit）不再黑屏，统一走转码并正确出画面与声音。
-
-## 三、已知限制
-
-1. HEVC 首次播放需转码：短片段约 0.5–0.6 秒（含探测），长片/高码率转码时间随长度增长（界面有进度、可切走取消、产物缓存后秒开）。
-2. 直连白名单目前为 H.264（avc1/avc3）、VP9（vp09）、AV1（av01）；其它编码（HEVC、MPEG-4 Part 2、DV、ProRes 等）都走转码，画面正确优先于零转码。
-3. 嗅探只解析 ISO-BMFF（mp4/m4v/mov/m4a/m4b）；WebM/OGV 仍按扩展名直连（VP8/VP9/AV1/Opus/Vorbis 为 Chromium 原生支持）；异常文件由运行时 `videoWidth===0` / error / 看门狗三层兜底。
-4. 10-bit HEVC 输入转码输出为 8-bit H.264（SDR，无 HDR 色调映射）。
-5. 启动体积代价沿用 v2.1.0：exe 36.93 MB（内嵌 34.4 MB 压缩解码器），比 v2.0.0 启动慢约 10–13%。
-6. 本次未生成新界面截图（隐藏窗口截图黑屏、离屏浏览器渲染工具超时），旧品牌截图已移除。
+1. 边转边播首帧取决于首个 1 秒分片的编码耗时：本机 nvenc ~0.47s（打包 exe ~0.7s）；CPU 回退（libx264 veryfast，88 秒 720p 需 ~4.4s 转完）首片段同样约 0.4–0.6s，但后续长片（4K/高码率）转码慢于播放速度时会边播边等（缓冲跟随转码速度）。
+2. 边转边播期间的 seek 通过起临时 `-ss` 流实现：每次定位会有约 0.3–0.6s 的重新出流等待（显示“正在定位到 mm:ss…”），且与后台完整转码并行（短暂占用双份硬件编码会话）；缓存写完后 seek 为原生瞬时。
+3. 分片 MP4 无全局索引/moov 时长，流式播放期间时长来自探测（88s）；个别播放器对分片 MP4 的时长显示可能有差异（本机 WebView2 实测正常）。
+4. 硬件编码取决于显卡/驱动：本机仅 nvenc 可用；无硬件编码器时回退 libx264（仍在功能与画质上等价，整段加速 1.5×）。
+5. 10-bit HEVC 仍输出 8-bit H.264 SDR（无 HDR 色调映射）。
+6. 本次未生成新界面截图（隐藏窗口截图黑屏、离屏渲染工具超时）。

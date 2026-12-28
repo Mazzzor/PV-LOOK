@@ -180,7 +180,33 @@ function prepare(root, opts) {
   try { prepareVideos(root, cfg); } catch (e) { cfg.hasVideos = false; cfg.videoError = String(e && e.message || e); }
   try { prepareAudio(root, cfg); } catch (e) { cfg.hasAudio = false; cfg.audioError = String(e && e.message || e); }
   try { prepareHevc(root, cfg); } catch (e) { cfg.hasHevc = false; cfg.hevcError = String(e && e.message || e); }
+  try { prepareBench(root, cfg); } catch (e) { cfg.hasBench = false; cfg.benchError = String(e && e.message || e); }
   return cfg;
+}
+
+/* 转码基准样片：与用户反馈文件同规格的 88 秒 720p30 HEVC hvc1 MP4（~80MB，仅放 test/.data/bench，不入库；已存在则复用不再重新编码） */
+function prepareBench(root, cfg) {
+  const ff = findFfmpeg();
+  cfg.hasBench = false;
+  if (!ff) return;
+  const B = path.join(root, 'bench');
+  fs.mkdirSync(B, { recursive: true });
+  w(B, '01-photo.png', encodePNG(320, 240, gradientRow(320, 240, 0.45)));
+  const f = path.join(B, 'hevc-88s.mp4');
+  const reuse = fs.existsSync(f) && fs.statSync(f).size > 50 * 1024 * 1024;
+  if (!reuse) {
+    const r = cp.spawnSync(ff, ['-y', '-hide_banner', '-loglevel', 'error', '-nostdin',
+      '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=88',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=88',
+      '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:level-idc=4.0',
+      '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p', '-b:v', '7000k', '-maxrate', '9000k', '-bufsize', '14000k',
+      '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', f], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: 300000 });
+    if (r.status !== 0) throw new Error('fixture bench hevc-88s failed: ' + String(r.stderr || '').slice(0, 300));
+  }
+  cfg.benchDir = B;
+  cfg.benchHevc = f;
+  cfg.benchExpected = ['01-photo.png', 'hevc-88s.mp4'];
+  cfg.hasBench = true;
 }
 
 /* HEVC / H.265 样张（用户反馈的 MP4：hvc1、1280x720、30fps、yuv420p、Main@L4 + AAC 音轨；另含 10-bit Main10 与 hev1 mov） */
