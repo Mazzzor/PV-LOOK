@@ -1,0 +1,31 @@
+{
+  "label": "v223",
+  "time": "2026-12-28T11:29:23.878Z",
+  "exe": "<release>/pv-look.exe",
+  "runs": [
+    {
+      "wallMs": 5436,
+      "elapsedMs": 5266
+    },
+    {
+      "wallMs": 1728,
+      "elapsedMs": 1657
+    },
+    {
+      "wallMs": 1667,
+      "elapsedMs": 1587
+    },
+    {
+      "wallMs": 1417,
+      "elapsedMs": 1361
+    },
+    {
+      "wallMs": 987,
+      "elapsedMs": 932
+    }
+  ],
+  "wallMedianMs": 1667,
+  "wallMinMs": 987,
+  "elapsedMedianMs": 1587,
+  "elapsedMinMs": 932
+}

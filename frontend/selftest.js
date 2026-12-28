@@ -383,6 +383,72 @@
       return { ok: true };
     });
 
+    await step('wheel_volume_step', async () => {
+      if (!cfg.hasVideos) return { skipped: true };
+      try {
+        await pot().openFolder(cfg.mediaDir);
+        await waitImage();
+        pot().loadImage(1);
+        const v = await pot().waitVideo(15000);
+        assert(v.ok, 'video ready for wheel volume');
+        let s = await snap();
+        if (s.videoMuted) pot().toggleMute();
+        pot().videoVolume(50);
+        await sleep(120);
+        s = await snap();
+        assert(Math.abs(s.videoVolume - 50) <= 1, 'base volume ' + s.videoVolume);
+        /* 向上滚（deltaY<0）每次 +2%；向下滚每次 -2% */
+        pot().wheel(-100);
+        await sleep(90);
+        s = await snap();
+        assert(s.videoVolume === 52, 'wheel up +2 -> ' + s.videoVolume);
+        assert(s.toast.indexOf('52%') !== -1, 'toast shows 52% -> ' + s.toast);
+        pot().wheel(-100);
+        await sleep(90);
+        s = await snap();
+        assert(s.videoVolume === 54, 'wheel up again -> ' + s.videoVolume);
+        pot().wheel(100);
+        await sleep(90);
+        s = await snap();
+        assert(s.videoVolume === 52, 'wheel down -2 -> ' + s.videoVolume);
+        assert(s.toast.indexOf('52%') !== -1, 'toast shows 52% -> ' + s.toast);
+        /* 上限 100 限制 */
+        pot().videoVolume(99);
+        await sleep(80);
+        pot().wheel(-100);
+        await sleep(90);
+        s = await snap();
+        assert(s.videoVolume === 100, 'upper clamp 100 -> ' + s.videoVolume);
+        pot().wheel(-100);
+        await sleep(90);
+        s = await snap();
+        assert(s.videoVolume === 100, 'stays 100 -> ' + s.videoVolume);
+        /* 下限 0 限制 */
+        pot().videoVolume(1);
+        await sleep(80);
+        pot().wheel(100);
+        await sleep(90);
+        s = await snap();
+        assert(s.videoVolume === 0, 'lower clamp 0 -> ' + s.videoVolume);
+        /* 静音时滚轮：从 0 起 +2% 并取消静音 */
+        pot().toggleMute();
+        await sleep(80);
+        s = await snap();
+        assert(s.videoMuted === true && s.videoVolume === 0, 'muted at 0');
+        pot().wheel(-100);
+        await sleep(90);
+        s = await snap();
+        assert(s.videoMuted === false && s.videoVolume === 2, 'muted wheel up unmutes to 2% -> ' + JSON.stringify({ muted: s.videoMuted, vol: s.videoVolume }));
+        pot().videoVolume(100);
+        await sleep(80);
+        if (!(await snap()).videoPaused) pot().togglePlay();
+        await sleep(120);
+        pot().loadImage(0);
+        await waitImage();
+        return { step: 2, ok: true };
+      } finally { await videoCleanup(); }
+    });
+
     await step('video_remux_embedded_sub', async () => {
       if (!cfg.hasVideos) return { skipped: true };
       pot().loadImage(3);
