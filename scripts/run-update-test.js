@@ -212,6 +212,7 @@ function shaOf(file) {
   if (wantReal) {
     results.push(await runPhase(exe, { phase: 'real' }));
     results.push(await runPhase(exe, { phase: 'real_v224', extraEnv: { POT_UPDATE_CURRENT_VERSION: '2.2.4' } }));
+    if (!argv.includes('--skip-download')) results.push(await runPhase(exe, { phase: 'real_download' }));
   }
 
   for (const r of results) {

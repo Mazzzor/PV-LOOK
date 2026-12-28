@@ -152,6 +152,30 @@
         return;
       }
 
+      if (phase === 'real_download') {
+        /* 真实 GitHub：下载当前最新正式版附件并校验 SHA256（不执行替换） */
+        const r = await api.updateCheck('auto');
+        check('real_check_ok', r && r.ok === true, r);
+        check('real_asset_present', !!r.asset && /PVLOOK-Portable-.*\.exe$/.test(r.asset.name) && r.asset.size > 1000000, r.asset);
+        const d = await api.updateDownload(r.asset.url, r.asset.digest || '', r.asset.size || 0, r.asset.name, 'auto');
+        check('real_dl_started', d && d.ok === true, d);
+        const jobId = d.jobId;
+        let last = null;
+        const t0 = Date.now();
+        while (Date.now() - t0 < 240000) {
+          await sleep(500);
+          last = await api.updateDownloadStatus(jobId);
+          if (last && (last.state === 'done' || last.state === 'error' || last.state === 'cancelled')) break;
+        }
+        check('real_dl_done', last && last.state === 'done', last);
+        const want = String(r.asset.digest || '').replace(/^sha256:/, '').toLowerCase();
+        check('real_dl_sha', !want || (last.sha256 || '').toLowerCase() === want, { want: want.slice(0, 16), got: (last.sha256 || '').slice(0, 16) });
+        check('real_dl_size', last.bytes === r.asset.size, { bytes: last.bytes, expect: r.asset.size });
+        await api.updateTestWrite({ ok: true, phase: phase, checks: checks, file: last.file, bytes: last.bytes, sha256: last.sha256, route: last.route, asset: r.asset, latest: r.latest, status: r.status });
+        await api.quit();
+        return;
+      }
+
       if (phase === 'real' || phase === 'real_v224') {
         const r = await api.updateCheck('auto');
         check('real_ok', r && r.ok === true, r);
