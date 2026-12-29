@@ -34,6 +34,30 @@ pub fn base_cache_dir() -> PathBuf {
     base.join("PVLOOK")
 }
 
+/// 媒体转封装/转码缓存目录：环境变量 POT_MEDIA_CACHE_DIR 非空时优先使用（测试隔离），否则 base_cache_dir()/media-cache
+pub fn media_cache_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("POT_MEDIA_CACHE_DIR") {
+        let t = p.trim();
+        if !t.is_empty() {
+            return PathBuf::from(t);
+        }
+    }
+    base_cache_dir().join("media-cache")
+}
+
+/// 缓存配额（MB）：POT_MEDIA_CACHE_MB 为正整数时生效，非法/缺省 2048（2 GiB）
+fn cache_limit_mb_from_value(value: Option<&str>) -> u64 {
+    match value.and_then(|s| s.trim().parse::<u64>().ok()) {
+        Some(n) if n > 0 => n,
+        _ => 2048,
+    }
+}
+
+pub fn media_cache_limit_bytes() -> u64 {
+    let env = std::env::var("POT_MEDIA_CACHE_MB").ok();
+    cache_limit_mb_from_value(env.as_deref()) * 1024 * 1024
+}
+
 fn no_window(cmd: &mut Command) {
     #[cfg(windows)]
     {
@@ -448,6 +472,185 @@ fn jobs() -> &'static Mutex<HashMap<u32, Arc<Job>>> {
     JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 最近访问的缓存路径（规范 key → 访问时刻）；prepare 命中缓存与 /video 服务时记录，配额清理时 30 分钟内不删
+static CACHE_ACCESS: OnceLock<Mutex<HashMap<String, std::time::Instant>>> = OnceLock::new();
+const CACHE_RECENT_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+fn cache_access_map() -> &'static Mutex<HashMap<String, std::time::Instant>> {
+    CACHE_ACCESS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 记录缓存文件被访问（规范化路径）；供 prepare 缓存命中与 imgserver 提供 /video 流时调用
+pub fn mark_cache_access(path: &str) {
+    let key = stream_key(path);
+    if let Ok(mut m) = cache_access_map().lock() {
+        let now = std::time::Instant::now();
+        m.insert(key, now);
+        if m.len() > 4096 {
+            m.retain(|_, t| now.duration_since(*t) < CACHE_RECENT_TTL);
+        }
+    }
+}
+
+/// 收集需要保护的缓存路径：STREAMING 中、JOBS 运行中/流式写入中的 out_path；include_recent=true 时加入最近 30 分钟访问过的路径
+fn active_cache_keep_set(include_recent: bool) -> HashSet<String> {
+    let mut keep: HashSet<String> = HashSet::new();
+    if let Ok(set) = streaming_set().lock() {
+        for k in set.iter() {
+            keep.insert(k.clone());
+        }
+    }
+    let job_items: Vec<(PathBuf, bool)> = {
+        let map = jobs().lock().unwrap();
+        map.values()
+            .map(|j| {
+                let running = j.state.lock().unwrap().state == "running";
+                (j.out_path.clone(), running || j.streaming.load(Ordering::SeqCst))
+            })
+            .collect()
+    };
+    for (p, active) in job_items {
+        if active {
+            keep.insert(stream_key(&p.to_string_lossy()));
+        }
+    }
+    if include_recent {
+        if let Ok(m) = cache_access_map().lock() {
+            let now = std::time::Instant::now();
+            for (k, t) in m.iter() {
+                if now.duration_since(*t) < CACHE_RECENT_TTL {
+                    keep.insert(k.clone());
+                }
+            }
+        }
+    }
+    keep
+}
+
+/// 缓存配额清理结果
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PruneResult {
+    pub scanned: usize,
+    pub removed: usize,
+    pub freed_bytes: u64,
+    pub remaining_bytes: u64,
+    pub skipped: usize,
+}
+
+/// 纯函数：按配额清理缓存目录（不触碰 streaming/running —— 由调用方放入 keep；跳过 seek-* 与 *.part* 临时文件、keep 集合、mtime 30 分钟内文件）
+/// 超限时按 mtime 从旧到新删除，直到总量 ≤ max_bytes；删除失败跳过继续。
+pub fn prune_media_cache(dir: &Path, max_bytes: u64, keep: &HashSet<String>) -> PruneResult {
+    let mut res = PruneResult::default();
+    let now = std::time::SystemTime::now();
+    let mut total: u64 = 0;
+    let mut candidates: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    let rd = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return res,
+    };
+    for ent in rd.flatten() {
+        let ft = match ent.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        res.scanned += 1;
+        let p = ent.path();
+        let name = ent.file_name().to_string_lossy().to_string();
+        let md = match std::fs::metadata(&p) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let size = md.len();
+        total += size;
+        let key = stream_key(&p.to_string_lossy());
+        if name.starts_with("seek-") || name.contains(".part") {
+            res.skipped += 1;
+            continue;
+        }
+        if keep.contains(&key) {
+            res.skipped += 1;
+            continue;
+        }
+        let mtime = md.modified().unwrap_or(now);
+        if now.duration_since(mtime).map(|d| d < CACHE_RECENT_TTL).unwrap_or(false) {
+            res.skipped += 1;
+            continue;
+        }
+        candidates.push((mtime, size, p));
+    }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+    let mut remaining = total;
+    for (_mtime, size, path) in candidates {
+        if remaining <= max_bytes {
+            break;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                remaining = remaining.saturating_sub(size);
+                res.removed += 1;
+                res.freed_bytes += size;
+            }
+            Err(_) => {
+                res.skipped += 1;
+            }
+        }
+    }
+    res.remaining_bytes = remaining;
+    res
+}
+
+/// 限频执行缓存配额清理（默认距上次 ≥60s 才执行；force=true 立即执行）；返回本次结果（被限频跳过时 None）
+pub fn maybe_prune_media_cache(force: bool) -> Option<PruneResult> {
+    static LAST_PRUNE: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+    let m = LAST_PRUNE.get_or_init(|| Mutex::new(None));
+    {
+        let mut g = m.lock().unwrap();
+        if !force {
+            if let Some(t) = *g {
+                if t.elapsed() < std::time::Duration::from_secs(60) {
+                    return None;
+                }
+            }
+        }
+        *g = Some(std::time::Instant::now());
+    }
+    let dir = media_cache_dir();
+    let max_bytes = media_cache_limit_bytes();
+    let keep = active_cache_keep_set(true);
+    Some(prune_media_cache(&dir, max_bytes, &keep))
+}
+
+/// 可单测的 JOBS 淘汰计划：entries=(id, running, streaming)；超过 max_len 时按 id 从小到大淘汰已结束任务，
+/// 正在运行/流式写入中的任务永不淘汰，且至少保留最近完成的一个任务。
+pub fn plan_job_evictions(entries: &[(u32, bool, bool)], max_len: usize) -> Vec<u32> {
+    if entries.len() <= max_len {
+        return Vec::new();
+    }
+    let mut finished: Vec<u32> = entries
+        .iter()
+        .filter(|e| !e.1 && !e.2)
+        .map(|e| e.0)
+        .collect();
+    finished.sort_unstable();
+    if finished.len() <= 1 {
+        return Vec::new();
+    }
+    let _newest = finished.pop();
+    let mut remaining = entries.len();
+    let mut out = Vec::new();
+    for id in finished {
+        if remaining <= max_len {
+            break;
+        }
+        out.push(id);
+        remaining -= 1;
+    }
+    out
+}
+
 fn streaming_set() -> &'static Mutex<HashSet<String>> {
     STREAMING.get_or_init(|| Mutex::new(HashSet::new()))
 }
@@ -686,7 +889,23 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         out_time_us: AtomicU64::new(0),
         fallback: AtomicBool::new(false),
     });
-    jobs().lock().unwrap().insert(id, job.clone());
+    {
+        let mut map = jobs().lock().unwrap();
+        map.insert(id, job.clone());
+        if map.len() > 64 {
+            let entries: Vec<(u32, bool, bool)> = map
+                .values()
+                .map(|j| {
+                    let running = j.state.lock().unwrap().state == "running";
+                    (j.id, running, j.streaming.load(Ordering::SeqCst))
+                })
+                .collect();
+            let evict = plan_job_evictions(&entries, 64);
+            for e in evict {
+                map.remove(&e);
+            }
+        }
+    }
     let job2 = job.clone();
     // 流式任务在返回 jobId 之前就同步登记，保证前端立刻请求流式 URL 时不会误走普通文件分支
     if streaming {
@@ -710,6 +929,8 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 let mut st = job2.state.lock().unwrap();
                 st.state = "error".into();
                 st.error = Some(e);
+                drop(st);
+                maybe_prune_media_cache(false);
                 return;
             }
         };
@@ -860,6 +1081,8 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
             let _ = std::fs::remove_file(&part);
             st.state = "cancelled".into();
             st.error = None;
+            drop(st);
+            maybe_prune_media_cache(false);
             return;
         }
         let ok_file = part.exists() && std::fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
@@ -893,6 +1116,9 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 format!("视频转换失败：{}", last_err)
             });
         }
+        drop(st);
+        drop(job2);
+        maybe_prune_media_cache(false);
     });
     id
 }
@@ -917,10 +1143,11 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, dur
     let out_ext = out_ext_for(m, video_codec);
     let streaming = m != "audio" && is_stream_mode(m, video_codec);
     let key = cache_key(path, mtime_ms, md.len(), &format!("{}-{}", m, out_ext));
-    let dir = base_cache_dir().join("media-cache");
+    let dir = media_cache_dir();
     let out_path = dir.join(format!("{}.{}", key, out_ext));
     if let Ok(om) = std::fs::metadata(&out_path) {
         if om.is_file() && om.len() > 0 && !is_streaming_path(&out_path.to_string_lossy()) {
+            mark_cache_access(&out_path.to_string_lossy());
             return json!({ "ok": true, "cached": true, "jobId": 0, "mode": m, "outPath": out_path.to_string_lossy(), "state": "done", "streaming": streaming });
         }
     }
@@ -946,7 +1173,7 @@ pub fn prepare_seek(path: &str, mode: &str, video_codec: &str, audio_codec: &str
     }
     let m = if mode == "remux" { "remux" } else { "transcode" };
     let out_ext = out_ext_for(m, video_codec);
-    let dir = base_cache_dir().join("media-cache");
+    let dir = media_cache_dir();
     let _ = std::fs::create_dir_all(&dir);
     let seq = NEXT_SEEK.fetch_add(1, Ordering::SeqCst);
     let out_path = dir.join(format!("seek-{}-{}.{}", std::process::id(), seq, out_ext));
@@ -958,15 +1185,17 @@ pub fn prepare_seek(path: &str, mode: &str, video_codec: &str, audio_codec: &str
     json!({ "ok": true, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": true })
 }
 
-/// 清空媒体转码缓存（测试/设置里用；跳过仍在写入的流文件）
+/// 清空媒体转码缓存（菜单「清空媒体缓存」/测试用；跳过仍在 streaming 与 running 写入中的文件）
 pub fn clear_cache() -> usize {
-    let dir = base_cache_dir().join("media-cache");
+    let dir = media_cache_dir();
+    let keep = active_cache_keep_set(false);
     let mut n = 0usize;
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for ent in rd.flatten() {
             let p = ent.path();
-            if ent.file_type().map(|t| t.is_file()).unwrap_or(false) && !is_streaming_path(&p.to_string_lossy()) {
-                if std::fs::remove_file(&p).is_ok() {
+            if ent.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                let key = stream_key(&p.to_string_lossy());
+                if !keep.contains(&key) && !is_streaming_path(&p.to_string_lossy()) && std::fs::remove_file(&p).is_ok() {
                     n += 1;
                 }
             }
@@ -977,11 +1206,11 @@ pub fn clear_cache() -> usize {
 
 /// 清理遗留的 seek-* 临时流文件（跳过仍在写入的）
 pub fn cleanup_seek_temps() {
-    let dir = base_cache_dir().join("media-cache");
+    let dir = media_cache_dir();
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for ent in rd.flatten() {
             let name = ent.file_name().to_string_lossy().to_string();
-            if name.starts_with("seek-") && name.ends_with(".mp4") {
+            if name.starts_with("seek-") && ent.file_type().map(|t| t.is_file()).unwrap_or(false) {
                 let p = ent.path();
                 if !is_streaming_path(&p.to_string_lossy()) {
                     let _ = std::fs::remove_file(&p);
@@ -1346,5 +1575,112 @@ mod tests {
         let txt = decode_text(gbk);
         assert_eq!(txt, "测试");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    fn set_file_mtime(path: &Path, secs_ago: u64) {
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+        f.set_times(std::fs::FileTimes::new().set_modified(t)).unwrap();
+    }
+
+    #[test]
+    fn media_cache_dir_env_override_and_limit() {
+        let prev = std::env::var("POT_MEDIA_CACHE_DIR").ok();
+        let custom = std::env::temp_dir().join("pvlook-custom-cache-test");
+        std::env::set_var("POT_MEDIA_CACHE_DIR", &custom);
+        assert_eq!(media_cache_dir(), custom);
+        std::env::remove_var("POT_MEDIA_CACHE_DIR");
+        assert!(media_cache_dir().ends_with("media-cache"));
+        if let Some(v) = prev {
+            std::env::set_var("POT_MEDIA_CACHE_DIR", v);
+        }
+        assert_eq!(cache_limit_mb_from_value(Some("512")), 512);
+        assert_eq!(cache_limit_mb_from_value(Some(" 64 ")), 64);
+        assert_eq!(cache_limit_mb_from_value(Some("0")), 2048);
+        assert_eq!(cache_limit_mb_from_value(Some("-1")), 2048);
+        assert_eq!(cache_limit_mb_from_value(Some("abc")), 2048);
+        assert_eq!(cache_limit_mb_from_value(None), 2048);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn prune_media_cache_quota_and_skips() {
+        let dir = std::env::temp_dir().join(format!("pvlook-prune-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = |name: &str, size: usize, secs: u64| {
+            let p = dir.join(name);
+            std::fs::write(&p, vec![0u8; size]).unwrap();
+            set_file_mtime(&p, secs);
+            p
+        };
+        let old1 = mk("old1.mp4", 100, 7200);
+        let old2 = mk("old2.mp4", 100, 5400);
+        let mid = mk("mid.mp4", 100, 3600);
+        let fresh = mk("fresh.mp4", 100, 60);
+        let kept = mk("kept.mp4", 100, 7200);
+        let seek = mk("seek-1-1.mp4", 100, 7200);
+        let part = mk("x.part.mp4", 100, 7200);
+        let mut keep = HashSet::new();
+        keep.insert(stream_key(&kept.to_string_lossy()));
+        /* 总量 700；上限 250：fresh/kept/seek/part 跳过；old1/old2/mid 按 mtime 旧→新删除，删完剩余 400 */
+        let r = prune_media_cache(&dir, 250, &keep);
+        assert_eq!(r.removed, 3, "{:?}", r);
+        assert_eq!(r.freed_bytes, 300);
+        assert_eq!(r.remaining_bytes, 400);
+        assert_eq!(r.skipped, 4);
+        assert!(!old1.exists() && !old2.exists() && !mid.exists());
+        assert!(fresh.exists() && kept.exists() && seek.exists() && part.exists());
+        /* 未超限不删 */
+        let only = mk("only.mp4", 100, 7200);
+        let r2 = prune_media_cache(&dir, 10_000, &keep);
+        assert_eq!(r2.removed, 0, "{:?}", r2);
+        assert!(only.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        /* 删除失败跳过（只读文件），继续删下一个 */
+        let dir2 = std::env::temp_dir().join(format!("pvlook-prune-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir2);
+        std::fs::create_dir_all(&dir2).unwrap();
+        let ro = dir2.join("ro.mp4");
+        std::fs::write(&ro, vec![0u8; 100]).unwrap();
+        set_file_mtime(&ro, 9000);
+        /* 以 share_mode(0) 独占打开，使 remove_file 失败（共享冲突），验证跳过并继续 */
+        let lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new().read(true).share_mode(0).open(&ro).unwrap()
+        };
+        let next = dir2.join("next.mp4");
+        std::fs::write(&next, vec![0u8; 100]).unwrap();
+        set_file_mtime(&next, 8000);
+        let fresh2 = dir2.join("fresh.mp4");
+        std::fs::write(&fresh2, vec![0u8; 100]).unwrap();
+        set_file_mtime(&fresh2, 30);
+        let r3 = prune_media_cache(&dir2, 100, &HashSet::new());
+        assert_eq!(r3.removed, 1, "{:?}", r3);
+        assert!(r3.skipped >= 2, "{:?}", r3);
+        assert!(ro.exists(), "locked file removal fails and should be skipped");
+        assert!(!next.exists());
+        assert!(fresh2.exists());
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn plan_job_evictions_bounds_jobs_table() {
+        let entries: Vec<(u32, bool, bool)> = (1..=70u32).map(|id| (id, false, false)).collect();
+        let ev = plan_job_evictions(&entries, 64);
+        assert_eq!(ev, vec![1, 2, 3, 4, 5, 6]);
+        assert!(!ev.contains(&70), "保留最近完成的任务");
+        let mixed: Vec<(u32, bool, bool)> = (1..=70u32).map(|id| (id, id <= 5, false)).collect();
+        let ev2 = plan_job_evictions(&mixed, 64);
+        assert_eq!(ev2, vec![6, 7, 8, 9, 10, 11]);
+        let streaming: Vec<(u32, bool, bool)> = (1..=66u32).map(|id| (id, false, id <= 2)).collect();
+        let ev3 = plan_job_evictions(&streaming, 64);
+        assert_eq!(ev3, vec![3, 4]);
+        assert!(plan_job_evictions(&[(1, false, false), (2, true, false)], 1).is_empty());
+        assert!(plan_job_evictions(&[(1, true, false), (2, true, false), (3, true, false)], 2).is_empty());
+        assert!(plan_job_evictions(&[(1, false, false)], 64).is_empty());
     }
 }

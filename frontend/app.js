@@ -85,7 +85,6 @@
     btnFullscreen: $('#btn-fullscreen'),
     stName: $('#st-name'),
     stDims: $('#st-dims'),
-    stFileSize: $('#st-filesize'),
     stIndex: $('#st-index'),
     stZoom: $('#st-zoom'),
     stVideo: $('#st-video'),
@@ -681,6 +680,8 @@
       { label: '移到回收站', accel: 'Delete', cmd: 'delete', enabled: hasImage },
       { label: '在资源管理器中显示', accel: 'Ctrl+E', cmd: 'reveal', enabled: hasImage },
       { sep: true },
+      { label: '清空媒体缓存', cmd: 'clearMediaCache' },
+      { sep: true },
       { label: '退出', accel: 'Alt+F4', cmd: 'quit' },
     ],
     view: [
@@ -883,6 +884,7 @@
       case 'rename': cmdRename(); break;
       case 'delete': cmdDelete(); break;
       case 'reveal': { const it = currentItem(); if (it) api.reveal(it.path); break; }
+      case 'clearMediaCache': cmdClearMediaCache(); break;
       case 'checkUpdate': checkForUpdates({ manual: true }); break;
       case 'updateProxySettings': openUpdateProxyDialog(); break;
       case 'shortcuts': showShortcuts(); break;
@@ -893,6 +895,15 @@
   }
 
   /* ================= 打开文件 / 文件夹 ================= */
+  async function cmdClearMediaCache() {
+    try {
+      const n = await api.clearMediaCache();
+      showToast('已清空媒体缓存（' + (Number(n) || 0) + ' 个文件）');
+    } catch (e) {
+      showToast('清空媒体缓存失败');
+    }
+  }
+
   async function cmdOpenFile() {
     const p = await api.openFileDialog();
     if (p) await openPaths([p]);
@@ -938,6 +949,10 @@
     if (!res || res.error) {
       showToast(res && res.error ? res.error : '无法打开文件夹');
       return false;
+    }
+    if (options.strictSelect && options.selectFile) {
+      const has = (res.items || []).some((it) => samePath(it.path, options.selectFile));
+      if (!has) return false;
     }
     state.albumSelectedKey = '';
     if (state.slideshow.active) pauseSlideshow();
@@ -2333,16 +2348,26 @@
   }
 
   async function loadSubtitlesFor(item, gen) {
-    state.sub.cues = [];
-    state.sub.label = '';
-    state.sub.lastText = '';
-    state.sub.activeSource = null;
-    if (els.videoSubtitle) { els.videoSubtitle.hidden = true; els.videoSubtitle.textContent = ''; }
+    /* 同一媒体重新挂载（边转边播 seek 流 / 回退转码 / 缓存完成重载）时保留已选字幕（含内嵌字幕），
+       避免重新触发 loadSubtitlesFor 清空 cues 导致字幕丢失或重复弹「已加载字幕」toast */
+    const prevSrc = state.sub.activeSource;
+    const keepSub = !!(prevSrc && prevSrc.itemPath && samePath(prevSrc.itemPath, item.path) && state.sub.cues && state.sub.cues.length);
+    if (!keepSub) {
+      state.sub.cues = [];
+      state.sub.label = '';
+      state.sub.lastText = '';
+      state.sub.activeSource = null;
+      if (els.videoSubtitle) { els.videoSubtitle.hidden = true; els.videoSubtitle.textContent = ''; }
+    }
     updateSubtitleButton();
     try {
       const list = await api.subtitleFind(item.path);
       if (gen !== state.video.gen || !state.video.active) return;
       state.sub.items = Array.isArray(list) ? list : [];
+      if (keepSub) {
+        updateSubtitleAt(state.video.currentTime || (videoEl.currentTime || 0));
+        return;
+      }
       if (state.sub.items.length && state.sub.enabled) {
         const s0 = state.sub.items[0];
         await applySubtitleSource({ kind: 'external', path: s0.path, name: s0.name, format: s0.format });
@@ -2362,7 +2387,7 @@
       if (!res || !res.ok) { showToast((res && res.error) || '加载字幕失败'); return false; }
       const parsed = core.parseSubtitles(res.text, res.format || src.format);
       if (!parsed.cues.length) { showToast('字幕文件里没有可用字幕'); return false; }
-      state.sub.activeSource = src;
+      state.sub.activeSource = Object.assign({}, src, { itemPath: item.path });
       state.sub.cues = parsed.cues;
       state.sub.label = src.name || ('内嵌字幕 #' + ((src.index || 0) + 1));
       state.sub.lastText = '';
@@ -3299,18 +3324,38 @@
   }
 
   async function openAlbumItem(item) {
-    if (!item) return;
+    if (!item) return false;
     const key = core.albumKey(item.path);
+    const removeMissing = () => {
+      state.album = core.albumRemove(state.album, item.path);
+      if (state.albumSelectedKey === key) state.albumSelectedKey = '';
+      refreshAlbumView();
+      renderAlbumWindow();
+      updateAlbumHighlight(false);
+      showToast('文件不存在或已被移动：' + (item.name || baseName(item.path)));
+    };
+    let exists = true;
+    try { if (api.exists) exists = await api.exists(item.path); } catch (e) { exists = true; }
+    if (!exists) {
+      removeMissing();
+      return false;
+    }
     const existing = state.items.findIndex((it) => samePath(it.path, item.path));
     if (existing >= 0) {
       state.albumSelectedKey = key;
       openIndex(existing);
       updateAlbumHighlight(false);
-      return;
+      return true;
     }
-    await openFolder(item.folder, { selectFile: item.path, collectAlbum: false });
+    const ok = await openFolder(item.folder, { selectFile: item.path, collectAlbum: false, strictSelect: true });
+    if (!ok) {
+      /* 目标文件不可用（被外部删除/移动或打开竞态）：移除失效条目并提示，不改变当前视图 */
+      removeMissing();
+      return false;
+    }
     state.albumSelectedKey = key;
     updateAlbumHighlight(false);
+    return true;
   }
 
   function updateSideToolbar() {
@@ -4111,7 +4156,6 @@
       setText(els.stName, '未打开图片');
       setTitle(els.stName, '');
       setText(els.stDims, '');
-      setText(els.stFileSize, '');
       setText(els.stIndex, '0 / 0');
       setText(els.stZoom, '—');
       setText(els.stVideo, '');
@@ -4123,7 +4167,6 @@
       const v = state.video;
       const m = v.meta || {};
       setText(els.stDims, m.cover ? '内嵌封面' : '音频');
-      setText(els.stFileSize, core.formatBytes(item.size));
       setText(els.stIndex, (state.index + 1) + ' / ' + state.items.length);
       setText(els.stZoom, '—');
       const fmtA = (m.format || core.extOf(item.name).toUpperCase());
@@ -4139,7 +4182,6 @@
     if (state.video.active) {
       const v = state.video;
       setText(els.stDims, (v.width && v.height) ? v.width + ' × ' + v.height : (v.ready ? '—' : '读取中…'));
-      setText(els.stFileSize, core.formatBytes(item.size));
       setText(els.stIndex, (state.index + 1) + ' / ' + state.items.length);
       setText(els.stZoom, '—');
       const ext = core.extOf(item.name).toUpperCase();
@@ -4160,7 +4202,6 @@
     else if (state.naturalW > 0 && state.naturalH > 0) dimsText = state.naturalW + ' × ' + state.naturalH;
     else dimsText = '读取中…';
     setText(els.stDims, dimsText);
-    setText(els.stFileSize, core.formatBytes(item.size));
     setText(els.stIndex, (state.index + 1) + ' / ' + state.items.length);
     setText(els.stZoom, zoomLabelText());
   }
@@ -6061,7 +6102,7 @@
         statusName: els.stName ? els.stName.textContent : '',
         statusNameTitle: els.stName ? els.stName.title : '',
         statusDims: els.stDims ? els.stDims.textContent : '',
-        statusFileSize: els.stFileSize ? els.stFileSize.textContent : '',
+        statusFileSize: item ? core.formatBytes(item.size) : '',
         statusIndex: els.stIndex ? els.stIndex.textContent : '',
         statusZoom: els.stZoom ? els.stZoom.textContent : '',
         zoomLabel: els.zoomLabel.textContent,

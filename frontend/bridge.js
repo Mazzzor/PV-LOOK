@@ -17,6 +17,7 @@
 
   const openPathListeners = [];
   const fullscreenListeners = [];
+  let fsState = false;
 
   /* savePrefs 合并延迟落盘（与 Electron 版一致，避免每次切图都写文件） */
   let prefsTimer = 0;
@@ -49,17 +50,40 @@
           });
         }
       } catch (err) { /* 事件不可用时忽略 */ }
-      /* 全屏状态：轮询 + 自身调用同步（WebView2 无稳定事件） */
-      let lastFs = false;
-      setInterval(async function () {
+      /* 全屏状态：resize/focus 事件立即检测（50ms 防抖）+ 兜底轮询 1200ms（document.hidden 时 2000ms，隐藏窗口 e2e 仍保持同步） */
+      let fsChecking = false;
+      async function checkFullscreen() {
+        if (fsChecking) return;
+        fsChecking = true;
         try {
           const f = win ? await win.isFullscreen() : false;
-          if (f !== lastFs) {
-            lastFs = f;
+          if (f !== fsState) {
+            fsState = f;
             fullscreenListeners.forEach(function (cb) { cb(f); });
           }
-        } catch (err) { /* ignore */ }
-      }, 400);
+        } catch (err) { /* ignore */ } finally {
+          fsChecking = false;
+        }
+      }
+      let fsDebounce = 0;
+      function scheduleFsCheck() {
+        clearTimeout(fsDebounce);
+        fsDebounce = setTimeout(checkFullscreen, 50);
+      }
+      try {
+        window.addEventListener('resize', scheduleFsCheck);
+        window.addEventListener('focus', scheduleFsCheck);
+      } catch (err) { /* ignore */ }
+      let fsPollTimer = 0;
+      function scheduleFsPoll() {
+        clearTimeout(fsPollTimer);
+        const delay = document.hidden ? 2000 : 1200;
+        fsPollTimer = setTimeout(async function () {
+          await checkFullscreen();
+          scheduleFsPoll();
+        }, delay);
+      }
+      scheduleFsPoll();
       /* 窗口尺寸变化时保存窗口状态（防抖） */
       try {
         if (win && win.onResized) {
@@ -143,12 +167,14 @@
       if (!win) return false;
       const cur = await win.isFullscreen();
       await win.setFullscreen(!cur);
+      fsState = !cur;
       fullscreenListeners.forEach(function (cb) { cb(!cur); });
       return !cur;
     },
     setFullScreen: async function (flag) {
       if (!win) return false;
       await win.setFullscreen(!!flag);
+      fsState = !!flag;
       fullscreenListeners.forEach(function (cb) { cb(!!flag); });
       return !!flag;
     },

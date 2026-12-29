@@ -416,7 +416,11 @@ fn remove_tree(state: State<AppState>, path: String) -> bool {
     if !p.exists() {
         return true;
     }
-    std::fs::remove_dir_all(p).is_ok()
+    if p.is_dir() {
+        std::fs::remove_dir_all(p).is_ok()
+    } else {
+        std::fs::remove_file(p).is_ok()
+    }
 }
 
 fn test_mode(state: &State<AppState>) -> bool {
@@ -761,6 +765,12 @@ fn media_codecs(path: String) -> Value {
 pub fn run() {
     debug_log_line("run() entered");
     let start = std::time::Instant::now();
+    /* 后台缓存治理：窗口就绪约 1 秒后清理遗留 seek 临时文件并按配额清理 media-cache（不阻塞启动） */
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        video::cleanup_seek_temps();
+        video::maybe_prune_media_cache(false);
+    });
     let server = imgserver::start().expect("无法启动本地图片服务");
     let loaded = settings::load();
     let hide_window = env_flag("POT_HIDE_WINDOW");

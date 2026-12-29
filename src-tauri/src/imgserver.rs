@@ -152,6 +152,7 @@ pub fn parse_range(h: &str) -> Option<(u64, Option<u64>)> {
 /// 文件为只追加写：从头开始按块发送，读到当前末尾时等待新数据写入；转码任务结束（注销登记）后读完剩余并发送终止块。
 fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str) -> std::io::Result<()> {
     use std::io::{Read, Seek, SeekFrom};
+    crate::video::mark_cache_access(path);
     let ctype = mime_of(path);
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
@@ -226,6 +227,7 @@ fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str
 /// 视频响应：支持 Range（206 Partial Content）+ Accept-Ranges，供 <video> 拖动 seek
 fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range: Option<&str>, head_only: bool) -> std::io::Result<()> {
     use std::io::{Read, Seek, SeekFrom};
+    crate::video::mark_cache_access(path);
     let mut f = match std::fs::File::open(file) {
         Ok(f) => f,
         Err(_) => return respond(stream, 404, "text/plain", b"not found"),

@@ -1,9 +1,18 @@
-# PV LOOK v2.5.0 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v2.6.0 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题、PotPlayer 风格布局（顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条）的本地图片、视频与音频查看器。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 ffmpeg 9.0.2 静态解码器（zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
+
+**v2.6.0 更新（质量与效率专项：媒体缓存治理 + 资源/轮询优化 + bug 修复 + 测试隔离）**：
+- **媒体缓存生命周期治理（Rust）**：统一 `video::media_cache_dir()`（`POT_MEDIA_CACHE_DIR` 非空优先，否则 `%LOCALAPPDATA%\PVLOOK\media-cache`），prepare/prepare_seek/clear_cache/cleanup_seek_temps 与 imgserver streaming 全部走同一目录；新增缓存配额（默认 2 GiB，`POT_MEDIA_CACHE_MB` 正整数 MB 覆盖），纯函数 `prune_media_cache` 超限按 mtime 从旧到新删除，跳过 `seek-*` / `*.part*`、streaming 与 running 任务文件、最近 30 分钟访问（prepare 命中与 /video 服务记录内存访问表）或 mtime <30 分钟的文件，删除失败跳过继续；启动后 ~1s 后台清理一次 seek 临时文件 + 配额清理（不阻塞窗口就绪），任务线程结束限频（≥60s）触发清理；`JOBS` 表超 64 时按 id 淘汰已结束旧任务（保留最近完成、永不淘汰 running/streaming）；`clear_media_cache` 保留手动全清（跳过 streaming/running）；文件菜单新增「清空媒体缓存」并 toast「已清空媒体缓存（N 个文件）」。
+- **测试隔离**：`run-selftest.js`、`run-perf.js`、`run-persist.js`、`run-update-test.js` 启动子进程时设置 `POT_MEDIA_CACHE_DIR=<临时 userData>/media-cache`，测试不再读写/清空用户真实缓存。
+- **全屏轮询优化（bridge.js）**：窗口 `resize` / `focus` 触发 50ms 防抖立即检测；兜底轮询 400ms → 1200ms（`document.hidden` 时 2000ms，不停止，隐藏窗口 e2e 仍同步）。
+- **死代码/重复 CSS 清理**：移除 `st-filesize` 死引用与 `setText`（snapshot `statusFileSize` 改为从当前 item 计算，语义不变）；合并重复的两份 `#sidebar` / `body.no-sidebar #sidebar` 定义。
+- **修复默认专辑失效条目**：点击已被外部删除/移动的专辑条目时先 `api.exists` 检查并给 `openFolder` 加 `strictSelect` 兜底——不加载、不改变当前视图，toast「文件不存在或已被移动：<name>」并从专辑移除（不删磁盘），其他正常条目仍可点击。
+- **修复内嵌/已选字幕在重新挂载后丢失（`video_remux_embedded_sub` 偶发超时根因）**：边转边播期间 seek 走临时定位流会重新 `attachVideo` → `loadedmetadata` → `loadSubtitlesFor`，旧逻辑无条件清空 `state.sub.cues/activeSource`，导致已选内嵌字幕被清掉（流式/缓存竞态，故偶发）；现在同一媒体重新挂载（seek 流 / 回退转码 / 缓存完成重载）保留已选字幕（含内嵌字幕与外挂选择），不再重复弹「已加载字幕」toast。
+- **测试**：Rust 单元 **55/55**（新增 `media_cache_dir_env_override_and_limit`、`prune_media_cache_quota_and_skips`（超限删最旧/未超限不删/keep/最近访问/seek/.part/删除失败跳过）、`plan_job_evictions_bounds_jobs_table`）；前端 29/29；隐藏 e2e **37/37**（新增 `album_missing_item`、`media_cache_menu`；`video_remux_embedded_sub` 增加内嵌字幕保留断言；release 连跑 2 轮 + 打包 exe 均通过）；persist 4/4；update 9/9；perf 12/12（启动后台清理不阻塞启动）。
 
 **v2.5.0 更新（修复侧栏关不掉 + 新增「默认专辑」临时列表）**：
 - **修复播放列表侧栏关不掉**：删除 `body.video-mode #sidebar { display: flex }`（它覆盖了 `body.no-sidebar #sidebar` 与全屏隐藏规则）；`body.no-sidebar #sidebar { display:none !important }` 在图片/视频/音频/全屏模式下均生效；修复窄窗口（`auto-narrow`）下 `toggleSidebar()` 无法真正关闭的问题——自动收起时首次点击/ Ctrl+B 视为强制展开并移除 `auto-narrow`，再次点击真正隐藏。
@@ -125,23 +134,23 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 **v2.0.0 更新（Tauri 2 重写）**：便携版从 117.48 MB（Electron）降到 3.63 MB、单文件免解压；功能与界面完整对齐 v1.3.0（播放列表树、长列表滚动定位修复、虚拟滚动、网格、幻灯片、重命名/回收站、快捷键、设置持久化）。v1.3.0（Electron）保留在 tag `v1.3.0` 与对应 Release 可回退。
 
-> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.5.0.exe` 直接查看界面。
+> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.6.0.exe` 直接查看界面。
 
 ---
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-2.5.0.exe`（单文件，**38,879,744 字节 = 37.08 MB**，sha256 `f47486ee33dd121bba1741f8641f2469f99adcc504ca7cb27c0d8a4bcfc3be8d`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-2.6.0.exe`（单文件，**38,906,880 字节 = 37.10 MB**，sha256 `e6defd54c8f460f381dcf55617b05217c3f4899f925347270b9cbc42d6208881`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
-- **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除）。
+- **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除；默认配额 2 GiB，超出自动按 mtime 清理旧文件，最近 30 分钟访问过的文件保留；「文件 → 清空媒体缓存」可手动全清；可用 `POT_MEDIA_CACHE_DIR` / `POT_MEDIA_CACHE_MB` 覆盖目录与配额）。
 - **命令行传路径**（图片、视频、音频、文件夹均可）：
   ```bat
-  PVLOOK-Portable-2.5.0.exe "D:\pics\photo.png"
-  PVLOOK-Portable-2.5.0.exe "D:\videos\movie.mkv"
-  PVLOOK-Portable-2.5.0.exe "D:\music\song.flac"
-  PVLOOK-Portable-2.5.0.exe "D:\pics"
+  PVLOOK-Portable-2.6.0.exe "D:\pics\photo.png"
+  PVLOOK-Portable-2.6.0.exe "D:\videos\movie.mkv"
+  PVLOOK-Portable-2.6.0.exe "D:\music\song.flac"
+  PVLOOK-Portable-2.6.0.exe "D:\pics"
   ```
 - **重新打包**：
   ```bash
@@ -150,7 +159,7 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
   ```
   需要 Rust 工具链（rustc/cargo，本机实测 1.100.1）与 Tauri 2 依赖。Windows 上建议设置较短的 `CARGO_TARGET_DIR`（如 `C:\cargo-target\pv-look`）避免长路径链接失败；默认使用 `src-tauri/target`（在 `<project>` 这类短路径下可直接使用）。未提供 `vendor/ffmpeg/ffmpeg.exe` 时仍可构建，但视频/音频解码功能不可用（构建脚本会给出警告）。
 - **体积说明**：v2.0.0 为 3.63 MB；v2.1.0 起内嵌 ffmpeg 9.0.2 essentials 静态构建（105.4 MB，zstd 压缩后 34.4 MB）→ 36.93 MB。代价：启动相对 v2.0.0 慢约 10–13%（见 `docs/perf-report.md`）。
-- **打包后实测**（`docs/packaged-smoke.json`、`docs/selftest-report-packaged.json`；打包 exe 上完整 e2e 35/35、音量持久化 4/4、在线更新自测 9/9）：传目录启动 `ready=true`、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`、`count=12`、首图 1280×720；视频/音频混排与转码、字幕、贴顶缝隙补偿全部通过；自动退出无残留进程。
+- **打包后实测**（`docs/packaged-smoke.json`、`docs/selftest-report-packaged.json`；打包 exe 上完整 e2e 37/37、音量持久化 4/4、在线更新自测 9/9）：传目录启动 `ready=true`、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`、`count=12`、首图 1280×720；视频/音频混排与转码、字幕、贴顶缝隙补偿全部通过；自动退出无残留进程。
 
 ---
 
@@ -163,10 +172,10 @@ cd <project>
 npm run fetch:ffmpeg                                # 获取内嵌解码器（vendor/ffmpeg 已存在时跳过）
 cargo build --manifest-path src-tauri/Cargo.toml --release
 # 产物：src-tauri/target/release/pv-look.exe（或 $CARGO_TARGET_DIR/release/pv-look.exe）
-./dist/PVLOOK-Portable-2.5.0.exe "D:\pics\photo.png"
+./dist/PVLOOK-Portable-2.6.0.exe "D:\pics\photo.png"
 ```
 
-环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）。
+环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）；`POT_MEDIA_CACHE_DIR=<目录>` 覆盖媒体缓存目录（测试隔离）；`POT_MEDIA_CACHE_MB=<MB>` 覆盖缓存配额（默认 2048）。
 
 ---
 
@@ -304,7 +313,7 @@ npm run test:perf      # 隐藏窗口性能基准（scripts/run-perf.js）→ 12
 npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5）
 ```
 
-- 端到端 24 步：`app_ready`、`open_folder`、`all_formats_load`、`navigation`、`zoom_pan_rotate`、`tree_panel`、`long_list_scroll`、`video_mixed_list`、`video_playback_controls`、`video_remux_embedded_sub`、`video_formats_transcode`、`wheel_volume_step`（滚轮音量每次 ±2%、上下限、静音恢复、HUD）、`hevc_mp4_transcode`（HEVC hvc1 mp4 / 10-bit Main10 / hev1 mov 都必须走转码、首帧经 canvas 采样非黑、进度前进/暂停/seek）、`ts_variants`（11 项 MPEG-TS 变体：竖屏 H.264+AAC、H.264+MP2、H.264+AC3、HEVC+AAC、MPEG-2+MP2/AC3(1080i)、AVCHD .m2ts/.mts、起始 PTS 偏移 120s、时间戳不连续、损坏 TS；播放/进度/seek/非黑/时长归一化/重命名/搜索）、`context_menu`（右键自定义菜单、属性信息字段、打开目标文件夹、复制路径、Esc 关闭）、`window_min_size`（缩到 320×200 / 200×140 / 150×110 不被夹回、无横向溢出、核心控件仍可点、侧栏自动收起与强制展开、恢复尺寸后布局复原）、`hevc_88s_stream_bench`（88 秒 720p30 HEVC 冷转码：≤1.5s 出首帧且 streaming=true、边转边播中进度/暂停/seek/非黑帧、转完 40s 原生 seek、缓存重开 ≤800ms）、`audio_mixed_list`（图片+音频混排 11 项、点列表 mp3 直接播、ID3 标题/歌手/专辑/封面、状态栏参数）、`audio_playback_controls`（进度前进、暂停冻结、seek、倍速、音量、续播、播完自动下一首 flac）、`audio_formats_transcode`（wav/m4a/ogg/opus 直连，原始 aac/wma/alac 转码并播放、转码缓存重开、网格音频占位卡、↓ 切到图片）、`grid_view`、`slideshow`、`rename_delete`、`robustness`、`menus_dialogs`、`menu_dropdown`（v2.3.3：顶部 4 菜单在常规/320×200/240×160 下 portal 定位、完整可见、命中菜单项并可点）、`tb_info_status`（v2.3.4：状态栏移除、顶栏信息条位于最小化按钮左侧、图片/视频/音频内容与 title）、`controlbar_responsive`（v2.3.4：1280→150 九档宽度控制条无溢出、核心控件可点、隐藏项与信息条规则）、`playlist_sticky_folder`（v2.4.0：多级目录滚动吸顶链、继续滚动/切换根/搜索/点击吸顶行折叠与进入目录、虚拟行数上限）、`sidebar_close`（v2.5.0：图片/视频/音频/全屏/窄窗口下关闭按钮与 Ctrl+B 隐藏与恢复；窄窗强制展开后再点真正隐藏）、`album_temp_list`（v2.5.0：默认专辑标签与空提示、整目录收录顺序、单文件仅加 1 项、重复不追加、跨目录点击切换高亮、搜索/Enter/Esc、排序、底部删除仅移出专辑不删磁盘、目录树/专辑切换保留、150 条虚拟滚动）、`album_restart_clear`（v2.5.0 重启阶段：同一 userData 重启后专辑清空且启动恢复不写入专辑）、`settings_persistence`、`cleanup`。报告写入 `docs/selftest-report.json`。
+- 端到端 24 步：`app_ready`、`open_folder`、`all_formats_load`、`navigation`、`zoom_pan_rotate`、`tree_panel`、`long_list_scroll`、`video_mixed_list`、`video_playback_controls`、`video_remux_embedded_sub`、`video_formats_transcode`、`wheel_volume_step`（滚轮音量每次 ±2%、上下限、静音恢复、HUD）、`hevc_mp4_transcode`（HEVC hvc1 mp4 / 10-bit Main10 / hev1 mov 都必须走转码、首帧经 canvas 采样非黑、进度前进/暂停/seek）、`ts_variants`（11 项 MPEG-TS 变体：竖屏 H.264+AAC、H.264+MP2、H.264+AC3、HEVC+AAC、MPEG-2+MP2/AC3(1080i)、AVCHD .m2ts/.mts、起始 PTS 偏移 120s、时间戳不连续、损坏 TS；播放/进度/seek/非黑/时长归一化/重命名/搜索）、`context_menu`（右键自定义菜单、属性信息字段、打开目标文件夹、复制路径、Esc 关闭）、`window_min_size`（缩到 320×200 / 200×140 / 150×110 不被夹回、无横向溢出、核心控件仍可点、侧栏自动收起与强制展开、恢复尺寸后布局复原）、`hevc_88s_stream_bench`（88 秒 720p30 HEVC 冷转码：≤1.5s 出首帧且 streaming=true、边转边播中进度/暂停/seek/非黑帧、转完 40s 原生 seek、缓存重开 ≤800ms）、`audio_mixed_list`（图片+音频混排 11 项、点列表 mp3 直接播、ID3 标题/歌手/专辑/封面、状态栏参数）、`audio_playback_controls`（进度前进、暂停冻结、seek、倍速、音量、续播、播完自动下一首 flac）、`audio_formats_transcode`（wav/m4a/ogg/opus 直连，原始 aac/wma/alac 转码并播放、转码缓存重开、网格音频占位卡、↓ 切到图片）、`grid_view`、`slideshow`、`rename_delete`、`robustness`、`menus_dialogs`、`menu_dropdown`（v2.3.3：顶部 4 菜单在常规/320×200/240×160 下 portal 定位、完整可见、命中菜单项并可点）、`tb_info_status`（v2.3.4：状态栏移除、顶栏信息条位于最小化按钮左侧、图片/视频/音频内容与 title）、`controlbar_responsive`（v2.3.4：1280→150 九档宽度控制条无溢出、核心控件可点、隐藏项与信息条规则）、`playlist_sticky_folder`（v2.4.0：多级目录滚动吸顶链、继续滚动/切换根/搜索/点击吸顶行折叠与进入目录、虚拟行数上限）、`sidebar_close`（v2.5.0：图片/视频/音频/全屏/窄窗口下关闭按钮与 Ctrl+B 隐藏与恢复；窄窗强制展开后再点真正隐藏）、`album_temp_list`（v2.5.0：默认专辑标签与空提示、整目录收录顺序、单文件仅加 1 项、重复不追加、跨目录点击切换高亮、搜索/Enter/Esc、排序、底部删除仅移出专辑不删磁盘、目录树/专辑切换保留、150 条虚拟滚动）、`album_restart_clear`（v2.5.0 重启阶段：同一 userData 重启后专辑清空且启动恢复不写入专辑）、`album_missing_item`（v2.6.0：专辑失效条目→toast「文件不存在或已被移动」、移除专辑、当前视图不变、其他条目仍可点）、`media_cache_menu`（v2.6.0：文件菜单「清空媒体缓存」可点、toast 文件数正确、隔离缓存目录清空后二次清空为 0）、`settings_persistence`、`cleanup`。报告写入 `docs/selftest-report.json`。
 - 测试媒体由 `scripts/fixtures.js` 用同款 ffmpeg 现场生成（几百 KB）：`test/.data/media/`（视频 9 项混排，320×180 2–8 秒）、`test/.data/hevc/`（HEVC hvc1 1280×720/30fps MP4、10-bit Main10 MP4、hev1 MOV）、`test/.data/ts/`（11 项 MPEG-TS 变体，含 720×960 竖屏 H.264+AAC、AC3/MP2、AVCHD m2ts/mts、起始 PTS 偏移、时间戳不连续、损坏）、`test/.data/bench/`（88 秒 720p30 HEVC hvc1 ~80MB 基准片，不入库）、`test/.data/audio/`（音频 11 项混排，mp3 6 秒含 ID3+PNG 封面 / flac / wav / aac / m4a / ogg / opus / wma / alac）。
 - **静默测试约定**：窗口创建为 `visible:false`，测试/基准再加 `POT_HIDE_WINDOW=1`，脚本不调用 show/focus/maximize/全屏/置顶，不移动鼠标不模拟全局键盘；冒烟用 `POT_SMOKE_EXIT_MS` 自动退出。全屏、置顶、桌面截图等会干扰用户的操作不纳入自动 e2e。
 
@@ -340,7 +349,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 ├─ vendor/ffmpeg/            # 构建用 ffmpeg.exe（gitignore）
 ├─ docs/                     # perf-report.md、perf-v2.2.json、perf-v2.1.json、perf-tauri.json(v2.0.0)、startup-*.json、selftest-report.json、packaged-smoke.json
 ├─ test/                     # test/.data 测试数据（gitignore）
-├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.5.0.exe、v2.4.0 及更早 exe、archive/ 旧 Electron 1.x exe
+├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.6.0.exe、v2.5.0 及更早 exe、archive/ 旧 Electron 1.x exe
 ├─ package.json / LICENSE / README.md
 ```
 
@@ -373,6 +382,8 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 | `POT_PERF_OUT` / `POT_PERF_CONFIG` / `POT_PERF_LABEL` | 隐藏窗口性能基准入口与配置 |
 | `POT_DEBUG_LOG=<file>` | Rust 侧阶段日志 + 前端播放器事件日志 |
 | `POT_FFMPEG_PATH=<ffmpeg.exe>` | 覆盖内置/外置解码器路径（构建与运行均可用） |
+| `POT_MEDIA_CACHE_DIR=<dir>` | 覆盖媒体转封装/转码缓存目录（默认 `%LOCALAPPDATA%\PVLOOK\media-cache`；e2e/perf/persist/update 脚本使用临时隔离目录） |
+| `POT_MEDIA_CACHE_MB=<MB>` | 覆盖媒体缓存配额（正整数 MB，默认 2048 = 2 GiB） |
 | `POT_UPDATE_DISABLE=1` | 禁用启动时的后台检查更新（手动「检查更新」仍可用） |
 | `POT_UPDATE_API_BASE=<url>` | 覆盖 GitHub API 基址（自测 mock 用，默认 `https://api.github.com`） |
 | `POT_UPDATE_CURRENT_VERSION=<ver>` | 覆盖“当前版本”用于自测/排障（默认取构建版本） |

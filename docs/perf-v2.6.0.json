@@ -1,0 +1,318 @@
+{
+  "backend": "tauri",
+  "checks": [
+    {
+      "detail": {
+        "count": 1200,
+        "rows": 29
+      },
+      "name": "playlist_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "cells": 35
+      },
+      "name": "grid_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "after": 2300,
+        "before": 2300,
+        "visible": true
+      },
+      "name": "long_list_scroll_anchor",
+      "pass": true
+    },
+    {
+      "detail": {
+        "directMs": 57,
+        "directOk": true,
+        "remuxMs": 393,
+        "remuxOk": true,
+        "transcodeCachedMs": 155,
+        "transcodeCachedOk": true,
+        "transcodeMs": 1233,
+        "transcodeOk": true
+      },
+      "name": "video_playable",
+      "pass": true
+    },
+    {
+      "detail": {
+        "mp3DirectMs": 38,
+        "mp3Ok": true,
+        "wmaCachedMs": 150,
+        "wmaCachedOk": true,
+        "wmaOk": true,
+        "wmaTranscodeMs": 270
+      },
+      "name": "audio_playable",
+      "pass": true
+    },
+    {
+      "detail": {
+        "doneOk": true,
+        "firstFrameMs": 531,
+        "firstOk": true,
+        "reopenMs": 433,
+        "reopenOk": true,
+        "streamingAtReady": true,
+        "transcodeDoneMs": 3124
+      },
+      "name": "hevc_stream_fast_start",
+      "pass": true
+    },
+    {
+      "detail": {
+        "growthMB": 0
+      },
+      "name": "memory_growth_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 1554368,
+        "limit": 167772160
+      },
+      "name": "blob_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 0,
+        "limit": 50331648
+      },
+      "name": "thumb_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "folder": "<project>\\test\\.data\\huge"
+      },
+      "name": "rapid_open_latest_wins",
+      "pass": true
+    },
+    {
+      "detail": {
+        "toast": "无法读取文件夹：文件夹不存在或已被移动"
+      },
+      "name": "missing_folder_friendly",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true,
+        "w": 640
+      },
+      "name": "long_path_ok",
+      "pass": true
+    }
+  ],
+  "consoleErrors": [],
+  "meta": {
+    "initElapsedMs": 918,
+    "label": "v2.6.0"
+  },
+  "metrics": {
+    "audio": {
+      "mp3DirectMs": 38,
+      "mp3Ok": true,
+      "wmaCachedMs": 150,
+      "wmaCachedOk": true,
+      "wmaOk": true,
+      "wmaTranscodeMs": 270
+    },
+    "grid_many": {
+      "cellsInitial": 35,
+      "domNodes": 858,
+      "firstThumbsMs": 505.2,
+      "renderMs": 5.8,
+      "scrollStopsMs": [
+        90.7,
+        95.6,
+        93.9,
+        95.3
+      ]
+    },
+    "ipc": {
+      "listChildrenMedian": 4.6,
+      "listChildrenMs": [
+        6.9,
+        4.6,
+        4.6
+      ],
+      "listImagesMedian": 5.4,
+      "listImagesMs": [
+        6.3,
+        4.1,
+        4.7,
+        6.7,
+        5.4
+      ]
+    },
+    "large_image": {
+      "coldFirstContentMs": 88.6,
+      "coldFullMs": 88.6,
+      "dims": "8000x6000",
+      "ok": true,
+      "warmFirstContentMs": 30.5,
+      "warmFullMs": 30.6
+    },
+    "long_list_scroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "memory_stress": {
+      "memAfter": {
+        "peakWorkingSetMB": 80.27,
+        "privateMB": 40.84,
+        "workingSetMB": 72.19
+      },
+      "memBefore": {
+        "peakWorkingSetMB": 80.27,
+        "privateMB": 40.63,
+        "workingSetMB": 72.14
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "switchesMs": 1679,
+          "totalMs": 2772,
+          "workingSetMB": 72.2
+        },
+        {
+          "round": 2,
+          "switchesMs": 2652,
+          "totalMs": 2918,
+          "workingSetMB": 72.25
+        },
+        {
+          "round": 3,
+          "switchesMs": 1588,
+          "totalMs": 3268,
+          "workingSetMB": 72.21
+        }
+      ],
+      "workingSetGrowthRound1to3MB": 0
+    },
+    "open_many": {
+      "count": 1200,
+      "domNodes": 673,
+      "openMs": 16,
+      "openMsRuns": [
+        110,
+        12,
+        16
+      ],
+      "playlistRenderedRows": 29
+    },
+    "startup": {
+      "toReadyMs": 918
+    },
+    "stats": {
+      "blobCacheBytes": 1554368,
+      "blobCacheEntries": 16,
+      "blobCacheHits": 25,
+      "blobCacheLimitBytes": 167772160,
+      "blobCacheLimitEntries": 16,
+      "blobCacheMisses": 1109,
+      "blobEvictions": 915,
+      "blobFetchBytes": 109634040,
+      "blobFetches": 931,
+      "displayUrlActive": false,
+      "fullFromCache": 25,
+      "fullLoads": 571,
+      "gridDomCells": 35,
+      "gridWindows": 5,
+      "lastBlobWaitMs": 14.8,
+      "lastDecodeMs": 4,
+      "lastFirstContentMs": null,
+      "lastFullLoadMs": 19.3,
+      "playlistDomRows": 36,
+      "playlistRowsTotal": 1232,
+      "playlistWindows": 1674,
+      "prefetchSkips": 0,
+      "prefetches": 564,
+      "previewCancelled": 1,
+      "previewFailed": 0,
+      "previewFromBlob": 0,
+      "previewFromThumb": 0,
+      "previewShown": 0,
+      "previewVisible": false,
+      "thumbActive": 0,
+      "thumbCacheBytes": 0,
+      "thumbCacheEntries": 0,
+      "thumbCacheLimitBytes": 50331648,
+      "thumbCacheLimitEntries": 400,
+      "thumbEvictions": 0,
+      "thumbQueueLength": 0,
+      "thumbsCacheHits": 0,
+      "thumbsCanceled": 139,
+      "thumbsDecoded": 83,
+      "thumbsFailed": 0,
+      "thumbsRequested": 215,
+      "treeRowCount": 1232
+    },
+    "switch_random": {
+      "avgMs": 17.83,
+      "worstMs": 33
+    },
+    "switch_seq_cold": {
+      "avgMs": 16.88,
+      "runs": [
+        16.88,
+        16.34,
+        19.18
+      ]
+    },
+    "transcode_bench": {
+      "doneOk": true,
+      "firstFrameMs": 531,
+      "firstOk": true,
+      "reopenMs": 433,
+      "reopenOk": true,
+      "streamingAtReady": true,
+      "transcodeDoneMs": 3124
+    },
+    "video": {
+      "directMs": 57,
+      "directOk": true,
+      "remuxMs": 393,
+      "remuxOk": true,
+      "transcodeCachedMs": 155,
+      "transcodeCachedOk": true,
+      "transcodeMs": 1233,
+      "transcodeOk": true
+    },
+    "zoom_pan": {
+      "zoom40OpsMs": 5.1
+    }
+  },
+  "ok": true,
+  "summary": {
+    "checksPassed": 12,
+    "checksTotal": 12,
+    "consoleErrors": 0,
+    "gridFirstThumbsMs": 505.2,
+    "gridRenderMs": 5.8,
+    "hugeFirstContentMs": 88.6,
+    "hugeWarmMs": 30.5,
+    "listChildrenMedianMs": 4.6,
+    "listIpcMedianMs": 5.4,
+    "longScroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "openManyMs": 16,
+    "privateMB": 40.84,
+    "startupMs": 918,
+    "switchColdAvgMs": 16.88,
+    "switchRandomAvgMs": 17.83,
+    "workingSetMB": 72.19
+  },
+  "time": "2026-12-29T01:53:22.301Z"
+}

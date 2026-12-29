@@ -28,6 +28,7 @@ function runPhase(phase) {
     const env = Object.assign({}, process.env, {
       POT_HIDE_WINDOW: '1',
       POT_USER_DATA: userData,
+      POT_MEDIA_CACHE_DIR: path.join(userData, 'media-cache'),
       POT_PERSIST_OUT: outFile,
       POT_PERSIST_CONFIG: JSON.stringify({ phase: phase, mediaDir: cfg.mediaDir }),
     });

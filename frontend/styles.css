@@ -422,20 +422,6 @@ body {
 }
 .grid-cell.current .grid-name { color: var(--accent-strong); }
 
-/* ===== 侧栏（播放列表） ===== */
-#sidebar {
-  flex: 0 0 286px;
-  width: 286px;
-  background: var(--bg-2);
-  border-left: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  position: relative;
-  z-index: 10;
-}
-body.no-sidebar #sidebar { display: none !important; }
-
 /* ===== 侧栏（PotPlayer 风格播放列表面板 + 资源管理器树） ===== */
 #sidebar {
   flex: 0 0 292px;

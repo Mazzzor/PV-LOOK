@@ -161,6 +161,12 @@ function prepare(root, opts) {
   for (let i = 1; i <= 60; i++) w(stickyB, 'b-' + String(i).padStart(3, '0') + '.png', sTiny);
   for (let i = 1; i <= 3; i++) w(stickyC, 'c-' + String(i).padStart(2, '0') + '.png', sTiny);
   for (let i = 1; i <= 30; i++) w(stickyOther, 'z-' + String(i).padStart(2, '0') + '.png', sTiny);
+  /* 默认专辑失效条目测试数据（v2.6.0）：两个小图，其中一个会被 e2e 删除 */
+  const missingDir = path.join(root, 'missing');
+  const missingM1 = w(missingDir, 'm1.png', encodePNG(64, 48, gradientRow(64, 48, 0.25)));
+  const missingM2 = w(missingDir, 'm2.png', encodePNG(64, 48, gradientRow(64, 48, 0.65)));
+  const missing = { dir: missingDir, m1: missingM1, m2: missingM2 };
+
   const sticky = {
     base: stickyBase, root: stickyRoot, a: stickyA, b: stickyB, c: stickyC, other: stickyOther,
     b1: path.join(stickyB, 'b-001.png'), b60: path.join(stickyB, 'b-060.png'),
@@ -179,6 +185,7 @@ function prepare(root, opts) {
     delDir: del,
     tree: { rootA, sub1, sub2, a1: path.join(sub1, 'a1.png'), b1File: path.join(sub2, 'b1.png'), pic1 },
     sticky,
+    missing,
     longList,
     settingsFile: '%APPDATA%\\PVLOOK\\settings.json',
   };

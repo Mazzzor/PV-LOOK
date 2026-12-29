@@ -26,6 +26,7 @@ try { fs.unlinkSync(outFile); } catch (e) { /* ignore */ }
 const env = Object.assign({}, process.env, {
   POT_HIDE_WINDOW: '1',
   POT_USER_DATA: userData,
+  POT_MEDIA_CACHE_DIR: path.join(userData, 'media-cache'),
   POT_PERF_OUT: outFile,
   POT_PERF_LABEL: label,
   POT_PERF_CONFIG: JSON.stringify(cfg),

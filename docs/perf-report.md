@@ -1,4 +1,6 @@
-# 性能与体积报告（v2.5.0：修复侧栏关闭 + 默认专辑临时列表）
+# 性能与体积报告（v2.6.0：质量与效率专项）
+
+> **v2.6.0 变更说明（2026-12-29）**：媒体缓存治理（统一 `POT_MEDIA_CACHE_DIR` 隔离、默认 2 GiB 配额 + `POT_MEDIA_CACHE_MB`、mtime 旧→新清理且跳过活跃/最近访问/临时文件、启动 ~1s 后台清理不阻塞就绪、任务结束限频 60s 清理、JOBS 表 64 上限淘汰、文件菜单「清空媒体缓存」）；全屏兜底轮询 400ms→1200ms（resize/focus 立即检测 50ms 防抖，hidden 2000ms）；移除 st-filesize 死引用与重复 #sidebar CSS；修复专辑失效条目误跳转；修复已选/内嵌字幕在 seek 流重新挂载时被清空（`video_remux_embedded_sub` 偶发根因）。测试：Rust 55/55、前端 29/29、隐藏 e2e 37/37（release 连跑 2 轮 + 打包 exe 均通过）、persist 4/4、update 9/9、perf 12/12。性能实测（本轮）：打开 1200 张 16ms、列表子项中位 4.6ms、顺序/随机切换 16.88/17.83ms、8000×6000 首内容 88.6ms、工作集 72MB、启动 release 918ms；长列表滚动锚点 2300 保持、虚拟行数 29。exe 38,879,744 → 38,906,880 字节（+27 KB，Rust 清理/配额逻辑）。以下为 v2.5.0 及更早的报告内容。
 
 > **v2.5.0 变更说明（2026-12-29）**：修复播放列表侧栏在视频/音频模式关不掉（移除 `body.video-mode #sidebar { display:flex }`，`body.no-sidebar #sidebar !important`）及窄窗口 `auto-narrow` 下无法真正关闭（首次强制展开、再次切换隐藏）。侧栏新增「默认专辑（徽标）｜目录树」标签栏（默认专辑激活、纯内存临时列表、重启清空、无新建专辑/多专辑/持久化）；默认专辑平铺虚拟滚动（28px 行高、独立 `albumRows`/窗口，≤40 DOM 行），纯函数 `core.albumCollect/albumFilter/albumSort/albumRemove/albumUpdatePath`（去重合并、整目录/单文件收录、过滤、排序、移除、重命名同步）。打开 1200 张目录时专辑同步收集 1200 项（O(n) 去重、虚拟滚动仅渲染约 20 行）。新增前端单测 29/29、隐藏 e2e 35/35（新增 `sidebar_close`、`album_temp_list`、重启阶段 `album_restart_clear`；旧树/吸顶用例先切换目录树标签；perf 基准在目录树标签下测量）、Rust 52/52、persist 4/4、update 9/9、perf 12/12。性能实测（本轮机器负载较高）：打开 1200 张 17ms、列表子项中位 4.8ms、顺序/随机切换 28.52/94.57ms、8000×6000 首内容 52.9ms、工作集 75MB、启动 release 531ms；长列表滚动锚点（scrollTop 2300 保持）与虚拟行数（29）无回退。exe 38,872,576 → 38,879,744 字节（+7.2 KB）。以下为 v2.4.0 及更早的报告内容。
 

@@ -283,6 +283,44 @@
       return { baseCount: baseCount, afterRootA: afterRootA, afterSingle: afterSingle, longCount: s.albumCount };
     });
 
+    await step('album_missing_item', async () => {
+      pot().setSideTab('album');
+      await sleep(160);
+      await pot().openFolder(cfg.missing.dir);
+      await waitImage();
+      await sleep(160);
+      let s = await snap();
+      assert(s.albumNames.indexOf('m1.png') !== -1 && s.albumNames.indexOf('m2.png') !== -1, 'missing fixture collected ' + JSON.stringify(s.albumNames.slice(-4)));
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      await sleep(140);
+      s = await snap();
+      const curFolder = s.folder, curName = s.name, beforeCount = s.albumCount;
+      assert(curFolder.toLowerCase() === cfg.sampleDir.toLowerCase(), 'current folder sample before missing click');
+      /* 删除磁盘文件（永久删除测试临时文件，不经过回收站） */
+      await api.removeTree(cfg.missing.m1);
+      assert(!(await api.exists(cfg.missing.m1)), 'm1 removed from disk');
+      assert(pot().albumClick('m1.png') === true, 'albumClick missing m1');
+      await waitUntil(async () => { const x = await snap(); return x.albumNames.indexOf('m1.png') === -1 && x.toast.indexOf('文件不存在或已被移动') !== -1; }, 5000, 'missing album item removed + toast');
+      await sleep(160);
+      s = await snap();
+      assert(s.folder.toLowerCase() === curFolder.toLowerCase() && s.name === curName, 'current view unchanged after missing click ' + JSON.stringify({ f: s.folder, n: s.name }));
+      assert(s.albumCount === beforeCount - 1, 'missing item removed count ' + s.albumCount + ' vs ' + beforeCount);
+      assert(s.toast.indexOf('m1.png') !== -1, 'toast names missing file: ' + s.toast);
+      assert(s.albumNames.indexOf('m2.png') !== -1, 'm2 still in album');
+      /* 其他正常条目仍可点击打开 */
+      assert(pot().albumClick('m2.png') === true, 'albumClick m2');
+      await waitImage();
+      await sleep(180);
+      s = await snap();
+      assert(s.folder.toLowerCase() === cfg.missing.dir.toLowerCase() && s.name === 'm2.png', 'm2 clickable after invalid item ' + JSON.stringify({ f: s.folder, n: s.name }));
+      await pot().resetTreeRoots([cfg.sampleDir]);
+      await waitImage();
+      pot().setSideTab('tree');
+      await sleep(160);
+      return { remaining: s.albumCount, toast: '文件不存在或已被移动：m1.png' };
+    });
+
     await step('all_formats_load', async () => {
       const detail = [];
       for (let i = 0; i < N; i++) {
@@ -805,6 +843,7 @@
       await waitUntil(async () => { const x = await snap(); return x.subtitleVisible === true && x.subtitleText.indexOf('内嵌字幕') !== -1; }, 9000, 'embedded cue visible after seek');
       s = await snap();
       assert(s.subtitleVisible === true && s.subtitleText.indexOf('内嵌字幕') !== -1, 'embedded cue visible ' + JSON.stringify(s.subtitleText));
+      assert(s.subtitleLabel.indexOf('内嵌') !== -1, 'embedded subtitle preserved across seek reattach: ' + s.subtitleLabel);
       /* 转封装产物有缓存：切走再回来应很快（cached 命中） */
       pot().loadImage(0); await waitImage();
       const t0 = Date.now();
@@ -1715,6 +1754,35 @@
       const s = await snap();
       assert(s.view === 'single', 'view restored single after menu tests: ' + s.view);
       return detail;
+    });
+
+    await step('media_cache_menu', async () => {
+      if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
+      await pot().openFolder(cfg.mediaDir);
+      await waitImage();
+      await sleep(140);
+      pot().loadImage(3);
+      const v = await pot().waitVideo(15000);
+      assert(v.ok && v.mode === 'remux', 'remux ready for cache test ' + JSON.stringify(v));
+      await waitUntil(async () => (await snap()).videoStreaming === false, 10000, 'remux cache written');
+      await sleep(220);
+      pot().loadImage(0);
+      await waitImage();
+      await sleep(160);
+      pot().openMenu('file');
+      await sleep(100);
+      const items = pot().menuItems();
+      const it = items.find((x) => x.label === '清空媒体缓存');
+      assert(it && it.disabled === false, 'file menu has 清空媒体缓存 ' + JSON.stringify(items.map((x) => x.label)));
+      const cr = pot().menuClickItem('清空媒体缓存');
+      assert(cr.ok === true, 'click 清空媒体缓存 ' + JSON.stringify(cr));
+      await waitUntil(async () => /^已清空媒体缓存（\d+ 个文件）$/.test((await snap()).toast), 5000, 'clear cache toast');
+      const s = await snap();
+      const m = s.toast.match(/^已清空媒体缓存（(\d+) 个文件）$/);
+      assert(m && Number(m[1]) >= 1, 'cache cleared files >= 1: ' + s.toast);
+      const left = await window.potApi.clearMediaCache();
+      assert(left === 0, 'isolated media cache cleared, second clear returns ' + left);
+      return { cleared: Number(m[1]), left: left };
     });
 
     await step('tb_info_status', async () => {
