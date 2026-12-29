@@ -91,7 +91,7 @@ function cleanup() {
     await mergePhase('restart', { restartCheckOnly: true }, 60000, null, 'album_restart_clear');
     /* 大目录截断：独立进程用低上限 POT_FOLDER_ITEM_LIMIT=20 验证 truncated 标记与 toast */
     if (cfg.longList) {
-      await mergePhase('truncation', { truncationCheckOnly: true }, 60000, { POT_FOLDER_ITEM_LIMIT: '20' }, 'huge_folder_truncated');
+      await mergePhase('truncation', { truncationCheckOnly: true }, 90000, { POT_FOLDER_ITEM_LIMIT: '20', POT_TREE_DATA_MAX_NODES: '5' }, 'huge_folder_truncated');
     }
     report.total = report.results.length;
     report.passed = report.results.filter((r) => r.pass).length;

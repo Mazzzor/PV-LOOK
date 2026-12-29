@@ -569,3 +569,47 @@ test('cueAt 边界：空列表/首尾/负时间/紧邻', () => {
   assert.equal(core.cueAt(cues, 2.51), null);
   assert.equal(core.cueAt(cues, 999), null);
 });
+
+
+test('计划防抖标签隔离与缩略图重试判定', () => {
+  assert.equal(core.sideSearchShouldApply('album', 'album'), true);
+  assert.equal(core.sideSearchShouldApply('album', 'tree'), false);
+  assert.equal(core.sideSearchShouldApply(null, 'album'), false);
+  assert.equal(core.sideSearchShouldApply('tree', 'album'), false);
+  assert.equal(core.thumbShouldRetry(0, false, false), true);
+  assert.equal(core.thumbShouldRetry(0, true, false), false, 'abort 不重试');
+  assert.equal(core.thumbShouldRetry(0, false, true), false, 'cancel 不重试');
+  assert.equal(core.thumbShouldRetry(1, false, false), false, '仅重试一次');
+});
+
+test('目录树数据清理 planTreeDataPrune：只回收折叠非根非当前链，按最久未访问优先', () => {
+  const entries = [
+    { key: 'root', loaded: true, expanded: true, isRoot: true, inCurrentChain: true, lastAccessTick: 0 },
+    { key: 'a', loaded: true, expanded: false, isRoot: false, inCurrentChain: false, lastAccessTick: 5 },
+    { key: 'b', loaded: true, expanded: true, isRoot: false, inCurrentChain: false, lastAccessTick: 1 },
+    { key: 'c', loaded: true, expanded: false, isRoot: false, inCurrentChain: false, lastAccessTick: 2 },
+    { key: 'chain', loaded: true, expanded: false, isRoot: false, inCurrentChain: true, lastAccessTick: 0 },
+    { key: 'd', loaded: true, expanded: false, isRoot: false, inCurrentChain: false, lastAccessTick: 9 },
+    { key: 'unloaded', loaded: false, expanded: false, isRoot: false, inCurrentChain: false, lastAccessTick: 0 },
+  ];
+  assert.deepEqual(core.planTreeDataPrune(entries, 5), [], '可回收数 3 ≤ 5 不清理');
+  assert.deepEqual(core.planTreeDataPrune(entries, 2), ['c'], '最旧的 c 被清理；a(5)/d(9) 保留；展开/当前链/根/未加载不参与');
+  assert.deepEqual(core.planTreeDataPrune(entries, 1), ['c', 'a']);
+  assert.deepEqual(core.planTreeDataPrune(entries, 0), ['c', 'a', 'd']);
+  assert.deepEqual(core.planTreeDataPrune([], 1), []);
+  assert.deepEqual(core.planTreeDataPrune(entries, -1), ['c', 'a', 'd'], '负上限视为 0');
+});
+
+
+test('planTreeDataPrune：受保护节点永不清理，同 tick 按输入顺序稳定淘汰', () => {
+  const entries = [
+    { key: 'x1', loaded: true, expanded: false, isRoot: false, inCurrentChain: false, lastAccessTick: 0 },
+    { key: 'x2', loaded: true, expanded: false, isRoot: false, inCurrentChain: false, lastAccessTick: 0 },
+    { key: 'prot', loaded: true, expanded: true, isRoot: false, inCurrentChain: false, lastAccessTick: 0 },
+    { key: 'root2', loaded: true, expanded: false, isRoot: true, inCurrentChain: false, lastAccessTick: 0 },
+  ];
+  assert.deepEqual(core.planTreeDataPrune(entries, 1), ['x1']);
+  assert.deepEqual(core.planTreeDataPrune(entries, 0), ['x1', 'x2']);
+  assert.ok(core.planTreeDataPrune(entries, 0).indexOf('prot') === -1);
+  assert.ok(core.planTreeDataPrune(entries, 0).indexOf('root2') === -1);
+});

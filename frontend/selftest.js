@@ -58,6 +58,66 @@
         assert(s.items.length === 20, 'items length 20');
         return { count: s.count, toast: s.toast };
       });
+      await step('truncated_select', async () => {
+        let s = await snap();
+        const beforeCount = s.count, beforeIndex = s.index, beforeName = s.name, beforeAlbum = s.albumCount;
+        assert(beforeCount === 20 && beforeName === 'pic-001.png', 'baseline truncated view ' + JSON.stringify({ c: beforeCount, n: beforeName }));
+        const target = cfg.longList + '\\pic-021.png';
+        assert(await window.potApi.exists(target), 'pic-021 exists on disk');
+        const opened = await pot().openPaths([target]);
+        await sleep(260);
+        s = await snap();
+        assert(opened === false, 'truncated target open returns false: ' + opened);
+        assert(s.toast.indexOf('显示上限') !== -1 && s.toast.indexOf('20') !== -1, 'truncated target toast: ' + s.toast);
+        assert(s.toast.indexOf('不存在') === -1, 'must not misreport missing: ' + s.toast);
+        assert(s.count === beforeCount && s.index === beforeIndex && s.name === beforeName && s.folder.toLowerCase() === cfg.longList.toLowerCase(), 'current view unchanged after truncated select ' + JSON.stringify({ c: s.count, i: s.index, n: s.name }));
+        assert(s.albumCount === beforeAlbum, 'album count unchanged on truncated select: ' + s.albumCount + ' vs ' + beforeAlbum);
+        assert(s.albumNames.indexOf('pic-001.png') !== -1 && s.albumNames.indexOf('pic-021.png') === -1, 'album entries retained, truncated target not added');
+        return { toast: s.toast, count: s.count };
+      });
+      await step('tree_data_cap', async () => {
+        const cap = (await snap()).treeDataMaxNodes;
+        assert(cap === 5, 'tree data cap env applied: ' + cap);
+        await pot().resetTreeRoots([cfg.treeCap.root]);
+        await waitImage();
+        await sleep(180);
+        let s = await snap();
+        assert(s.folder.toLowerCase() === cfg.treeCap.root.toLowerCase(), 'treecap root opened ' + s.folder);
+        let t = pot().tree();
+        assert(t.roots.some((r) => r.name === 'treecap'), 'root in tree');
+        const dirs = cfg.treeCap.dirs.slice();
+        for (let i = 0; i < dirs.length; i++) {
+          await pot().treeToggleArrow(dirs[i]);
+          await sleep(90);
+          t = pot().tree();
+          const name = 'd' + (i + 1);
+          assert(t.flat.some((r) => r.kind === 'folder' && r.name === name && r.expanded === true), 'expanded ' + name);
+          await pot().treeToggleArrow(dirs[i]);
+          await sleep(90);
+        }
+        s = await snap();
+        assert(s.treeCollapsedLoadedNodes <= 5, 'collapsed loaded nodes bounded by cap: ' + s.treeCollapsedLoadedNodes);
+        assert(s.treeDataPurged >= 3, 'loaded nodes purged: ' + s.treeDataPurged);
+        /* 被清空数据的目录重新展开走懒加载恢复内容 */
+        await pot().treeToggleArrow(dirs[0]);
+        await sleep(220);
+        t = pot().tree();
+        assert(t.flat.some((r) => r.kind === 'image' && r.name === 'img1.png'), 'purged dir reloads lazily after re-expand');
+        s = await snap();
+        assert(s.treeCollapsedLoadedNodes <= 5, 'cap holds after re-expand: ' + s.treeCollapsedLoadedNodes);
+        /* 继续切换目录/打开文件夹正常 */
+        await pot().openFolder(dirs[1]);
+        await waitImage();
+        await sleep(160);
+        s = await snap();
+        assert(s.folder.toLowerCase() === dirs[1].toLowerCase() && s.name === 'img1.png', 'open dir after purge works ' + JSON.stringify({ f: s.folder, n: s.name }));
+        assert(s.treeCollapsedLoadedNodes <= 5, 'cap holds while navigating: ' + s.treeCollapsedLoadedNodes);
+        await pot().treeToggleArrow(dirs[1]);
+        await sleep(120);
+        s = await snap();
+        assert(s.treeCollapsedLoadedNodes <= 5, 'cap holds after collapse: ' + s.treeCollapsedLoadedNodes);
+        return { cap: cap, purged: s.treeDataPurged, bounded: s.treeCollapsedLoadedNodes };
+      });
       const passed = results.filter((r) => r.pass).length;
       const report = {
         time: new Date().toISOString(),
@@ -328,6 +388,69 @@
       pot().setSideTab('tree');
       await sleep(180);
       return { baseCount: baseCount, afterRootA: afterRootA, afterSingle: afterSingle, longCount: s.albumCount };
+    });
+
+    await step('search_tab_isolation', async () => {
+      if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
+      const input = document.getElementById('tree-search');
+      const clickTab = async (id) => { document.getElementById(id).click(); await sleep(200); };
+      await pot().openFolder(cfg.sampleDir);
+      await waitImage();
+      await sleep(140);
+      pot().setSideTab('album');
+      await sleep(140);
+      pot().treeSetSearch('');
+      await sleep(140);
+      input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(200);
+      let s = await snap();
+      const total = s.albumCount;
+      assert(s.sideTab === 'album' && s.searchQuery === '' && s.albumSearchQuery === '', 'clean search baseline');
+      /* 专辑输入未满 120ms 立即切目录树：旧标签输入落到专辑，目录树不被串扰 */
+      input.value = 'numbered'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(30);
+      await clickTab('tab-tree');
+      s = await snap();
+      assert(s.sideTab === 'tree', 'switched to tree');
+      assert(s.searchQuery === '', 'tree searchQuery not polluted: ' + s.searchQuery);
+      assert(input.value === '', 'tree input restored: ' + input.value);
+      assert(pot().tree().query === '', 'tree hook query empty');
+      await clickTab('tab-album');
+      s = await snap();
+      let p = pot().albumProbe();
+      assert(s.albumSearchQuery === 'numbered' && p.searchQuery === 'numbered', 'album pending input flushed to album: ' + JSON.stringify({ a: s.albumSearchQuery, q: p.searchQuery }));
+      assert(JSON.stringify(p.viewNames) === JSON.stringify(['numbered-2.png', 'numbered-10.png']), 'album filtered by own query ' + JSON.stringify(p.viewNames));
+      assert(input.value === 'numbered', 'album input restored');
+      /* 目录树输入未满 120ms 切回专辑：目录树输入落到树，专辑不被串扰 */
+      input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(200);
+      await clickTab('tab-tree');
+      input.value = 'pic'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(30);
+      await clickTab('tab-album');
+      s = await snap();
+      assert(s.sideTab === 'album' && s.searchQuery === 'pic', 'tree pending input flushed to tree: ' + s.searchQuery);
+      p = pot().albumProbe();
+      assert(p.searchQuery === '' && p.viewNames.length === total, 'album query not polluted by tree input ' + JSON.stringify({ q: p.searchQuery, n: p.viewNames.length, total: total }));
+      assert(input.value === '', 'album input still empty: ' + input.value);
+      await clickTab('tab-tree');
+      s = await snap();
+      assert(input.value === 'pic' && s.searchQuery === 'pic', 'tree input/query restored: ' + JSON.stringify({ v: input.value, q: s.searchQuery }));
+      /* Enter 立即生效（先 flush 未满 120ms 的输入）并打开首个匹配 */
+      input.value = 'numbered'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await waitImage();
+      await sleep(180);
+      s = await snap();
+      assert(s.searchQuery === 'numbered' && s.name === 'numbered-2.png', 'Enter flush+open immediate ' + JSON.stringify({ q: s.searchQuery, n: s.name }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(140);
+      s = await snap();
+      assert(input.value === '' && s.searchQuery === '', 'Esc clears immediately ' + JSON.stringify({ v: input.value, q: s.searchQuery }));
+      await pot().resetTreeRoots([cfg.sampleDir]);
+      await waitImage();
+      await sleep(140);
+      return { ok: true, total: total };
     });
 
     await step('album_missing_item', async () => {
@@ -1096,7 +1219,12 @@
         await sleep(200);
         s = await snap();
         assert(Math.abs(s.videoCurrentTime - seekTarget) < 0.8, 'hevc88 seek ' + s.videoCurrentTime + ' streaming=' + s.videoStreaming + ' diag=' + JSON.stringify({ seekable: s.videoSeekableEnd, buffered: s.videoBufferedEnd, durEl: s.videoElDuration, chunked: s.videoChunked }));
-        const frame2 = window.__pot.videoFrameStats();
+        let frame2 = null;
+        for (let i = 0; i < 20; i++) {
+          frame2 = window.__pot.videoFrameStats();
+          if (frame2 && !frame2.error && frame2.avgLuma > 8) break;
+          await sleep(100);
+        }
         assert(frame2 && !frame2.error && frame2.avgLuma > 8, 'hevc88 seek frame not black ' + JSON.stringify(frame2));
         /* 继续播放，等待后台转码结束 */
         if (s.videoPaused) pot().togglePlay();

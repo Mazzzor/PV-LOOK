@@ -120,6 +120,7 @@
         prefs: info.prefs || {},
         alwaysOnTop: !!info.alwaysOnTop,
         initialPaths: info.initialPaths || [],
+        treeDataMaxNodes: info.treeDataMaxNodes || 400,
       };
     },
 

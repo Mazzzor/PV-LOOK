@@ -139,6 +139,7 @@
     lastDecodeMs: null,
     errors: 0,
     searchRebuilds: 0,
+    treeDataPurged: 0,
   };
 
   /* ================= 图标 ================= */
@@ -606,8 +607,29 @@
     job.controller = controller;
     const thumbTimer = setTimeout(() => { try { controller.abort(); } catch (e) { /* ignore */ } }, 15000);
     try {
-      const res = await fetch(fileUrl(item.path, item.mtimeMs), { signal: controller.signal });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      let res = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          res = await fetch(fileUrl(item.path, item.mtimeMs), { signal: controller.signal });
+          if (!res.ok) {
+            const httpErr = new Error('HTTP ' + res.status);
+            httpErr.httpStatus = res.status;
+            throw httpErr;
+          }
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          const aborted = !!(err && err.name === 'AbortError');
+          if (!core.thumbShouldRetry(attempt, aborted, job.cancelled)) throw err;
+          /* 瞬时失败（并发 503 / 网络抖动）退避 250ms 重试一次；abort/cancel 不重试 */
+          await new Promise((r) => setTimeout(r, 250));
+          if (job.cancelled) throw err;
+          res = null;
+        }
+      }
+      if (!res) throw lastErr || new Error('缩略图请求失败');
       const blob = await res.blob();
       if (job.cancelled) { perfStats.thumbsCanceled++; return; }
       let outBlob = null;
@@ -938,9 +960,9 @@
       if (!p) continue;
       const info = await api.resolvePath(p);
       if (info && info.kind === 'folder') { await openFolder(info.folder); return true; }
-      if (info && info.kind === 'image') { await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); return true; }
-      if (info && info.kind === 'video') { await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); return true; }
-      if (info && info.kind === 'audio') { await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); return true; }
+      if (info && info.kind === 'image') { return await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); }
+      if (info && info.kind === 'video') { return await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); }
+      if (info && info.kind === 'audio') { return await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); }
       if (info && info.kind === 'unsupported') unsupported = p;
     }
     if (unsupported) showToast('不支持的文件类型：' + unsupported);
@@ -967,9 +989,28 @@
       showToast(res && res.error ? res.error : '无法打开文件夹');
       return false;
     }
-    if (options.strictSelect && options.selectFile) {
+    state.lastSelectFailure = null;
+    if (options.selectFile) {
       const has = (res.items || []).some((it) => samePath(it.path, options.selectFile));
-      if (!has) return false;
+      if (!has && res.truncated) {
+        /* 目录被截断且目标不在前 N 项：区分「文件仍存在但超出显示上限」与「文件已不存在」 */
+        let exists = false;
+        try { if (api.exists) exists = await api.exists(options.selectFile); } catch (e) { exists = false; }
+        if (seq !== state.folderSeq) return false;
+        if (exists) {
+          const lim = res.itemLimit || 50000;
+          state.lastSelectFailure = { reason: 'truncated', limit: lim, path: options.selectFile, name: baseName(options.selectFile) };
+          showToast('目标文件超出目录显示上限（前 ' + lim + ' 项），无法定位');
+          return false;
+        }
+        if (options.strictSelect) {
+          state.lastSelectFailure = { reason: 'missing', path: options.selectFile, name: baseName(options.selectFile) };
+          return false;
+        }
+      } else if (!has && options.strictSelect) {
+        state.lastSelectFailure = { reason: 'missing', path: options.selectFile, name: baseName(options.selectFile) };
+        return false;
+      }
     }
     if (res.truncated && !state.truncatedToastShown) {
       state.truncatedToastShown = true;
@@ -996,6 +1037,7 @@
     }
     const nodeForFolder = state.tree.nodes.get(pathKey(res.folder));
     if (nodeForFolder) {
+      touchTreeNode(nodeForFolder);
       nodeForFolder.expanded = true;
       /* asRoot=true 时 ensureRootInTree 已写入数据；树内进入带 prefetched 时节点数据本来就最新，均无需重复排序 */
       if (options.asRoot === false && !options.prefetched && Array.isArray(res.dirs)) applyDataToNode(nodeForFolder, dataForTree);
@@ -2661,6 +2703,66 @@
 
   function currentFolderKey() { return state.folder ? pathKey(state.folder) : ''; }
 
+  /* 目录树已加载折叠节点内存上限（POT_TREE_DATA_MAX_NODES 经 app_init 传入，默认 400） */
+  let treeAccessTick = 0;
+  let treeDataMaxNodes = 400;
+
+  function touchTreeNode(node) {
+    if (!node) return;
+    treeAccessTick++;
+    node.lastAccessTick = treeAccessTick;
+  }
+
+  function currentFolderChainKeys() {
+    const chain = new Set();
+    let cur = state.tree.nodes.get(currentFolderKey());
+    const guard = new Set();
+    while (cur && !guard.has(cur.key)) {
+      guard.add(cur.key);
+      chain.add(cur.key);
+      cur = cur.parentKey ? state.tree.nodes.get(cur.parentKey) : null;
+    }
+    return chain;
+  }
+
+  function pruneTreeData() {
+    if (!state.tree.nodes.size) return 0;
+    const chain = currentFolderChainKeys();
+    const entries = [];
+    for (const node of state.tree.nodes.values()) {
+      entries.push({
+        key: node.key,
+        loaded: !!node.loaded,
+        expanded: !!node.expanded,
+        inCurrentChain: chain.has(node.key),
+        isRoot: !!node.isRoot || state.tree.roots.indexOf(node.key) >= 0,
+        lastAccessTick: node.lastAccessTick || 0,
+      });
+    }
+    const purge = core.planTreeDataPrune(entries, treeDataMaxNodes);
+    if (!purge.length) return 0;
+    let n = 0;
+    for (const key of purge) {
+      if (chain.has(key)) continue;
+      const node = state.tree.nodes.get(key);
+      if (!node) continue;
+      if (node.loaded) {
+        node.loaded = false;
+        node.loading = false;
+        node.error = null;
+        node.errorCode = null;
+        node._loadPromise = null;
+        node.images = [];
+        node.dirs = [];
+        node.mtimeMs = 0;
+        node.lastAccessTick = 0;
+        n++;
+      }
+    }
+    if (n) perfStats.treeDataPurged = (perfStats.treeDataPurged || 0) + n;
+    return n;
+  }
+
   function createTreeNode(folderPath, name, isRoot, parentKey, mtimeMs) {
     return {
       key: pathKey(folderPath),
@@ -2677,6 +2779,7 @@
       dirs: [],
       images: [],
       mtimeMs: mtimeMs || 0,
+      lastAccessTick: 0,
     };
   }
 
@@ -2728,6 +2831,7 @@
 
   async function loadTreeChildren(node) {
     if (!node) return false;
+    touchTreeNode(node);
     if (node._loadPromise) return node._loadPromise;
     node.loading = true;
     node.error = null;
@@ -2750,6 +2854,7 @@
       }
       node.errorCode = null;
       applyDataToNode(node, res);
+      touchTreeNode(node);
       return true;
     })();
     return node._loadPromise;
@@ -2809,6 +2914,7 @@
   }
 
   async function revealPathUnderRoot(rootNode, folder, data) {
+    touchTreeNode(rootNode);
     if (!rootNode.loaded && !rootNode.loading) await loadTreeChildren(rootNode);
     sortTreeNodeChildren(rootNode);
     rootNode.expanded = true;
@@ -2827,6 +2933,7 @@
       const childPath = cur.path.replace(/[\\/]+$/, '') + '\\' + segs[i];
       const entry = (cur.dirs || []).find((d) => pathKey(d.path) === childKey);
       const childNode = ensureChildNode(entry || { path: childPath, name: segs[i], mtimeMs: 0 }, cur.key);
+      touchTreeNode(childNode);
       if (isLast && data && Array.isArray(data.dirs)) applyDataToNode(childNode, data);
       if (isLast) childNode.expanded = true;
       cur = childNode;
@@ -2949,6 +3056,7 @@
     state.currentRowMap = currentRowMap;
     state.currentRowIndex = currentRowIndex;
     perfStats.playlistRowsTotal = flat.length;
+    pruneTreeData();
   }
 
   function rowIsCurrent(row) {
@@ -3379,6 +3487,12 @@
     }
     const ok = await openFolder(item.folder, { selectFile: item.path, collectAlbum: false, strictSelect: true });
     if (!ok) {
+      const fail = state.lastSelectFailure;
+      if (fail && fail.reason === 'truncated') {
+        /* 文件存在但超出目录显示上限：openFolder 已 toast 提示；保留专辑条目与当前视图 */
+        updateAlbumHighlight(false);
+        return false;
+      }
       /* 目标文件不可用（被外部删除/移动或打开竞态）：移除失效条目并提示，不改变当前视图 */
       removeMissing();
       return false;
@@ -3397,6 +3511,20 @@
 
   function setSideTab(tab) {
     if (tab !== 'album' && tab !== 'tree') return state.sideTab;
+    if (sideSearchTimer) {
+      /* 切换前先取消 pending 定时器，并把旧标签当前输入落到旧标签字段，避免 deferred 回调读到新标签输入框 */
+      clearTimeout(sideSearchTimer);
+      sideSearchTimer = 0;
+      sideSearchPendingTab = null;
+      const pendingVal = String(els.treeSearch.value || '').trim();
+      if (state.sideTab === 'album') {
+        state.albumSearchQuery = pendingVal;
+        refreshAlbumView();
+      } else {
+        state.searchQuery = pendingVal;
+        rebuildTreeFlat();
+      }
+    }
     state.sideTab = tab;
     const isAlbum = tab === 'album';
     if (els.tabAlbum) { els.tabAlbum.classList.toggle('active', isAlbum); els.tabAlbum.setAttribute('aria-selected', isAlbum ? 'true' : 'false'); }
@@ -3466,6 +3594,7 @@
   }
 
   let sideSearchTimer = 0;
+  let sideSearchPendingTab = null;
 
   function onAlbumSearchInput() {
     state.albumSearchQuery = String(els.treeSearch.value || '').trim();
@@ -3483,18 +3612,27 @@
 
   function flushSideSearchInput() {
     if (sideSearchTimer) { clearTimeout(sideSearchTimer); sideSearchTimer = 0; }
+    sideSearchPendingTab = null;
     onSideSearchInput();
   }
 
   function scheduleSideSearchInput() {
     if (sideSearchTimer) clearTimeout(sideSearchTimer);
-    sideSearchTimer = setTimeout(() => { sideSearchTimer = 0; onSideSearchInput(); }, 120);
+    sideSearchPendingTab = state.sideTab;
+    sideSearchTimer = setTimeout(() => {
+      sideSearchTimer = 0;
+      const pendingTab = sideSearchPendingTab;
+      sideSearchPendingTab = null;
+      if (!core.sideSearchShouldApply(pendingTab, state.sideTab)) return;
+      onSideSearchInput();
+    }, 120);
   }
 
   /* ================= 目录树交互：展开 / 进入目录 / 点击图片 ================= */
   async function expandTreeNodeKey(key, forceExpand) {
     const node = state.tree.nodes.get(key);
     if (!node) return;
+    touchTreeNode(node);
     if (forceExpand) node.expanded = true;
     if (!node.loaded && !node._loadPromise) {
       node.loading = true;
@@ -3516,6 +3654,7 @@
     const key = row.key;
     const node = state.tree.nodes.get(key);
     if (!node) return;
+    touchTreeNode(node);
     if (node.expanded) {
       node.expanded = false;
       rebuildTreeFlat();
@@ -3527,6 +3666,7 @@
   }
 
   async function enterTreeFolder(node) {
+    touchTreeNode(node);
     node.expanded = true;
     state.treeSelected = { kind: 'folder', key: node.key, path: node.path };
     const needLoad = !node.loaded && !node.loading;
@@ -3546,6 +3686,7 @@
     const key = row.key;
     const node = state.tree.nodes.get(key);
     if (!node) return;
+    touchTreeNode(node);
     state.treeSelected = { kind: 'folder', key: key, path: node.path };
     const isCurrent = state.folder && samePath(state.folder, node.path);
     if (isCurrent) {
@@ -3573,6 +3714,7 @@
     }
     const fnode = state.tree.nodes.get(row.folderKey);
     if (!fnode) return;
+    touchTreeNode(fnode);
     fnode.expanded = true;
     const prefetched = (fnode.loaded && !fnode.error)
       ? { folder: fnode.path, name: fnode.name, items: fnode.images, dirs: fnode.dirs, mtimeMs: fnode.mtimeMs }
@@ -5494,7 +5636,7 @@
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (els.treeSearch.value) { els.treeSearch.value = ''; flushSideSearchInput(); }
+        if (els.treeSearch.value || sideSearchTimer) { els.treeSearch.value = ''; flushSideSearchInput(); }
         else { try { els.treeSearch.blur(); } catch (err) { /* ignore */ } }
       } else if (e.key === 'Enter') {
         e.preventDefault();
@@ -5943,6 +6085,7 @@
     let info = { prefs: {}, initialPaths: [], version: '', electron: '', chrome: '', node: '', platform: '' };
     try { info = await initPromise; } catch (e) { console.error('init failed', e); }
     appInfo = info;
+    treeDataMaxNodes = Math.max(5, Math.min(100000, Math.floor(Number(info && info.treeDataMaxNodes) || 400)));
 
     const prefs = Object.assign(
       {
@@ -6145,6 +6288,18 @@
         errorCount: perfStats.errors || 0,
         searchRebuilds: perfStats.searchRebuilds || 0,
         toastTruncated: state.truncatedToastShown,
+        treeDataMaxNodes: treeDataMaxNodes,
+        treeDataPurged: perfStats.treeDataPurged || 0,
+        treeLoadedNodes: Array.from(state.tree.nodes.values()).filter((n) => n.loaded).length,
+        treeCollapsedLoadedNodes: (function () {
+          const chain = currentFolderChainKeys();
+          let c = 0;
+          for (const n of state.tree.nodes.values()) {
+            if (n.loaded && !n.expanded && !n.isRoot && state.tree.roots.indexOf(n.key) < 0 && !chain.has(n.key)) c++;
+          }
+          return c;
+        })(),
+        treeAccessTick: treeAccessTick,
         slideshowActive: state.slideshow.active,
         slideshowInterval: state.slideshow.intervalMs,
         slideshowElapsed: state.slideshow.elapsedMs,
@@ -6393,6 +6548,7 @@
       return false;
     },
     treeSetSearch: function (q) {
+      if (sideSearchTimer) { clearTimeout(sideSearchTimer); sideSearchTimer = 0; sideSearchPendingTab = null; }
       els.treeSearch.value = q == null ? '' : String(q);
       onSearchInput();
       return state.searchQuery;

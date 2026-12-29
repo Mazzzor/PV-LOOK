@@ -142,16 +142,36 @@ fn sidecar_path(out_path: &Path) -> PathBuf {
     out_path.with_extension("done")
 }
 
+static SIDECAR_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// sidecar 临时文件名：含 pid + 序号，避免并发写入互相覆盖
+fn sidecar_tmp_path(out_path: &Path) -> PathBuf {
+    let seq = SIDECAR_TMP_SEQ.fetch_add(1, Ordering::SeqCst);
+    out_path.with_extension(format!("done.{}.{}.tmp", std::process::id(), seq))
+}
+
 /// 成功完成任务后写 sidecar（含 mode、最终大小、完成时间）；写入失败忽略（下次不会被误判为完整缓存）
 fn write_cache_sidecar(out_path: &Path, mode: &str) -> std::io::Result<()> {
     let md = std::fs::metadata(out_path)?;
     let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let txt = format!("mode={}\nsize={}\ntime={}\n", mode, md.len(), ts);
     let sc = sidecar_path(out_path);
-    let tmp = sc.with_extension("done.tmp");
-    std::fs::write(&tmp, txt.as_bytes())?;
-    let _ = std::fs::remove_file(&sc);
-    std::fs::rename(&tmp, &sc)
+    let tmp = sidecar_tmp_path(out_path);
+    if let Err(e) = std::fs::write(&tmp, txt.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let r = match std::fs::rename(&tmp, &sc) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let _ = std::fs::remove_file(&sc);
+            std::fs::rename(&tmp, &sc)
+        }
+    };
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
 /// 缓存是否完整：sidecar 存在、解析出 size 且与实际文件大小一致（>0）；expect_mode 给定时 mode 也须一致
@@ -771,12 +791,13 @@ pub fn prune_media_cache(dir: &Path, max_bytes: u64, keep: &HashSet<String>) -> 
             Err(_) => continue,
         };
         let size = md.len();
-        total += size;
         let key = stream_key(&p.to_string_lossy());
         if name.starts_with("seek-") || name.contains(".part") || name.ends_with(".done") {
             res.skipped += 1;
             continue;
         }
+        /* 配额总量只统计媒体文件（不含 .done sidecar / seek- / .part）；sidecar 随媒体一起释放并计入 freed_bytes */
+        total += size;
         if keep.contains(&key) {
             res.skipped += 1;
             continue;
@@ -804,7 +825,7 @@ pub fn prune_media_cache(dir: &Path, max_bytes: u64, keep: &HashSet<String>) -> 
                         freed = freed.saturating_add(ssz);
                     }
                 }
-                remaining = remaining.saturating_sub(freed);
+                remaining = remaining.saturating_sub(size);
                 res.removed += 1;
                 res.freed_bytes += freed;
             }
@@ -883,6 +904,13 @@ fn add_streaming(path: &Path) {
 fn remove_streaming(path: &Path) {
     if let Ok(mut set) = streaming_set().lock() {
         set.remove(&stream_key(&path.to_string_lossy()));
+    }
+}
+
+/// 只注销一次 streaming（swap true→false 后再 remove），避免旧任务重复 remove 误删新任务同路径的登记
+fn unregister_streaming(job: &Job) {
+    if job.streaming.swap(false, Ordering::SeqCst) {
+        remove_streaming(&job.out_path);
     }
 }
 
@@ -1140,9 +1168,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         let exe = match ffmpeg_path() {
             Ok(p) => p,
             Err(e) => {
-                if streaming {
-                    remove_streaming(&out_path);
-                }
+                unregister_streaming(&job2);
                 let mut st = job2.state.lock().unwrap_or_else(|e| e.into_inner());
                 st.state = "error".into();
                 st.error = Some(e);
@@ -1357,11 +1383,8 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 }
             }
         }
-        // 结束：先注销流式登记（让 HTTP 流式响应读完剩余数据后收尾），再更新任务状态
-        if streaming {
-            remove_streaming(&out_path);
-        }
-        job2.streaming.store(false, Ordering::SeqCst);
+        // 结束：先单次注销流式登记（让 HTTP 流式响应读完剩余数据后收尾），再更新任务状态
+        unregister_streaming(&job2);
         let mut st = job2.state.lock().unwrap_or_else(|e| e.into_inner());
         if job2.cancelled.load(Ordering::SeqCst) {
             let _ = std::fs::remove_file(&part);
@@ -1443,6 +1466,23 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, dur
     let dir = media_cache_dir();
     let out_path = dir.join(format!("{}.{}", key, out_ext));
     let out_s = out_path.to_string_lossy().to_string();
+    /* 同一 out_path 已有 running 任务（尤其 streaming 正在写）：直接复用，避免双进程互写同一缓存文件 */
+    let reuse = {
+        let map = jobs().lock().unwrap_or_else(|e| e.into_inner());
+        let out_key = stream_key(&out_s);
+        map.values().find_map(|j| {
+            if stream_key(&j.out_path.to_string_lossy()) == out_key {
+                let st = j.state.lock().unwrap_or_else(|e| e.into_inner());
+                if st.state == "running" {
+                    return Some((j.id, j.mode.clone(), j.streaming.load(Ordering::SeqCst)));
+                }
+            }
+            None
+        })
+    };
+    if let Some((jid, jmode, jstream)) = reuse {
+        return json!({ "ok": true, "cached": false, "jobId": jid, "mode": jmode, "outPath": out_s, "state": "running", "streaming": jstream });
+    }
     if !is_streaming_path(&out_s) {
         match cache_hit_state(&out_path, m) {
             CacheHit::Valid => {
@@ -1568,9 +1608,7 @@ pub fn cancel(id: u32) {
             st.state = "cancelled".into();
         }
         drop(st);
-        if job.streaming.load(Ordering::SeqCst) {
-            remove_streaming(&job.out_path);
-        }
+        unregister_streaming(job);
     }
 }
 
@@ -1896,6 +1934,7 @@ mod tests {
 
     #[test]
     fn media_cache_dir_env_override_and_limit() {
+        let _g = ENV_LOCK_V.lock().unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var("POT_MEDIA_CACHE_DIR").ok();
         let custom = std::env::temp_dir().join("pvlook-custom-cache-test");
         std::env::set_var("POT_MEDIA_CACHE_DIR", &custom);
@@ -1938,7 +1977,7 @@ mod tests {
         let r = prune_media_cache(&dir, 250, &keep);
         assert_eq!(r.removed, 3, "{:?}", r);
         assert_eq!(r.freed_bytes, 300);
-        assert_eq!(r.remaining_bytes, 400);
+        assert_eq!(r.remaining_bytes, 200, "total/remaining 只统计媒体文件（不含 seek/.part/sidecar）");
         assert_eq!(r.skipped, 4);
         assert!(!old1.exists() && !old2.exists() && !mid.exists());
         assert!(fresh.exists() && kept.exists() && seek.exists() && part.exists());
@@ -2100,4 +2139,137 @@ mod tests {
         if let Some(v) = saved_probe { std::env::set_var("POT_PROBE_TIMEOUT_MS", v); }
         if let Some(v) = saved_job { std::env::set_var("POT_JOB_TIMEOUT_MS", v); }
     }
+
+    #[test]
+    fn prune_excludes_sidecars_from_total_and_avoids_overdelete() {
+        let dir = std::env::temp_dir().join(format!("pvlook-prune-total-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = |name: &str, size: usize, secs: u64| {
+            let p = dir.join(name);
+            std::fs::write(&p, vec![0u8; size]).unwrap();
+            #[cfg(windows)]
+            set_file_mtime(&p, secs);
+            p
+        };
+        let a = mk("a.mp4", 400, 7200);
+        write_cache_sidecar(&a, "remux").unwrap();
+        let b = mk("b.mp4", 400, 5400);
+        write_cache_sidecar(&b, "remux").unwrap();
+        let sc_a = std::fs::metadata(sidecar_path(&a)).unwrap().len();
+        /* 只有媒体计入配额：800 > 700 → 删最旧的 a（400）后剩余 400 ≤ 700，不能多删 b */
+        let r = prune_media_cache(&dir, 700, &HashSet::new());
+        assert_eq!(r.removed, 1, "{:?}", r);
+        assert_eq!(r.remaining_bytes, 400, "{:?}", r);
+        assert_eq!(r.freed_bytes, 400 + sc_a, "freed 含 sidecar 实际释放: {:?}", r);
+        assert!(!a.exists() && !sidecar_path(&a).exists());
+        assert!(b.exists() && sidecar_path(&b).exists(), "不能多删第二个媒体");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prepare_reuses_running_job_and_streaming_unregisters_once() {
+        let _g = ENV_LOCK_V.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var("POT_MEDIA_CACHE_DIR").ok();
+        let dir = std::env::temp_dir().join(format!("pvlook-prepare-reuse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("POT_MEDIA_CACHE_DIR", &dir);
+        let src = dir.join("input.mkv");
+        std::fs::write(&src, b"fake media").unwrap();
+        let md = std::fs::metadata(&src).unwrap();
+        let mtime_ms = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
+        let key = cache_key(&src.to_string_lossy(), mtime_ms, md.len(), "remux-mp4");
+        let out_path = media_cache_dir().join(format!("{}.mp4", key));
+        let make_job = |id: u32, streaming: bool| Arc::new(Job {
+            id,
+            mode: "remux".into(),
+            out_path: out_path.clone(),
+            state: Mutex::new(JobState { state: "running".into(), progress: 0.0, error: None }),
+            child: Mutex::new(None),
+            cancelled: AtomicBool::new(false),
+            streaming: AtomicBool::new(streaming),
+            stream_ready: AtomicBool::new(false),
+            out_time_us: AtomicU64::new(0),
+            fallback: AtomicBool::new(false),
+            kill_reason: Mutex::new(None),
+        });
+        let fake_id = 987_654u32;
+        let fake = make_job(fake_id, true);
+        let len_before = {
+            let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
+            map.insert(fake_id, fake.clone());
+            map.len()
+        };
+        let r = prepare(&src.to_string_lossy(), "remux", "h264", "aac", 1000, 0.0);
+        assert_eq!(r["ok"], true, "{}", r);
+        assert_eq!(r["cached"], false, "{}", r);
+        assert_eq!(r["jobId"], fake_id, "must reuse running job for same out_path: {}", r);
+        assert_eq!(r["state"], "running");
+        assert_eq!(r["streaming"], true);
+        assert_eq!(jobs().lock().unwrap_or_else(|e| e.into_inner()).len(), len_before, "no new job spawned");
+        /* 取消旧任务 → 单次 remove；新任务重新 add 同路径后，旧任务收尾不得误删 */
+        add_streaming(&out_path);
+        assert!(is_streaming_path(&out_path.to_string_lossy()));
+        cancel(fake_id);
+        assert!(!is_streaming_path(&out_path.to_string_lossy()), "cancel unregisters once");
+        let new_job = make_job(987_655, true);
+        add_streaming(&out_path);
+        assert!(is_streaming_path(&out_path.to_string_lossy()));
+        unregister_streaming(&fake); // 旧 job streaming 已被 cancel swap 为 false → 不再 remove
+        assert!(is_streaming_path(&out_path.to_string_lossy()), "old job cleanup must not remove new job streaming registration");
+        unregister_streaming(&new_job);
+        assert!(!is_streaming_path(&out_path.to_string_lossy()));
+        jobs().lock().unwrap_or_else(|e| e.into_inner()).remove(&fake_id);
+        std::env::remove_var("POT_MEDIA_CACHE_DIR");
+        if let Some(v) = prev { std::env::set_var("POT_MEDIA_CACHE_DIR", v); }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sidecar_tmp_names_unique_and_cleaned() {
+        let dir = std::env::temp_dir().join(format!("pvlook-sidecar-tmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("abc.mp4");
+        std::fs::write(&p, b"data").unwrap();
+        let t1 = sidecar_tmp_path(&p);
+        let t2 = sidecar_tmp_path(&p);
+        assert_ne!(t1, t2, "tmp names must be unique");
+        let n1 = t1.file_name().unwrap().to_string_lossy().to_string();
+        assert!(n1.contains(&std::process::id().to_string()), "tmp includes pid: {}", n1);
+        assert!(n1.ends_with(".tmp"));
+        write_cache_sidecar(&p, "remux").unwrap();
+        assert!(sidecar_path(&p).exists());
+        for ent in std::fs::read_dir(&dir).unwrap().flatten() {
+            let name = ent.file_name().to_string_lossy().to_string();
+            assert!(!name.ends_with(".tmp"), "own tmp must be cleaned: {}", name);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    #[test]
+    fn cleanup_seek_temps_removes_seek_media_and_sidecar() {
+        let _g = ENV_LOCK_V.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var("POT_MEDIA_CACHE_DIR").ok();
+        let dir = std::env::temp_dir().join(format!("pvlook-seek-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("POT_MEDIA_CACHE_DIR", &dir);
+        let seek = dir.join("seek-123-1.mp4");
+        std::fs::write(&seek, b"x").unwrap();
+        write_cache_sidecar(&seek, "remux").unwrap();
+        let normal = dir.join("abc.mp4");
+        std::fs::write(&normal, b"y").unwrap();
+        write_cache_sidecar(&normal, "remux").unwrap();
+        cleanup_seek_temps();
+        assert!(!seek.exists(), "seek temp removed");
+        assert!(!sidecar_path(&seek).exists(), "seek sidecar removed");
+        assert!(normal.exists() && sidecar_path(&normal).exists(), "normal cache kept");
+        std::env::remove_var("POT_MEDIA_CACHE_DIR");
+        if let Some(v) = prev { std::env::set_var("POT_MEDIA_CACHE_DIR", v); }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

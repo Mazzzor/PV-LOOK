@@ -40,6 +40,19 @@ pub struct AppState {
     pub ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// 目录树已加载折叠节点上限：POT_TREE_DATA_MAX_NODES 覆盖，钳制 5..=100000，默认 400
+fn parse_tree_data_max_nodes(value: Option<&str>) -> usize {
+    match value.and_then(|s| s.trim().parse::<usize>().ok()) {
+        Some(n) => n.clamp(5, 100_000),
+        None => 400,
+    }
+}
+
+fn tree_data_max_nodes() -> usize {
+    let env = std::env::var("POT_TREE_DATA_MAX_NODES").ok();
+    parse_tree_data_max_nodes(env.as_deref())
+}
+
 fn env_flag(name: &str) -> bool {
     std::env::var(name).map(|v| v == "1").unwrap_or(false)
 }
@@ -96,6 +109,7 @@ fn app_init(state: State<AppState>) -> Value {
         "alwaysOnTop": s.get("alwaysOnTop").and_then(|v| v.as_bool()).unwrap_or(false),
         "initialPaths": state.argv_paths.clone(),
         "hideWindow": state.hide_window,
+        "treeDataMaxNodes": tree_data_max_nodes(),
         "imageBase": state.server.base.clone(),
         "imageToken": state.server.token.clone(),
         "smokeMs": state.smoke_ms,
@@ -1011,6 +1025,17 @@ mod tests {
         assert_eq!(snap_top_y(0, 0, 0), None);
         // 过度拖出屏幕（超出 2 倍边框）→ 尊重用户位置
         assert_eq!(snap_top_y(0, -40, 8), None);
+    }
+
+    #[test]
+    fn tree_data_max_nodes_pure_clamps() {
+        assert_eq!(super::parse_tree_data_max_nodes(None), 400);
+        assert_eq!(super::parse_tree_data_max_nodes(Some("1")), 5);
+        assert_eq!(super::parse_tree_data_max_nodes(Some("5")), 5);
+        assert_eq!(super::parse_tree_data_max_nodes(Some("123")), 123);
+        assert_eq!(super::parse_tree_data_max_nodes(Some("999999")), 100_000);
+        assert_eq!(super::parse_tree_data_max_nodes(Some("abc")), 400);
+        assert_eq!(super::parse_tree_data_max_nodes(Some("-3")), 400);
     }
 
     #[test]

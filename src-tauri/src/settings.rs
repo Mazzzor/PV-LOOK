@@ -243,11 +243,40 @@ pub fn write(current: &Value) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(current)?)?;
-    let _ = std::fs::remove_file(&path);
-    std::fs::rename(&tmp, &path)?;
-    Ok(())
+    /* 原子替换：tmp 带 pid，直接 rename 覆盖旧文件（Windows Rust rename 覆盖已存在文件），中间不存在原文件消失窗口 */
+    let tmp = path.with_file_name(format!("settings.{}.json.tmp", std::process::id()));
+    let data = serde_json::to_string_pretty(current)?;
+    if let Err(e) = std::fs::write(&tmp, data) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    match std::fs::rename(&tmp, &path) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            /* 回退策略：先备份旧文件，再替换；失败时恢复备份并清理自己的 tmp，绝不在成功前删除唯一有效文件 */
+            let bak = path.with_file_name("settings.json.bak");
+            let had_old = path.exists();
+            if had_old {
+                let _ = std::fs::remove_file(&bak);
+                let _ = std::fs::copy(&path, &bak);
+            }
+            match std::fs::rename(&tmp, &path) {
+                Ok(()) => {
+                    if had_old {
+                        let _ = std::fs::remove_file(&bak);
+                    }
+                    Ok(())
+                }
+                Err(e2) => {
+                    if had_old && !path.exists() {
+                        let _ = std::fs::rename(&bak, &path);
+                    }
+                    let _ = std::fs::remove_file(&tmp);
+                    Err(e2)
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -390,6 +419,55 @@ mod tests {
         std::env::remove_var("POT_USER_DATA");
         if let Some(x) = prev { std::env::set_var("POT_USER_DATA", x); }
         let _ = std::fs::remove_file(&blocker);
+    }
+
+
+    #[test]
+    fn write_atomic_overwrites_and_keeps_original_on_failure() {
+        let _g = ENV_LOCK_S.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var("POT_USER_DATA").ok();
+        let dir = std::env::temp_dir().join(format!("pvlook-settings-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("POT_USER_DATA", &dir);
+        let path = settings_path();
+        let mut v1 = default_settings();
+        v1["prefs"]["sortMode"] = json!("name-desc");
+        write(&v1).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&path).unwrap()).unwrap()["prefs"]["sortMode"], "name-desc");
+        let mut v2 = default_settings();
+        v2["prefs"]["sortMode"] = json!("time-desc");
+        v2["prefs"]["videoVolume"] = json!(42);
+        write(&v2).unwrap();
+        let disk = std::fs::read_to_string(&path).unwrap();
+        let parsed: Value = serde_json::from_str(&disk).unwrap();
+        assert_eq!(parsed["prefs"]["sortMode"], "time-desc");
+        assert_eq!(parsed["prefs"]["videoVolume"], 42);
+        /* 无临时文件残留 */
+        for ent in std::fs::read_dir(&dir).unwrap().flatten() {
+            let name = ent.file_name().to_string_lossy().to_string();
+            assert!(!name.ends_with(".tmp"), "tmp leftover: {}", name);
+        }
+        /* 写失败：锁定原文件（share_mode 0）使 rename 失败，原文件内容必须完好、tmp 清理 */
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+            let mut v3 = default_settings();
+            v3["prefs"]["sortMode"] = json!("time-asc");
+            let r = write(&v3);
+            assert!(r.is_err(), "write must fail while target locked");
+            drop(lock);
+            let after = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(after, disk, "original settings must stay intact on write failure");
+            for ent in std::fs::read_dir(&dir).unwrap().flatten() {
+                let name = ent.file_name().to_string_lossy().to_string();
+                assert!(!name.ends_with(".tmp"), "tmp leftover after failure: {}", name);
+            }
+        }
+        std::env::remove_var("POT_USER_DATA");
+        if let Some(x) = prev { std::env::set_var("POT_USER_DATA", x); }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
 }

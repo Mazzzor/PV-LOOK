@@ -146,16 +146,24 @@ impl InstantSeed {
     }
 }
 
-/* ===== 路径白名单：仅服务本会话登记过的媒体/缓存路径（LRU 上限 50000） ===== */
+/* ===== 路径白名单：仅服务本会话登记过的媒体/缓存路径（LRU 上限 50000，O(log n) 淘汰） ===== */
 pub struct PathAllowlist {
     map: std::collections::HashMap<String, u64>,
+    order: std::collections::BTreeMap<u64, String>,
     tick: u64,
     max: usize,
+    evictions: usize,
 }
 
 impl PathAllowlist {
     pub fn new(max: usize) -> Self {
-        PathAllowlist { map: std::collections::HashMap::new(), tick: 0, max: max.max(1) }
+        PathAllowlist {
+            map: std::collections::HashMap::new(),
+            order: std::collections::BTreeMap::new(),
+            tick: 0,
+            max: max.max(1),
+            evictions: 0,
+        }
     }
     fn key(p: &str) -> String {
         p.trim().replace('/', "\\").to_lowercase()
@@ -165,23 +173,37 @@ impl PathAllowlist {
             return;
         }
         self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
         let k = Self::key(p);
-        self.map.insert(k, self.tick);
+        if let Some(old) = self.map.insert(k.clone(), tick) {
+            self.order.remove(&old);
+        }
+        self.order.insert(tick, k);
         while self.map.len() > self.max {
-            let victim = self.map.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone());
-            match victim {
-                Some(v) => {
-                    self.map.remove(&v);
+            match self.order.pop_first() {
+                Some((_, victim_key)) => {
+                    if self.map.remove(&victim_key).is_some() {
+                        self.evictions += 1;
+                    }
                 }
                 None => break,
             }
         }
     }
+    /// 批量登记（单次持锁由 allow_paths 保证；等价逐条 allow）
+    pub fn allow_batch<'a, I: IntoIterator<Item = &'a str>>(&mut self, it: I) {
+        for p in it {
+            self.allow(p);
+        }
+    }
     pub fn is_allowed(&mut self, p: &str) -> bool {
         let k = Self::key(p);
-        if self.map.contains_key(&k) {
+        if let Some(&old) = self.map.get(&k) {
             self.tick = self.tick.wrapping_add(1);
-            self.map.insert(k, self.tick);
+            let tick = self.tick;
+            self.order.remove(&old);
+            self.map.insert(k.clone(), tick);
+            self.order.insert(tick, k);
             true
         } else {
             false
@@ -189,6 +211,9 @@ impl PathAllowlist {
     }
     pub fn len(&self) -> usize {
         self.map.len()
+    }
+    pub fn evictions(&self) -> usize {
+        self.evictions
     }
 }
 
@@ -207,9 +232,7 @@ pub fn allow_path(p: &str) {
 
 pub fn allow_paths<'a, I: IntoIterator<Item = &'a str>>(it: I) {
     if let Ok(mut g) = allowed().lock() {
-        for p in it {
-            g.allow(p);
-        }
+        g.allow_batch(it);
     }
 }
 
@@ -921,8 +944,15 @@ mod tests {
         let r = raw_send(&hp, format!("GET /img?token={}&p=x HTTP/1.1\r\nHost: x\r\n\r\n", srv.token).as_bytes());
         assert!(r.contains("503"), "expected 503 over limit, got: {}", &r[..r.len().min(120)]);
         drop(held);
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let r2 = raw_send(&hp, format!("GET /img?token={}&p=x HTTP/1.1\r\nHost: x\r\n\r\n", srv.token).as_bytes());
+        /* 等待接受线程回收完已关闭连接（并行测试负载下 150ms 可能不够），轮询到不再 503 */
+        let mut r2 = String::new();
+        for _ in 0..40 {
+            r2 = raw_send(&hp, format!("GET /img?token={}&p=x HTTP/1.1\r\nHost: x\r\n\r\n", srv.token).as_bytes());
+            if !r2.contains("503") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         assert!(!r2.contains("503"), "limit released after connections closed: {}", &r2[..r2.len().min(100)]);
         srv.shutdown();
     }
@@ -941,4 +971,41 @@ mod tests {
         al.allow("");
         assert_eq!(al.len(), 2);
     }
+
+    #[test]
+    fn allowlist_lru_scale_and_batch() {
+        let mut al = PathAllowlist::new(100);
+        for i in 0..1000 {
+            al.allow(&format!("C:\\big\\f{}.png", i));
+        }
+        assert_eq!(al.len(), 100);
+        assert_eq!(al.evictions(), 900);
+        assert!(!al.is_allowed("C:\\big\\f0.png"));
+        assert!(!al.is_allowed("C:\\big\\f899.png"));
+        assert!(al.is_allowed("C:\\big\\f900.png"));
+        assert!(al.is_allowed("C:\\big\\f999.png"));
+        /* 访问 f900 续命，再插入新条目应淘汰 f901（最旧未访问） */
+        assert!(al.is_allowed("C:\\big\\f900.png"));
+        al.allow("C:\\big\\f1000.png");
+        assert_eq!(al.len(), 100);
+        assert!(al.is_allowed("C:\\big\\f900.png"), "recently accessed kept");
+        assert!(!al.is_allowed("C:\\big\\f901.png"), "oldest untouched evicted");
+        assert!(al.is_allowed("C:\\big\\f1000.png"));
+        assert_eq!(al.evictions(), 901);
+        /* allow_batch 与逐条 allow 等价 */
+        let mut b1 = PathAllowlist::new(50);
+        let keys: Vec<String> = (0..120).map(|i| format!("C:\\b\\x{}.png", i)).collect();
+        b1.allow_batch(keys.iter().map(|s| s.as_str()));
+        let mut b2 = PathAllowlist::new(50);
+        for k in &keys {
+            b2.allow(k);
+        }
+        assert_eq!(b1.len(), b2.len());
+        assert_eq!(b1.evictions(), b2.evictions());
+        for i in 0..120 {
+            let k = format!("C:\\b\\x{}.png", i);
+            assert_eq!(b1.is_allowed(&k), b2.is_allowed(&k), "{}", k);
+        }
+    }
+
 }

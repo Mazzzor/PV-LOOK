@@ -381,6 +381,34 @@
     return (Array.isArray(list) ? list : []).filter(function (it) { return !it || albumKey(it.path) !== k; });
   }
 
+  /* 搜索防抖：仅当 pending 记录时的标签仍为当前标签才允许 deferred 回调生效 */
+  function sideSearchShouldApply(pendingTab, activeTab) {
+    return !!pendingTab && pendingTab === activeTab;
+  }
+
+  /* 缩略图瞬时失败（503/网络抖动）只重试一次：attempt=0 且未 abort/取消 才重试 */
+  function thumbShouldRetry(attempt, aborted, cancelled) {
+    return attempt === 0 && !aborted && !cancelled;
+  }
+
+  /* 目录树已加载数据内存治理：仅可回收「loaded && 折叠 && 不在当前文件夹祖先链 && 非根」节点，
+     超出 maxLoadedCollapsed 时按 lastAccessTick 从旧到新返回需清空数据的 key 列表 */
+  function planTreeDataPrune(entries, maxLoadedCollapsed) {
+    const arr = Array.isArray(entries) ? entries : [];
+    const max = maxLoadedCollapsed >= 0 ? Math.floor(maxLoadedCollapsed) : 0;
+    const candidates = [];
+    for (let i = 0; i < arr.length; i++) {
+      const e = arr[i];
+      if (!e || !e.loaded) continue;
+      if (e.isRoot || e.expanded || e.inCurrentChain) continue;
+      candidates.push({ key: e.key, tick: Number(e.lastAccessTick) || 0, idx: i });
+    }
+    if (candidates.length <= max) return [];
+    const excess = candidates.length - max;
+    candidates.sort(function (a, b) { return (a.tick - b.tick) || (a.idx - b.idx); });
+    return candidates.slice(0, excess).map(function (x) { return x.key; });
+  }
+
   /* 专辑上限：超出丢弃最旧（队首）条目，返回保留尾部的新数组与丢弃数量 */
   function albumTrim(list, max) {
     const arr = Array.isArray(list) ? list : [];
@@ -615,5 +643,8 @@
     albumRemove: albumRemove,
     albumUpdatePath: albumUpdatePath,
     albumTrim: albumTrim,
+    sideSearchShouldApply: sideSearchShouldApply,
+    thumbShouldRetry: thumbShouldRetry,
+    planTreeDataPrune: planTreeDataPrune,
   };
 });

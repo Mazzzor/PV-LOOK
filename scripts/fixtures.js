@@ -170,6 +170,17 @@ function prepare(root, opts) {
     capExpected.push(name);
   }
 
+  /* 目录树数据内存上限测试（v2.8.0）：root 下 8 个子目录，每个 2 图 */
+  const treeCapRoot = path.join(root, 'treecap');
+  const treeCapDirs = [];
+  w(treeCapRoot, 'root.png', encodePNG(64, 48, gradientRow(64, 48, 0.18)));
+  for (let i = 1; i <= 8; i++) {
+    const d = path.join(treeCapRoot, 'd' + i);
+    w(d, 'img1.png', encodePNG(64, 48, gradientRow(64, 48, 0.2 + i * 0.02)));
+    w(d, 'img2.png', encodePNG(64, 48, gradientRow(64, 48, 0.3 + i * 0.02)));
+    treeCapDirs.push(d);
+  }
+
   /* 白名单测试：从未在会话中列出的图片路径（/img 应返回 403） */
   const strayDir = path.join(root, 'stray');
   const strayFile = w(strayDir, 'secret.png', encodePNG(64, 48, gradientRow(64, 48, 0.33)));
@@ -201,6 +212,7 @@ function prepare(root, opts) {
     missing,
     stray: { dir: strayDir, file: strayFile },
     cap: { dir: capDir, expected: capExpected },
+    treeCap: { root: treeCapRoot, dirs: treeCapDirs },
     longList,
     settingsFile: '%APPDATA%\\PVLOOK\\settings.json',
   };
