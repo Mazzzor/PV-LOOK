@@ -55,10 +55,17 @@ pub fn settings_path() -> PathBuf {
     settings_dir().join("settings.json")
 }
 
+/// 设置文件损坏时先把原文件备份为 settings.json.bak（覆盖旧 bak），便于用户恢复
+fn backup_corrupt(path: &std::path::Path) -> bool {
+    let bak = path.with_file_name("settings.json.bak");
+    let _ = std::fs::remove_file(&bak);
+    std::fs::copy(path, &bak).is_ok()
+}
+
 pub fn load() -> Value {
     let path = settings_path();
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
+    let raw = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
         Err(_) => {
             // 首次运行 PV LOOK：尝试沿用旧版设置（不修改旧文件，仅读取）
             if std::env::var("POT_USER_DATA").is_err() {
@@ -73,11 +80,18 @@ pub fn load() -> Value {
             return default_settings();
         }
     };
-    let parsed: Value = match serde_json::from_str(&raw) {
-        Ok(v) => v,
-        Err(_) => return default_settings(),
+    let parsed: Result<Value, ()> = match std::str::from_utf8(&raw) {
+        Ok(s) => serde_json::from_str::<Value>(s).map_err(|_| ()),
+        Err(_) => Err(()),
     };
-    sanitize(&parsed)
+    match parsed {
+        Ok(v) => sanitize(&v),
+        Err(_) => {
+            /* 损坏：先备份原文件（覆盖旧 bak），再返回默认值；写盘失败也不 panic */
+            let _ = backup_corrupt(&path);
+            default_settings()
+        }
+    }
 }
 
 /// 只接受已知字段，避免损坏/异常数据
@@ -328,4 +342,54 @@ mod tests {
         assert_eq!(d["prefs"]["videoVolume"], 100);
         assert_eq!(d["prefs"]["videoMuted"], false);
     }
+
+    static ENV_LOCK_S: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn corrupt_settings_backed_up_to_bak() {
+        let _g = ENV_LOCK_S.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var("POT_USER_DATA").ok();
+        let dir = std::env::temp_dir().join(format!("pvlook-settings-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("POT_USER_DATA", &dir);
+        let path = settings_path();
+        std::fs::write(&path, b"{ not valid json !!").unwrap();
+        let v = load();
+        assert_eq!(v["prefs"]["sortMode"], "name-asc", "corrupt file falls back to defaults");
+        let bak = path.with_file_name("settings.json.bak");
+        assert!(bak.exists(), "backup created");
+        assert_eq!(std::fs::read(&bak).unwrap(), b"{ not valid json !!", "backup keeps original bytes");
+        /* 二次损坏覆盖旧 bak */
+        std::fs::write(&path, b"second-corrupt").unwrap();
+        let _ = load();
+        assert_eq!(std::fs::read(&bak).unwrap(), b"second-corrupt");
+        /* 非 UTF-8 字节同样备份并回落默认 */
+        std::fs::write(&path, [0xFFu8, 0xFE, 0x00, 0x01]).unwrap();
+        let v2 = load();
+        assert_eq!(v2["prefs"]["videoVolume"], 100);
+        assert_eq!(std::fs::read(&bak).unwrap(), vec![0xFFu8, 0xFE, 0x00, 0x01]);
+        std::env::remove_var("POT_USER_DATA");
+        if let Some(x) = prev { std::env::set_var("POT_USER_DATA", x); }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_failure_returns_err_without_panic() {
+        let _g = ENV_LOCK_S.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var("POT_USER_DATA").ok();
+        let blocker = std::env::temp_dir().join(format!("pvlook-settings-blocker-{}", std::process::id()));
+        let _ = std::fs::remove_file(&blocker);
+        let _ = std::fs::remove_dir_all(&blocker);
+        std::fs::write(&blocker, b"i am a file, not a dir").unwrap();
+        std::env::set_var("POT_USER_DATA", &blocker);
+        let r = write(&default_settings());
+        assert!(r.is_err(), "writing under a file path must return Err");
+        let v = load();
+        assert_eq!(v["prefs"]["sortMode"], "name-asc", "load still returns defaults without panic");
+        std::env::remove_var("POT_USER_DATA");
+        if let Some(x) = prev { std::env::set_var("POT_USER_DATA", x); }
+        let _ = std::fs::remove_file(&blocker);
+    }
+
 }

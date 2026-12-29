@@ -137,6 +137,8 @@
     lastFirstContentMs: null,
     lastBlobWaitMs: null,
     lastDecodeMs: null,
+    errors: 0,
+    searchRebuilds: 0,
   };
 
   /* ================= 图标 ================= */
@@ -230,6 +232,8 @@
     album: [],
     albumSelectedKey: '',
     albumSearchQuery: '',
+    truncatedToastShown: false,
+    albumCapToastShown: false,
     tree: { roots: [], nodes: new Map(), hiddenFolders: new Set() },
     treeFlat: [],
     currentRowIndex: -1,
@@ -418,12 +422,18 @@
     if (!p) {
       perfStats.blobFetches++;
       p = (async () => {
-        const res = await fetch(fileUrl(item.path, item.mtimeMs));
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const blob = await res.blob();
-        perfStats.blobFetchBytes += blob.size || 0;
-        const entry = blobCacheSet(key, blob);
-        return entry ? entry.blob : blob;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => { try { ctrl.abort(); } catch (e) { /* ignore */ } }, 20000);
+        try {
+          const res = await fetch(fileUrl(item.path, item.mtimeMs), { signal: ctrl.signal });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const blob = await res.blob();
+          perfStats.blobFetchBytes += blob.size || 0;
+          const entry = blobCacheSet(key, blob);
+          return entry ? entry.blob : blob;
+        } finally {
+          clearTimeout(timer);
+        }
       })();
       blobInflight.set(key, p);
       p.then(() => { blobInflight.delete(key); }, () => { blobInflight.delete(key); });
@@ -594,6 +604,7 @@
     const item = job.item;
     const controller = new AbortController();
     job.controller = controller;
+    const thumbTimer = setTimeout(() => { try { controller.abort(); } catch (e) { /* ignore */ } }, 15000);
     try {
       const res = await fetch(fileUrl(item.path, item.mtimeMs), { signal: controller.signal });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -654,6 +665,8 @@
           }
         }
       }
+    } finally {
+      clearTimeout(thumbTimer);
     }
   }
 
@@ -905,13 +918,17 @@
   }
 
   async function cmdOpenFile() {
-    const p = await api.openFileDialog();
-    if (p) await openPaths([p]);
+    try {
+      const p = await api.openFileDialog();
+      if (p) await openPaths([p]);
+    } catch (e) { showToast('打开文件失败，请重试'); }
   }
 
   async function cmdOpenFolder() {
-    const p = await api.openFolderDialog();
-    if (p) await openFolder(p);
+    try {
+      const p = await api.openFolderDialog();
+      if (p) await openFolder(p);
+    } catch (e) { showToast('打开文件夹失败，请重试'); }
   }
 
   async function openPaths(paths) {
@@ -953,6 +970,10 @@
     if (options.strictSelect && options.selectFile) {
       const has = (res.items || []).some((it) => samePath(it.path, options.selectFile));
       if (!has) return false;
+    }
+    if (res.truncated && !state.truncatedToastShown) {
+      state.truncatedToastShown = true;
+      showToast('该目录媒体文件过多，仅显示前 ' + (res.itemLimit || 50000) + ' 项');
     }
     state.albumSelectedKey = '';
     if (state.slideshow.active) pauseSlideshow();
@@ -1281,6 +1302,7 @@
       got = await getBlob(item);
     } catch (err) {
       if (token !== state.loadSeq) return;
+      showToast('图片读取失败，可重试');
       failLoad(token, (err && err.message) || '读取失败');
       return;
     }
@@ -3309,12 +3331,20 @@
     }, 0);
   }
 
+  let albumCapLimit = 5000;
+
   function collectAlbum(mode, folder, payload) {
     const before = state.album.length;
-    state.album = mode === 'file'
+    const merged = mode === 'file'
       ? core.albumCollect(state.album, { mode: 'file', folder: folder, file: payload })
       : core.albumCollect(state.album, { mode: 'folder', folder: folder, items: payload });
-    if (state.album.length !== before) {
+    const trimmed = core.albumTrim(merged, albumCapLimit);
+    state.album = trimmed.list;
+    if (trimmed.dropped > 0 && !state.albumCapToastShown) {
+      state.albumCapToastShown = true;
+      showToast('默认专辑最多保留 ' + albumCapLimit + ' 项，已丢弃最旧条目');
+    }
+    if (state.album.length !== before || trimmed.dropped > 0) {
       refreshAlbumView();
       renderAlbumWindow();
     } else {
@@ -3435,8 +3465,11 @@
     showToast('排序：' + core.sortModeLabel(state.sortMode));
   }
 
+  let sideSearchTimer = 0;
+
   function onAlbumSearchInput() {
     state.albumSearchQuery = String(els.treeSearch.value || '').trim();
+    perfStats.searchRebuilds++;
     refreshAlbumView();
     if (els.albumWrap) els.albumWrap.scrollTop = 0;
     renderAlbumWindow();
@@ -3446,6 +3479,16 @@
   function onSideSearchInput() {
     if (state.sideTab === 'album') onAlbumSearchInput();
     else onSearchInput();
+  }
+
+  function flushSideSearchInput() {
+    if (sideSearchTimer) { clearTimeout(sideSearchTimer); sideSearchTimer = 0; }
+    onSideSearchInput();
+  }
+
+  function scheduleSideSearchInput() {
+    if (sideSearchTimer) clearTimeout(sideSearchTimer);
+    sideSearchTimer = setTimeout(() => { sideSearchTimer = 0; onSideSearchInput(); }, 120);
   }
 
   /* ================= 目录树交互：展开 / 进入目录 / 点击图片 ================= */
@@ -3692,6 +3735,7 @@
   function onSearchInput() {
     const q = String(els.treeSearch.value || '').trim();
     state.searchQuery = q;
+    perfStats.searchRebuilds++;
     rebuildTreeFlat();
     els.playlistWrap.scrollTop = 0;
     resetPlaylistWindow(false);
@@ -4281,7 +4325,6 @@
       const body = document.createElement('div');
       body.className = 'modal-body';
       if (opts.content instanceof Node) body.appendChild(opts.content);
-      else if (opts.content) body.innerHTML = opts.content;
       const foot = document.createElement('div');
       foot.className = 'modal-foot';
 
@@ -5446,15 +5489,16 @@
     bindClick(els.btnTreeAdd, () => { if (state.sideTab === 'album') cmdAlbumAdd(); else cmdTreeAdd(); });
     bindClick(els.btnTreeRemove, () => { if (state.sideTab === 'album') cmdAlbumRemove(); else cmdTreeRemove(); });
     bindClick(els.btnTreeSort, () => { if (state.sideTab === 'album') cmdAlbumSort(); else cmdTreeSort(); });
-    els.treeSearch.addEventListener('input', onSideSearchInput);
+    els.treeSearch.addEventListener('input', scheduleSideSearchInput);
     els.treeSearch.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (els.treeSearch.value) { els.treeSearch.value = ''; onSideSearchInput(); }
+        if (els.treeSearch.value) { els.treeSearch.value = ''; flushSideSearchInput(); }
         else { try { els.treeSearch.blur(); } catch (err) { /* ignore */ } }
       } else if (e.key === 'Enter') {
         e.preventDefault();
+        if (sideSearchTimer) flushSideSearchInput();
         if (state.sideTab === 'album') {
           if (albumView.length) openAlbumItem(albumView[0]);
         } else {
@@ -5464,6 +5508,17 @@
           }
         }
       }
+    });
+
+    /* 全局异常兜底：记录计数并交给 console.error（selftest 可捕获），不让单个异步异常静默 */
+    window.addEventListener('error', (ev) => {
+      perfStats.errors = (perfStats.errors || 0) + 1;
+      try { console.error('[window error] ' + ((ev && ev.message) || String(ev))); } catch (e) { /* ignore */ }
+    });
+    window.addEventListener('unhandledrejection', (ev) => {
+      perfStats.errors = (perfStats.errors || 0) + 1;
+      const r = ev && ev.reason;
+      try { console.error('[unhandledrejection] ' + ((r && (r.stack || r.message)) || String(r))); } catch (e) { /* ignore */ }
     });
 
     els.intervalSelect.addEventListener('change', () => {
@@ -6086,6 +6141,10 @@
         albumPaneVisible: !!(els.albumPane && !els.albumPane.hidden),
         treePaneVisible: !!(els.treePane && !els.treePane.hidden),
         albumRowsRendered: albumRows.size,
+        albumCap: albumCapLimit,
+        errorCount: perfStats.errors || 0,
+        searchRebuilds: perfStats.searchRebuilds || 0,
+        toastTruncated: state.truncatedToastShown,
         slideshowActive: state.slideshow.active,
         slideshowInterval: state.slideshow.intervalMs,
         slideshowElapsed: state.slideshow.elapsedMs,
@@ -6242,6 +6301,8 @@
       };
     },
     setSideTab: function (tab) { return setSideTab(tab); },
+    setAlbumCap: function (n) { const v = Math.floor(Number(n)); if (v > 0) albumCapLimit = v; return albumCapLimit; },
+    flushSearch: function () { flushSideSearchInput(); return true; },
     albumProbe: function () {
       const rows = Array.prototype.map.call(document.querySelectorAll('#album-list .pl-item'), (li) => ({
         row: Number(li.dataset.row),

@@ -513,3 +513,59 @@ test('默认专辑纯函数：去重合并 / 文件夹整目录 / 单文件只�
   assert.equal(renamed.length, 4);
   assert.equal(renamed[1].name, '02.mp4');
 });
+
+
+test('默认专辑上限 albumTrim：超限丢弃最旧、未超限返回副本', () => {
+  const list = [1, 2, 3, 4, 5].map((n) => ({ path: 'C:\\a\\' + n + '.png', name: n + '.png' }));
+  const r = core.albumTrim(list, 3);
+  assert.deepEqual(r.list.map((x) => x.name), ['3.png', '4.png', '5.png']);
+  assert.equal(r.dropped, 2);
+  assert.equal(list.length, 5, '原数组不变');
+  const r2 = core.albumTrim(list, 5);
+  assert.equal(r2.dropped, 0);
+  assert.deepEqual(r2.list.map((x) => x.name), list.map((x) => x.name));
+  assert.notEqual(r2.list, list, '返回副本');
+  const r3 = core.albumTrim([], 5);
+  assert.deepEqual(r3, { list: [], dropped: 0 });
+  const r4 = core.albumTrim(list, 1);
+  assert.deepEqual(r4.list.map((x) => x.name), ['5.png']);
+  assert.equal(r4.dropped, 4);
+});
+
+
+test('路径规范化 albumKey 与 nameMatches 边界', () => {
+  assert.equal(core.albumKey('C:/A/B.PNG'), core.albumKey('c:\\a\\b.png'));
+  assert.equal(core.albumKey('C:\\a\\b.png\\'), core.albumKey('c:/a/b.png'));
+  assert.equal(core.albumKey(null), '');
+  assert.equal(core.albumKey(''), '');
+  assert.equal(core.albumKey('D:\\x\\y\\z.mp4'), 'd:\\x\\y\\z.mp4');
+  assert.equal(core.nameMatches('01-日落山景.png', '日落'), true);
+  assert.equal(core.nameMatches(null, 'x'), false);
+  assert.equal(core.nameMatches('anything', ''), true);
+});
+
+test('validateRename 保留名/结尾点空格/长度边界', () => {
+  for (const bad of ['CON.png', 'NUL.mp4', 'COM1.png', 'LPT9.mkv', 'PRN.wav', 'AUX.mp3', 'x.png.', 'a<b.png', 'a|b.png', 'a*b.png', 'a?b.png', 'name.txt']) {
+    assert.equal(core.validateRename('old.png', bad).ok, false, bad + ' 应拒绝');
+  }
+  assert.equal(core.validateRename('old.png', '  new name.png  ').ok, true);
+  assert.equal(core.validateRename('old.png', 'x'.repeat(196) + '.png').ok, true);
+  assert.equal(core.validateRename('old.png', 'x'.repeat(197) + '.png').ok, false);
+  assert.equal(core.validateRename('old.mp4', '新名字.mp4').ok, true);
+});
+
+test('cueAt 边界：空列表/首尾/负时间/紧邻', () => {
+  const cues = [
+    { start: 0, end: 1, text: 'a' },
+    { start: 1, end: 2, text: 'b' },
+    { start: 2, end: 2.5, text: 'c' },
+  ];
+  assert.equal(core.cueAt([], 0), null);
+  assert.equal(core.cueAt(cues, -1), null);
+  assert.equal(core.cueAt(cues, 0).text, 'a');
+  assert.equal(core.cueAt(cues, 0.999).text, 'a');
+  assert.equal(core.cueAt(cues, 1).text, 'b');
+  assert.equal(core.cueAt(cues, 2.5).text, 'c');
+  assert.equal(core.cueAt(cues, 2.51), null);
+  assert.equal(core.cueAt(cues, 999), null);
+});

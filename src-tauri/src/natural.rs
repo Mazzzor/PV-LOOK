@@ -303,4 +303,19 @@ mod tests {
         assert!(validate_rename("a.png", "dot.").is_err());
         assert!(validate_rename("a.png", &format!("{}|.png", "x".repeat(210))).is_err());
     }
+
+    #[test]
+    fn rename_validation_reserved_and_edges() {
+        for bad in ["NUL.png", "nul.mp4", "AUX.mp3", "PRN.wav", "LPT1.png", "COM9.mkv", "con.JPG", "x.", "a<b.png", "a?b.png", "a|b.png", "a\u{1}b.png", "a\\b.png", "a\"b.png", "a:b.png"] {
+            assert!(validate_rename("old.png", bad).is_err(), "{} should be rejected", bad);
+        }
+        assert!(validate_rename("old.png", "a.b.c.png").is_ok());
+        assert!(validate_rename("old.mp4", "新名字.MP4").is_ok());
+        assert!(validate_rename("old.png", "  padded.png  ").is_ok(), "outer spaces trimmed");
+        assert!(validate_rename("old.png", "CONSOLE.png").is_ok(), "CONSOLE is not reserved");
+        assert!(validate_rename("old.png", "COM10.png").is_ok());
+        assert!(validate_rename("old.png", &format!("{}.png", "x".repeat(196))).is_ok(), "200 chars allowed");
+        assert!(validate_rename("old.png", &format!("{}.png", "x".repeat(200))).is_err());
+    }
+
 }

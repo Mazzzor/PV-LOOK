@@ -45,6 +45,35 @@
 
     await waitUntil(() => window.__potReady, 20000, 'renderer ready');
 
+    if (cfg.truncationCheckOnly) {
+      await step('huge_folder_truncated', async () => {
+        const okOpen = await pot().openFolder(cfg.longList);
+        const img = await waitImage(15000).catch(() => ({ ok: false }));
+        await sleep(220);
+        const s = await snap();
+        assert(okOpen === true && img.ok, 'long list opened');
+        assert(s.count === 20, 'folder items truncated to limit 20: ' + s.count);
+        assert(s.toastTruncated === true, 'truncated flag recorded');
+        assert(s.toast.indexOf('媒体文件过多') !== -1 && s.toast.indexOf('前 20 项') !== -1, 'truncated toast: ' + s.toast);
+        assert(s.items.length === 20, 'items length 20');
+        return { count: s.count, toast: s.toast };
+      });
+      const passed = results.filter((r) => r.pass).length;
+      const report = {
+        time: new Date().toISOString(),
+        backend: 'tauri',
+        total: results.length,
+        passed: passed,
+        failed: results.length - passed,
+        consoleErrors: consoleErrors,
+        results: results,
+        ok: passed === results.length && consoleErrors.length === 0,
+      };
+      console.error = origError;
+      await window.potApi.selftestDone(report);
+      return;
+    }
+
     if (cfg.restartCheckOnly) {
       await step('album_restart_clear', async () => {
         const s = await snap();
@@ -130,7 +159,7 @@
     await step('album_temp_list', async () => {
       if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
       const input = document.getElementById('tree-search');
-      const setSearch = async (q) => { input.value = q; input.dispatchEvent(new Event('input', { bubbles: true })); await sleep(120); };
+      const setSearch = async (q) => { input.value = q; input.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200); };
       const keyInput = (key) => { input.dispatchEvent(new KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true })); };
       const clickTab = async (id) => { document.getElementById(id).click(); await sleep(200); };
       const albumProbe = () => pot().albumProbe();
@@ -202,6 +231,24 @@
       await sleep(140);
       p = albumProbe();
       assert(input.value === '' && p.searchQuery === '' && p.viewNames.length === afterSingle, 'Esc clears album search ' + JSON.stringify({ v: input.value, q: p.searchQuery, n: p.viewNames.length }));
+      /* 搜索防抖（~120ms）：连续输入只触发一次重建，最终查询生效 */
+      const rb0 = (await snap()).searchRebuilds;
+      input.value = 'num'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(30);
+      input.value = 'wide'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(30);
+      input.value = 'numbered'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(30);
+      let pdbg = albumProbe();
+      let sdbg = await snap();
+      assert(pdbg.searchQuery === '' && sdbg.searchRebuilds === rb0, 'debounce not applied immediately ' + JSON.stringify({ q: pdbg.searchQuery, rb: sdbg.searchRebuilds, rb0: rb0 }));
+      await sleep(220);
+      pdbg = albumProbe();
+      sdbg = await snap();
+      assert(pdbg.searchQuery === 'numbered' && JSON.stringify(pdbg.viewNames) === JSON.stringify(['numbered-2.png', 'numbered-10.png']), 'debounce applies final query ' + JSON.stringify(pdbg.viewNames));
+      assert(sdbg.searchRebuilds === rb0 + 1, 'debounce single rebuild ' + sdbg.searchRebuilds + ' vs ' + (rb0 + 1));
+      input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(220);
       /* 排序：按当前 sortMode 重排专辑 */
       const sortBtn = document.getElementById('btn-tree-sort');
       const mode0 = (await snap()).sortMode;
@@ -1500,6 +1547,41 @@
       return { ok: true };
     });
 
+    await step('album_cap', async () => {
+      pot().setSideTab('album');
+      await sleep(160);
+      pot().setAlbumCap(8);
+      await pot().openFolder(cfg.cap.dir);
+      await waitImage();
+      await sleep(180);
+      let s = await snap();
+      assert(s.albumCap === 8, 'album cap set ' + s.albumCap);
+      assert(s.albumCount === 8 && s.albumBadge === '8', 'album capped to 8: ' + s.albumCount + ' badge ' + s.albumBadge);
+      assert(s.toast.indexOf('最多保留 8 项') !== -1, 'cap toast ' + s.toast);
+      assert(JSON.stringify(s.albumNames) === JSON.stringify(cfg.cap.expected.slice(4)), 'newest 8 kept ' + JSON.stringify(s.albumNames));
+      assert(s.albumNames.indexOf('cap-01.png') === -1, 'oldest dropped');
+      /* 再次访问同一目录不重复、不改变计数 */
+      await pot().openFolder(cfg.cap.dir);
+      await waitImage();
+      await sleep(140);
+      s = await snap();
+      assert(s.albumCount === 8 && s.albumBadge === '8', 'reopen keeps cap ' + s.albumCount);
+      const input = document.getElementById('tree-search');
+      input.value = 'cap-12'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(220);
+      const p = pot().albumProbe();
+      assert(p.viewNames.length === 1 && p.viewNames[0] === 'cap-12.png', 'search on capped album ' + JSON.stringify(p.viewNames));
+      input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(220);
+      pot().setAlbumCap(5000);
+      pot().setSideTab('tree');
+      await sleep(160);
+      await pot().resetTreeRoots([cfg.sampleDir]);
+      await waitImage();
+      await sleep(120);
+      return { capped: 8 };
+    });
+
     await step('robustness', async () => {
       await pot().openFolder(corruptDir);
       const img = await waitImage().catch(() => ({ ok: false }));
@@ -1783,6 +1865,77 @@
       const left = await window.potApi.clearMediaCache();
       assert(left === 0, 'isolated media cache cleared, second clear returns ' + left);
       return { cleared: Number(m[1]), left: left };
+    });
+
+    await step('whitelist_denied', async () => {
+      /* 未登记路径（从未出现在任何列目录/解析结果）必须 403 forbidden path */
+      assert(cfg.stray && cfg.stray.file, 'stray fixture exists');
+      const url = window.__pot.videoApi.fileUrl(cfg.stray.file, 1);
+      const res = await fetch(url);
+      assert(res.status === 403, 'unregistered path must be 403, got ' + res.status);
+      const body = await res.text();
+      assert(body.indexOf('forbidden path') !== -1, 'forbidden path body: ' + body.slice(0, 100));
+      return { stray403: true };
+    });
+
+    await step('imgserver_stream', async () => {
+      /* 大图（8000x6000，经 /img 64KB 分块流式）正常加载，且随后网格缩略图/切图仍正常 */
+      if (!cfg.hugeDir) return { skipped: true };
+      await pot().openFolder(cfg.hugeDir);
+      await waitImage();
+      await sleep(160);
+      let s = await snap();
+      const idx = s.items.indexOf('huge-8000x6000.png');
+      assert(idx >= 0, 'huge fixture present ' + JSON.stringify(s.items));
+      pot().loadImage(idx);
+      const img = await waitImage(20000);
+      await sleep(220);
+      s = await snap();
+      assert(img.ok && s.naturalW === 8000 && s.naturalH === 6000 && (s.imageState === 'ready' || s.imageState === 'loading'), 'huge image streamed ok ' + JSON.stringify({ ok: img.ok, w: s.naturalW, h: s.naturalH, st: s.imageState }));
+      await pot().resetTreeRoots([cfg.sampleDir]);
+      await waitImage();
+      await sleep(140);
+      pot().setSideTab('tree');
+      await sleep(140);
+      return { huge: '8000x6000' };
+    });
+
+    await step('cache_integrity', async () => {
+      if (!cfg.hasVideos || !cfg.videoFiles || !cfg.videoFiles.mkvRemux) return { skipped: true };
+      const path = cfg.videoFiles.mkvRemux;
+      await window.potApi.clearMediaCache();
+      const probe = await window.potApi.videoProbe(path);
+      assert(probe && probe.ok, 'probe for cache integrity ' + JSON.stringify(probe));
+      const waitJobDone = async (id) => {
+        for (let i = 0; i < 500; i++) {
+          const st = await window.potApi.videoJob(id);
+          if (st && st.ok && st.state !== 'running') return st;
+          await sleep(50);
+        }
+        throw new Error('job timeout ' + id);
+      };
+      const prep1 = await window.potApi.videoPrepare(path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
+      assert(prep1 && prep1.ok && prep1.cached === false, 'first prepare not cached ' + JSON.stringify(prep1));
+      const j1 = await waitJobDone(prep1.jobId);
+      assert(j1.state === 'done', 'first job done ' + JSON.stringify(j1));
+      const outPath = prep1.outPath;
+      const sidecar = outPath.replace(/\.[^./\\]+$/, '.done');
+      assert(sidecar !== outPath, 'sidecar path derived ' + sidecar);
+      assert(await api.exists(outPath), 'cache file exists');
+      assert(await api.exists(sidecar), 'sidecar written');
+      const prep2 = await window.potApi.videoPrepare(path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
+      assert(prep2 && prep2.ok && prep2.cached === true, 'valid cache hits ' + JSON.stringify(prep2));
+      /* 删除 sidecar 模拟崩溃/断电留下的半截缓存：不得误命中，必须重做 */
+      await api.removeTree(sidecar);
+      assert(!(await api.exists(sidecar)), 'sidecar removed');
+      const prep3 = await window.potApi.videoPrepare(path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
+      assert(prep3 && prep3.ok && prep3.cached === false && prep3.jobId > 0, 'orphan cache must NOT hit, redo required ' + JSON.stringify(prep3));
+      const j3 = await waitJobDone(prep3.jobId);
+      assert(j3.state === 'done', 'redo job done ' + JSON.stringify(j3));
+      assert(await api.exists(sidecar), 'sidecar rewritten after redo');
+      const prep4 = await window.potApi.videoPrepare(path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
+      assert(prep4 && prep4.ok && prep4.cached === true, 'cache valid again ' + JSON.stringify(prep4));
+      return { outPath: outPath, sidecar: sidecar, probeMode: probe.mode };
     });
 
     await step('tb_info_status', async () => {
@@ -2226,6 +2379,37 @@
       await sleep(120);
       assert(window.__pot.ctxVisible() === false, 'ctx closed by Esc');
       return { items: items, revealPath: path0 };
+    });
+
+    await step('unhandled_error_recovery', async () => {
+      await pot().openFolder(sampleDir);
+      await waitImage();
+      await sleep(140);
+      const before = (await snap()).errorCount || 0;
+      const orig = console.error;
+      const caught = [];
+      console.error = function () { caught.push(Array.prototype.slice.call(arguments).map(String).join(' ')); };
+      try {
+        setTimeout(() => { throw new Error('pvlook-selftest-uncaught'); }, 0);
+        Promise.reject(new Error('pvlook-selftest-rejection'));
+        await sleep(300);
+      } finally {
+        console.error = orig;
+      }
+      let s = await snap();
+      assert(s.errorCount >= before + 2, 'global handlers counted errors ' + s.errorCount + ' before ' + before);
+      assert(caught.some((x) => x.indexOf('pvlook-selftest-uncaught') !== -1), 'window error logged ' + JSON.stringify(caught));
+      assert(caught.some((x) => x.indexOf('pvlook-selftest-rejection') !== -1), 'unhandledrejection logged ' + JSON.stringify(caught));
+      /* UI 仍可正常切图 */
+      pot().loadImage(1);
+      await waitImage();
+      await sleep(160);
+      s = await snap();
+      assert(s.index === 1 && (s.imageState === 'ready' || s.imageState === 'loading'), 'UI usable after unhandled errors ' + JSON.stringify({ i: s.index, st: s.imageState }));
+      pot().loadImage(0);
+      await waitImage();
+      await sleep(120);
+      return { errorCount: s.errorCount };
     });
 
     await step('settings_persistence', async () => {

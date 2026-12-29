@@ -86,7 +86,7 @@ fn argv_paths() -> Vec<String> {
 #[tauri::command]
 fn app_init(state: State<AppState>) -> Value {
     debug_log_line(&format!("app_init called +{}ms", state.start.elapsed().as_millis()));
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "initElapsedMs": state.start.elapsed().as_millis() as u64,
@@ -138,7 +138,11 @@ fn renderer_ready(app: AppHandle, state: State<AppState>) {
 #[tauri::command]
 fn list_folder(state: State<AppState>, path: String) -> Value {
     match fs_ops::list_folder(&state.cache, &path) {
-        Ok(d) => serde_json::to_value(d).unwrap_or(json!({ "error": "序列化失败" })),
+        Ok(d) => {
+            /* 登记本会话可由本地服务访问的媒体路径（白名单） */
+            imgserver::allow_paths(d.items.iter().map(|it| it.path.as_str()));
+            serde_json::to_value(d).unwrap_or(json!({ "error": "序列化失败" }))
+        }
         Err((msg, code)) => json!({ "error": format!("无法读取文件夹：{}", msg), "code": code, "folder": path }),
     }
 }
@@ -162,12 +166,15 @@ fn resolve_path(path: String) -> Value {
     let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     if natural::is_image_file(&name) {
         let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        imgserver::allow_path(&path);
         json!({ "kind": "image", "folder": parent, "file": path })
     } else if natural::is_video_file(&name) {
         let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        imgserver::allow_path(&path);
         json!({ "kind": "video", "folder": parent, "file": path })
     } else if natural::is_audio_file(&name) {
         let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        imgserver::allow_path(&path);
         json!({ "kind": "audio", "folder": parent, "file": path })
     } else {
         json!({ "kind": "unsupported" })
@@ -185,6 +192,11 @@ fn probe_image(path: String) -> Value {
 #[tauri::command]
 fn rename_image(state: State<AppState>, path: String, newName: String) -> Value {
     let r = fs_ops::rename_image(&state.cache, &path, &newName);
+    if r.ok {
+        if let Some(it) = r.item.as_ref() {
+            imgserver::allow_path(&it.path);
+        }
+    }
     serde_json::to_value(r).unwrap_or(json!({ "ok": false, "error": "内部错误" }))
 }
 
@@ -212,7 +224,7 @@ fn pick_folder(defaultPath: Option<String>) -> Option<String> {
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<AppState>, patch: Value) -> Value {
     let merged = {
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         settings::merge_patch(&mut s, &patch);
         s.clone()
     };
@@ -237,7 +249,7 @@ fn save_window_state(app: AppHandle, state: State<AppState>) {
         let (ww, hh) = size.map(|s| (s.width, s.height)).unwrap_or((1280, 820));
         let (lx, ly) = (x as f64 / scale, y as f64 / scale);
         let (lw, lh) = (ww as f64 / scale, hh as f64 / scale);
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         settings::set_window(
             &mut s,
             lx.round() as i64,
@@ -257,8 +269,8 @@ fn set_always_on_top(app: AppHandle, state: State<AppState>, flag: bool) -> bool
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.set_always_on_top(flag);
     }
-    *state.always_on_top.lock().unwrap() = flag;
-    let mut s = state.settings.lock().unwrap();
+    *state.always_on_top.lock().unwrap_or_else(|e| e.into_inner()) = flag;
+    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
     s["alwaysOnTop"] = json!(flag);
     let snapshot = s.clone();
     drop(s);
@@ -583,12 +595,22 @@ fn video_probe(path: String) -> Value {
 
 #[tauri::command]
 fn video_prepare(path: String, mode: String, video_codec: String, audio_codec: Option<String>, duration_ms: u64, start_seconds: Option<f64>) -> Value {
-    video::prepare(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms, start_seconds.unwrap_or(0.0))
+    imgserver::allow_path(&path);
+    let r = video::prepare(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms, start_seconds.unwrap_or(0.0));
+    if let Some(out) = r.get("outPath").and_then(|v| v.as_str()) {
+        imgserver::allow_path(out);
+    }
+    r
 }
 
 #[tauri::command]
 fn video_prepare_seek(path: String, mode: String, video_codec: String, audio_codec: Option<String>, duration_ms: u64, start_ms: u64) -> Value {
-    video::prepare_seek(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms, start_ms)
+    imgserver::allow_path(&path);
+    let r = video::prepare_seek(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms, start_ms);
+    if let Some(out) = r.get("outPath").and_then(|v| v.as_str()) {
+        imgserver::allow_path(out);
+    }
+    r
 }
 
 #[tauri::command]
@@ -769,9 +791,17 @@ pub fn run() {
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_millis(1000));
         video::cleanup_seek_temps();
+        video::cleanup_orphan_cache();
         video::maybe_prune_media_cache(false);
     });
-    let server = imgserver::start().expect("无法启动本地图片服务");
+    let server = match imgserver::start() {
+        Ok(s) => s,
+        Err(e) => {
+            debug_log_line(&format!("imgserver start failed: {}", e));
+            eprintln!("PV LOOK 无法启动本地媒体服务：{}", e);
+            return;
+        }
+    };
     let loaded = settings::load();
     let hide_window = env_flag("POT_HIDE_WINDOW");
     let smoke_ms = std::env::var("POT_SMOKE_EXIT_MS")
@@ -802,6 +832,7 @@ pub fn run() {
         ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
 
+    imgserver::allow_paths(state.argv_paths.iter().map(|s| s.as_str()));
     let win_x = loaded.get("window").and_then(|w| w.get("x")).and_then(|v| v.as_i64());
     let win_y = loaded.get("window").and_then(|w| w.get("y")).and_then(|v| v.as_i64());
     let win_w = loaded.get("window").and_then(|w| w.get("width")).and_then(|v| v.as_f64());
@@ -835,7 +866,7 @@ pub fn run() {
                 }
                 if on_top {
                     let _ = w.set_always_on_top(true);
-                    *app.state::<AppState>().always_on_top.lock().unwrap() = true;
+                    *app.state::<AppState>().always_on_top.lock().unwrap_or_else(|e| e.into_inner()) = true;
                 }
                 let _ = w.set_title("PV LOOK");
                 fix_top_edge_gap(app.handle());
@@ -903,13 +934,13 @@ pub fn run() {
                         fix_top_edge_gap(app);
                     }
                     if let tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed = event {
-                        let snapshot = app.state::<AppState>().settings.lock().unwrap().clone();
+                        let snapshot = app.state::<AppState>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
                         let _ = settings::write(&snapshot);
                     }
                 }
             }
             if let tauri::RunEvent::ExitRequested { .. } = event {
-                let snapshot = app.state::<AppState>().settings.lock().unwrap().clone();
+                let snapshot = app.state::<AppState>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let _ = settings::write(&snapshot);
             }
         });
@@ -981,4 +1012,52 @@ mod tests {
         // 过度拖出屏幕（超出 2 倍边框）→ 尊重用户位置
         assert_eq!(snap_top_y(0, -40, 8), None);
     }
+
+    #[test]
+    fn malformed_image_headers_do_not_panic() {
+        let mut cases: Vec<Vec<u8>> = Vec::new();
+        for len in 0..64usize {
+            cases.push(vec![0xFFu8; len]);
+            cases.push(vec![0x89u8; len]);
+            cases.push((0..len).map(|i| (i * 37) as u8).collect());
+        }
+        for c in &cases {
+            let _ = crate::image_meta::size_from_bytes(c);
+        }
+        // 截断的 JPEG SOF / WebP / PNG 头
+        let _ = crate::image_meta::size_from_bytes(&[0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x02]);
+        let _ = crate::image_meta::size_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x00]);
+        let _ = crate::image_meta::size_from_bytes(b"RIFF\0\0\0\0WEBPVP8X");
+    }
+
+    #[test]
+    fn malformed_audio_headers_do_not_panic() {
+        for len in 0..96usize {
+            let mut b = vec![0u8; len];
+            if len >= 3 {
+                b[0] = b'I'; b[1] = b'D'; b[2] = b'3';
+            }
+            if len >= 4 { b[3] = (len % 6) as u8; }
+            if len >= 10 { b[9] = 0xFF; }
+            let _ = crate::audio_meta::parse_id3v2(&b);
+            let _ = crate::audio_meta::parse_mpeg_frame_header(&b);
+        }
+        let _ = crate::audio_meta::parse_id3v2(&[b'I', b'D', b'3', 4, 0, 0, 0x7F, 0x7F, 0x7F, 0x7F]);
+        let _ = crate::audio_meta::parse_mpeg_frame_header(&[0xFF, 0xFB, 0x90, 0x00]);
+    }
+
+    #[test]
+    fn malformed_mp4_boxes_do_not_panic() {
+        for len in 0..80usize {
+            let mut b = vec![0u8; len];
+            if len >= 8 { b[4..8].copy_from_slice(b"moov"); }
+            let _ = crate::codec_sniff::parse_moov_tracks(&b);
+            if len >= 8 { b[4..8].copy_from_slice(b"trak"); }
+            let _ = crate::codec_sniff::parse_moov_tracks(&b);
+        }
+        // 嵌套 box 尺寸异常（超大/为 0/为 1）
+        let bad = vec![0u8, 0, 0, 0, b'm', b'o', b'o', b'v', 0xFF, 0xFF, 0xFF, 0xFF, b't', b'r', b'a', b'k'];
+        let _ = crate::codec_sniff::parse_moov_tracks(&bad);
+    }
+
 }

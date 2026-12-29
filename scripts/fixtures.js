@@ -161,6 +161,19 @@ function prepare(root, opts) {
   for (let i = 1; i <= 60; i++) w(stickyB, 'b-' + String(i).padStart(3, '0') + '.png', sTiny);
   for (let i = 1; i <= 3; i++) w(stickyC, 'c-' + String(i).padStart(2, '0') + '.png', sTiny);
   for (let i = 1; i <= 30; i++) w(stickyOther, 'z-' + String(i).padStart(2, '0') + '.png', sTiny);
+  /* 默认专辑上限测试（v2.7.0）：独立的 12 张小图目录，避免与既有目录路径重复 */
+  const capDir = path.join(root, 'cap');
+  const capExpected = [];
+  for (let i = 1; i <= 12; i++) {
+    const name = 'cap-' + String(i).padStart(2, '0') + '.png';
+    w(capDir, name, encodePNG(64, 48, gradientRow(64, 48, 0.1 + i * 0.03)));
+    capExpected.push(name);
+  }
+
+  /* 白名单测试：从未在会话中列出的图片路径（/img 应返回 403） */
+  const strayDir = path.join(root, 'stray');
+  const strayFile = w(strayDir, 'secret.png', encodePNG(64, 48, gradientRow(64, 48, 0.33)));
+
   /* 默认专辑失效条目测试数据（v2.6.0）：两个小图，其中一个会被 e2e 删除 */
   const missingDir = path.join(root, 'missing');
   const missingM1 = w(missingDir, 'm1.png', encodePNG(64, 48, gradientRow(64, 48, 0.25)));
@@ -186,6 +199,8 @@ function prepare(root, opts) {
     tree: { rootA, sub1, sub2, a1: path.join(sub1, 'a1.png'), b1File: path.join(sub2, 'b1.png'), pic1 },
     sticky,
     missing,
+    stray: { dir: strayDir, file: strayFile },
+    cap: { dir: capDir, expected: capExpected },
     longList,
     settingsFile: '%APPDATA%\\PVLOOK\\settings.json',
   };

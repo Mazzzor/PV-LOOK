@@ -58,6 +58,212 @@ pub fn media_cache_limit_bytes() -> u64 {
     cache_limit_mb_from_value(env.as_deref()) * 1024 * 1024
 }
 
+/// 读取毫秒超时环境变量并夹到 [min, max]
+fn env_timeout_ms(name: &str, default_ms: u64, min_ms: u64, max_ms: u64) -> u64 {
+    match std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(n) => n.clamp(min_ms, max_ms),
+        None => default_ms,
+    }
+}
+
+fn probe_timeout() -> std::time::Duration {
+    std::time::Duration::from_millis(env_timeout_ms("POT_PROBE_TIMEOUT_MS", 15_000, 1_000, 120_000))
+}
+
+fn extract_timeout() -> std::time::Duration {
+    let d = std::env::var("POT_PROBE_TIMEOUT_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|n| n.clamp(1_000, 120_000) * 2).unwrap_or(30_000);
+    std::time::Duration::from_millis(d.clamp(1_000, 120_000))
+}
+
+fn job_total_timeout(duration_ms: u64) -> std::time::Duration {
+    if let Some(n) = std::env::var("POT_JOB_TIMEOUT_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+        if n >= 1_000 {
+            return std::time::Duration::from_millis(n.min(86_400_000));
+        }
+    }
+    let scaled = duration_ms.saturating_mul(30);
+    std::time::Duration::from_millis(scaled.max(15 * 60 * 1000))
+}
+
+/// 带超时运行外部命令，并发读取 stdout/stderr，超时 kill 子进程；错误消息为人类可读文本
+fn run_capture_timeout(mut cmd: Command, timeout: std::time::Duration, timeout_msg: &str, spawn_label: &str) -> Result<std::process::Output, String> {
+    cmd.stdin(Stdio::null());
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("无法启动{}：{}", spawn_label, e))?;
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let out_thread = std::thread::spawn(move || {
+        let mut v: Vec<u8> = Vec::new();
+        if let Some(ref mut r) = out_pipe {
+            let _ = r.read_to_end(&mut v);
+        }
+        v
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut v: Vec<u8> = Vec::new();
+        if let Some(ref mut r) = err_pipe {
+            let _ = r.read_to_end(&mut v);
+        }
+        v
+    });
+    let start = std::time::Instant::now();
+    let mut killed = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    killed = true;
+                    break std::process::ExitStatus::default();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                killed = true;
+                break std::process::ExitStatus::default();
+            }
+        }
+    };
+    let stdout = out_thread.join().unwrap_or_default();
+    let stderr = err_thread.join().unwrap_or_default();
+    if killed {
+        return Err(timeout_msg.to_string());
+    }
+    Ok(std::process::Output { status, stdout, stderr })
+}
+
+/// 缓存 sidecar 路径：<out_path 去扩展名>.done（同一 key 唯一）
+fn sidecar_path(out_path: &Path) -> PathBuf {
+    out_path.with_extension("done")
+}
+
+/// 成功完成任务后写 sidecar（含 mode、最终大小、完成时间）；写入失败忽略（下次不会被误判为完整缓存）
+fn write_cache_sidecar(out_path: &Path, mode: &str) -> std::io::Result<()> {
+    let md = std::fs::metadata(out_path)?;
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let txt = format!("mode={}\nsize={}\ntime={}\n", mode, md.len(), ts);
+    let sc = sidecar_path(out_path);
+    let tmp = sc.with_extension("done.tmp");
+    std::fs::write(&tmp, txt.as_bytes())?;
+    let _ = std::fs::remove_file(&sc);
+    std::fs::rename(&tmp, &sc)
+}
+
+/// 缓存是否完整：sidecar 存在、解析出 size 且与实际文件大小一致（>0）；expect_mode 给定时 mode 也须一致
+pub fn cache_is_complete(out_path: &Path, expect_mode: Option<&str>) -> bool {
+    let sc = sidecar_path(out_path);
+    let txt = match std::fs::read_to_string(&sc) {
+        Ok(t) => t,
+        Err(_) => return false,
+    };
+    let mut size: Option<u64> = None;
+    let mut mode: Option<String> = None;
+    for line in txt.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            let k = k.trim();
+            if k == "size" {
+                size = v.trim().parse::<u64>().ok();
+            } else if k == "mode" {
+                mode = Some(v.trim().to_string());
+            }
+        }
+    }
+    let actual = match std::fs::metadata(out_path) {
+        Ok(m) if m.is_file() => m.len(),
+        _ => return false,
+    };
+    if actual == 0 || size != Some(actual) {
+        return false;
+    }
+    if let Some(want) = expect_mode {
+        if mode.as_deref() != Some(want) {
+            return false;
+        }
+    }
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheHit {
+    Missing,
+    Valid,
+    Incomplete,
+}
+
+/// 命中判定：文件与 sidecar 都不存在 → Missing；sidecar 完整且 size 一致 → Valid；否则 Incomplete（需删除重做）
+pub fn cache_hit_state(out_path: &Path, mode: &str) -> CacheHit {
+    let has_file = out_path.exists();
+    let has_sidecar = sidecar_path(out_path).exists();
+    if !has_file && !has_sidecar {
+        return CacheHit::Missing;
+    }
+    if cache_is_complete(out_path, Some(mode)) {
+        CacheHit::Valid
+    } else {
+        CacheHit::Incomplete
+    }
+}
+
+/// 清理无 sidecar 的孤儿缓存文件（以及没有对应媒体文件的孤立 .done）；跳过 seek-*、*.part*、streaming/running keep
+pub fn cleanup_orphan_cache_dir(dir: &Path, keep: &HashSet<String>) -> usize {
+    let mut removed = 0usize;
+    let rd = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return 0,
+    };
+    let mut media_stems: HashSet<String> = HashSet::new();
+    for ent in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = ent.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".done") && !name.contains(".part") && !name.starts_with("seek-") && ent.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            if let Some(stem) = ent.path().file_stem() {
+                media_stems.insert(stem.to_string_lossy().to_string());
+            }
+        }
+    }
+    for ent in rd.flatten() {
+        let ft = match ent.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let p = ent.path();
+        let name = ent.file_name().to_string_lossy().to_string();
+        if name.starts_with("seek-") || name.contains(".part") || name.ends_with(".tmp") {
+            continue;
+        }
+        let key = stream_key(&p.to_string_lossy());
+        if keep.contains(&key) || is_streaming_path(&p.to_string_lossy()) {
+            continue;
+        }
+        if name.ends_with(".done") {
+            let stem = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            if !media_stems.contains(&stem) {
+                if std::fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+            continue;
+        }
+        if !cache_is_complete(&p, None) {
+            if std::fs::remove_file(&p).is_ok() {
+                removed += 1;
+            }
+            let sc = sidecar_path(&p);
+            if sc.exists() && std::fs::remove_file(&sc).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 fn no_window(cmd: &mut Command) {
     #[cfg(windows)]
     {
@@ -404,13 +610,12 @@ pub fn decide_mode2(ext: &str, media: &str, video_codec: &str, audio_codec: &str
     "transcode"
 }
 
-fn run_ffmpeg_probe(exe: &Path, path: &str) -> std::io::Result<std::process::Output> {
+fn run_ffmpeg_probe(exe: &Path, path: &str) -> Result<std::process::Output, String> {
     let mut cmd = Command::new(exe);
     cmd.args(["-hide_banner", "-nostdin", "-i"]);
     cmd.arg(path);
-    cmd.stdin(Stdio::null());
     no_window(&mut cmd);
-    cmd.output()
+    run_capture_timeout(cmd, probe_timeout(), "媒体探测超时（文件可能损坏或磁盘无响应）", "内置解码器")
 }
 
 pub fn probe(path: &str) -> ProbeInfo {
@@ -426,7 +631,7 @@ pub fn probe(path: &str) -> ProbeInfo {
         Ok(o) => o,
         Err(e) => {
             let mut info = ProbeInfo::default();
-            info.error = Some(format!("无法运行内置解码器：{}", e));
+            info.error = Some(e);
             return info;
         }
     };
@@ -462,6 +667,8 @@ struct Job {
     out_time_us: AtomicU64,
     /// 转封装失败后自动回退整段转码
     fallback: AtomicBool,
+    /// 看门狗中止原因（超时/无进展），最终写入 error
+    kill_reason: Mutex<Option<String>>,
 }
 
 static JOBS: OnceLock<Mutex<HashMap<u32, Arc<Job>>>> = OnceLock::new();
@@ -501,10 +708,10 @@ fn active_cache_keep_set(include_recent: bool) -> HashSet<String> {
         }
     }
     let job_items: Vec<(PathBuf, bool)> = {
-        let map = jobs().lock().unwrap();
+        let map = jobs().lock().unwrap_or_else(|e| e.into_inner());
         map.values()
             .map(|j| {
-                let running = j.state.lock().unwrap().state == "running";
+                let running = j.state.lock().unwrap_or_else(|e| e.into_inner()).state == "running";
                 (j.out_path.clone(), running || j.streaming.load(Ordering::SeqCst))
             })
             .collect()
@@ -566,7 +773,7 @@ pub fn prune_media_cache(dir: &Path, max_bytes: u64, keep: &HashSet<String>) -> 
         let size = md.len();
         total += size;
         let key = stream_key(&p.to_string_lossy());
-        if name.starts_with("seek-") || name.contains(".part") {
+        if name.starts_with("seek-") || name.contains(".part") || name.ends_with(".done") {
             res.skipped += 1;
             continue;
         }
@@ -589,9 +796,17 @@ pub fn prune_media_cache(dir: &Path, max_bytes: u64, keep: &HashSet<String>) -> 
         }
         match std::fs::remove_file(&path) {
             Ok(()) => {
-                remaining = remaining.saturating_sub(size);
+                let mut freed = size;
+                let sc = sidecar_path(&path);
+                if let Ok(sm) = std::fs::metadata(&sc) {
+                    let ssz = sm.len();
+                    if std::fs::remove_file(&sc).is_ok() {
+                        freed = freed.saturating_add(ssz);
+                    }
+                }
+                remaining = remaining.saturating_sub(freed);
                 res.removed += 1;
-                res.freed_bytes += size;
+                res.freed_bytes += freed;
             }
             Err(_) => {
                 res.skipped += 1;
@@ -607,7 +822,7 @@ pub fn maybe_prune_media_cache(force: bool) -> Option<PruneResult> {
     static LAST_PRUNE: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
     let m = LAST_PRUNE.get_or_init(|| Mutex::new(None));
     {
-        let mut g = m.lock().unwrap();
+        let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
         if !force {
             if let Some(t) = *g {
                 if t.elapsed() < std::time::Duration::from_secs(60) {
@@ -730,17 +945,17 @@ fn encoder_usable(exe: &Path, enc: &str) -> bool {
         "-f", "lavfi", "-i", "color=black:s=256x144:d=0.2",
         "-c:v", enc, "-f", "null", "-",
     ]);
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::null());
     no_window(&mut cmd);
-    matches!(cmd.status(), Ok(s) if s.success())
+    match run_capture_timeout(cmd, std::time::Duration::from_secs(10), "编码器探测超时", "内置解码器") {
+        Ok(o) => o.status.success(),
+        Err(_) => false,
+    }
 }
 
 fn encoder_candidates(exe: &Path) -> Vec<&'static str> {
     static CACHE: OnceLock<Mutex<Option<Vec<&'static str>>>> = OnceLock::new();
     let m = CACHE.get_or_init(|| Mutex::new(None));
-    let mut g = m.lock().unwrap();
+    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(v) = g.as_ref() {
         return v.clone();
     }
@@ -888,15 +1103,16 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         stream_ready: AtomicBool::new(false),
         out_time_us: AtomicU64::new(0),
         fallback: AtomicBool::new(false),
+        kill_reason: Mutex::new(None),
     });
     {
-        let mut map = jobs().lock().unwrap();
+        let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
         map.insert(id, job.clone());
         if map.len() > 64 {
             let entries: Vec<(u32, bool, bool)> = map
                 .values()
                 .map(|j| {
-                    let running = j.state.lock().unwrap().state == "running";
+                    let running = j.state.lock().unwrap_or_else(|e| e.into_inner()).state == "running";
                     (j.id, running, j.streaming.load(Ordering::SeqCst))
                 })
                 .collect();
@@ -910,6 +1126,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
     // 流式任务在返回 jobId 之前就同步登记，保证前端立刻请求流式 URL 时不会误走普通文件分支
     if streaming {
         let _ = std::fs::remove_file(&out_path);
+        let _ = std::fs::remove_file(sidecar_path(&out_path));
         add_streaming(&out_path);
     }
     std::thread::spawn(move || {
@@ -926,7 +1143,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 if streaming {
                     remove_streaming(&out_path);
                 }
-                let mut st = job2.state.lock().unwrap();
+                let mut st = job2.state.lock().unwrap_or_else(|e| e.into_inner());
                 st.state = "error".into();
                 st.error = Some(e);
                 drop(st);
@@ -944,66 +1161,128 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
             let mut child = cmd.spawn().map_err(|e| format!("无法启动解码器：{}", e))?;
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
-            *job.child.lock().unwrap() = Some(child);
+            *job.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
             let err_buf = Arc::new(Mutex::new(String::new()));
             let eb = err_buf.clone();
             let err_thread = std::thread::spawn(move || {
                 if let Some(mut se) = stderr {
                     let mut s = String::new();
                     let _ = se.read_to_string(&mut s);
-                    *eb.lock().unwrap() = s;
+                    *eb.lock().unwrap_or_else(|e| e.into_inner()) = s;
                 }
             });
-            if let Some(so) = stdout {
-                let mut rd = BufReader::new(so);
-                let mut line = String::new();
-                while rd.read_line(&mut line).unwrap_or(0) > 0 {
-                    let l = line.trim();
-                    if let Some(v) = l.strip_prefix("out_time_us=").or_else(|| l.strip_prefix("out_time_ms=")) {
-                        if let Ok(us) = v.parse::<i64>() {
-                            if us >= 0 {
-                                let us = us as u64;
-                                let prev = job.out_time_us.fetch_max(us, Ordering::SeqCst);
-                                let cur = prev.max(us);
-                                if duration_ms > 0 {
-                                    let p = (us as f64 / 1000.0 / duration_ms as f64).clamp(0.0, 1.0);
-                                    let mut st = job.state.lock().unwrap();
-                                    if p > st.progress {
-                                        st.progress = p;
+            let last_activity = Arc::new(Mutex::new(std::time::Instant::now()));
+            let la = last_activity.clone();
+            let job_p = job.clone();
+            let progress_thread = std::thread::spawn(move || {
+                if let Some(so) = stdout {
+                    let mut rd = BufReader::new(so);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).unwrap_or(0) > 0 {
+                        if let Ok(mut g) = la.lock() {
+                            *g = std::time::Instant::now();
+                        }
+                        let l = line.trim();
+                        if let Some(v) = l.strip_prefix("out_time_us=").or_else(|| l.strip_prefix("out_time_ms=")) {
+                            if let Ok(us) = v.parse::<i64>() {
+                                if us >= 0 {
+                                    let us = us as u64;
+                                    let prev = job_p.out_time_us.fetch_max(us, Ordering::SeqCst);
+                                    let cur = prev.max(us);
+                                    if duration_ms > 0 {
+                                        let p = (us as f64 / 1000.0 / duration_ms as f64).clamp(0.0, 1.0);
+                                        let mut st = job_p.state.lock().unwrap_or_else(|e| e.into_inner());
+                                        if p > st.progress {
+                                            st.progress = p;
+                                        }
                                     }
-                                }
-                                // 首片段就绪判定：已产出 ≥0.25 秒内容且文件已超过初始化段大小
-                                if job.streaming.load(Ordering::SeqCst) && !job.stream_ready.load(Ordering::SeqCst) && cur >= 250_000 {
-                                    let sz = std::fs::metadata(&job.out_path).map(|m| m.len()).unwrap_or(0);
-                                    if sz >= 8192 {
-                                        job.stream_ready.store(true, Ordering::SeqCst);
+                                    if job_p.streaming.load(Ordering::SeqCst) && !job_p.stream_ready.load(Ordering::SeqCst) && cur >= 250_000 {
+                                        let sz = std::fs::metadata(&job_p.out_path).map(|m| m.len()).unwrap_or(0);
+                                        if sz >= 8192 {
+                                            job_p.stream_ready.store(true, Ordering::SeqCst);
+                                        }
                                     }
                                 }
                             }
+                        } else if l == "progress=end" {
+                            let mut st = job_p.state.lock().unwrap_or_else(|e| e.into_inner());
+                            st.progress = 1.0;
                         }
-                    } else if l == "progress=end" {
-                        let mut st = job.state.lock().unwrap();
-                        st.progress = 1.0;
+                        line.clear();
                     }
-                    line.clear();
                 }
+            });
+            let total_limit = job_total_timeout(duration_ms);
+            let stall_limit = std::time::Duration::from_secs(180);
+            let started = std::time::Instant::now();
+            let mut kill_reason: Option<String> = None;
+            let mut status: Option<std::process::ExitStatus> = None;
+            loop {
+                let mut guard = job.child.lock().unwrap_or_else(|e| e.into_inner());
+                let waited = match guard.as_mut() {
+                    Some(c) => c.try_wait(),
+                    None => {
+                        kill_reason = Some("cancelled".into());
+                        break;
+                    }
+                };
+                match waited {
+                    Ok(Some(st)) => {
+                        status = Some(st);
+                        break;
+                    }
+                    Ok(None) => {
+                        let stalled = last_activity.lock().map(|g| g.elapsed() >= stall_limit).unwrap_or(false);
+                        if job.cancelled.load(Ordering::SeqCst) {
+                            if let Some(c) = guard.as_mut() {
+                                let _ = c.kill();
+                            }
+                            kill_reason = Some("cancelled".into());
+                        } else if stalled {
+                            if let Some(c) = guard.as_mut() {
+                                let _ = c.kill();
+                            }
+                            let reason = "转码长时间无响应已中止".to_string();
+                            *job.kill_reason.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason.clone());
+                            kill_reason = Some(reason);
+                        } else if started.elapsed() >= total_limit {
+                            if let Some(c) = guard.as_mut() {
+                                let _ = c.kill();
+                            }
+                            let reason = "转码超时已中止".to_string();
+                            *job.kill_reason.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason.clone());
+                            kill_reason = Some(reason);
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(c) = guard.as_mut() {
+                            let _ = c.kill();
+                        }
+                        kill_reason = Some(format!("等待解码器失败：{}", e));
+                    }
+                }
+                if kill_reason.is_some() {
+                    if let Some(c) = guard.as_mut() {
+                        let _ = c.wait();
+                    }
+                    break;
+                }
+                drop(guard);
+                std::thread::sleep(std::time::Duration::from_millis(80));
             }
-            let status = {
-                let mut guard = job.child.lock().unwrap();
-                match guard.as_mut() {
-                    Some(c) => c.wait(),
-                    None => Err(std::io::Error::new(std::io::ErrorKind::Other, "cancelled")),
-                }
-            };
+            let _ = progress_thread.join();
             let _ = err_thread.join();
-            *job.child.lock().unwrap() = None;
+            *job.child.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if let Some(reason) = kill_reason {
+                return Err(reason);
+            }
             match status {
-                Ok(s) if s.success() => Ok(()),
-                Ok(s) => {
-                    let msg = err_buf.lock().unwrap().trim().lines().rev().take(2).collect::<Vec<_>>().join(" | ");
-                    Err(format!("ffmpeg exit {}: {}", s.code().unwrap_or(-1), msg))
+                Some(st) if st.success() => Ok(()),
+                Some(st) => {
+                    let msg = err_buf.lock().map(|g| g.trim().lines().rev().take(2).collect::<Vec<_>>().join(" | ")).unwrap_or_default();
+                    Err(format!("ffmpeg exit {}: {}", st.code().unwrap_or(-1), msg))
                 }
-                Err(e) => Err(format!("等待解码器失败：{}", e)),
+                None => Err("等待解码器失败：无退出状态".into()),
             }
         };
         let lp = crate::fs_ops::long_path(&input);
@@ -1018,15 +1297,21 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
             if let Err(e) = run_one(args, &job2) {
                 /* 转封装失败（TS 时间戳不连续 / 音频无法拷贝 / 起始 PTS 异常等）→ 自动回退整段转码 */
                 last_err = e;
+                let stopped = job2.cancelled.load(Ordering::SeqCst) || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false);
                 let _ = std::fs::remove_file(&part);
                 job2.out_time_us.store(0, Ordering::SeqCst);
                 {
-                    let mut st = job2.state.lock().unwrap();
+                    let mut st = job2.state.lock().unwrap_or_else(|e| e.into_inner());
                     st.progress = 0.0;
                 }
+                if stopped {
+                    if let Some(r) = job2.kill_reason.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                        last_err = r;
+                    }
+                } else {
                 job2.fallback.store(true, Ordering::SeqCst);
                 for enc in encoder_candidates(&exe) {
-                    if job2.cancelled.load(Ordering::SeqCst) {
+                    if job2.cancelled.load(Ordering::SeqCst) || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false) {
                         break;
                     }
                     let args2 = transcode_args_full(enc, &lp, &part, audio_copy, streaming, seek_ms, start_seconds, &audio_codec, input_is_ts);
@@ -1037,17 +1322,18 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                         }
                         Err(e2) => {
                             last_err = format!("[{}] {}", enc, e2);
-                            if enc == "libx264" {
+                            if enc == "libx264" || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false) {
                                 break;
                             }
                         }
                     }
                 }
+                }
             }
         } else {
             let candidates = encoder_candidates(&exe);
             for enc in candidates {
-                if job2.cancelled.load(Ordering::SeqCst) {
+                if job2.cancelled.load(Ordering::SeqCst) || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false) {
                     break;
                 }
                 if streaming {
@@ -1064,7 +1350,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                     }
                     Err(e) => {
                         last_err = format!("[{}] {}", enc, e);
-                        if enc == "libx264" {
+                        if enc == "libx264" || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false) {
                             break;
                         }
                     }
@@ -1076,7 +1362,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
             remove_streaming(&out_path);
         }
         job2.streaming.store(false, Ordering::SeqCst);
-        let mut st = job2.state.lock().unwrap();
+        let mut st = job2.state.lock().unwrap_or_else(|e| e.into_inner());
         if job2.cancelled.load(Ordering::SeqCst) {
             let _ = std::fs::remove_file(&part);
             st.state = "cancelled".into();
@@ -1088,13 +1374,16 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         let ok_file = part.exists() && std::fs::metadata(&part).map(|m| m.len() > 0).unwrap_or(false);
         if last_err.is_empty() && ok_file {
             if streaming {
+                let _ = write_cache_sidecar(&out_path, &mode);
                 st.state = "done".into();
                 st.progress = 1.0;
                 st.error = None;
             } else {
                 let _ = std::fs::remove_file(&out_path);
+                let _ = std::fs::remove_file(sidecar_path(&out_path));
                 match std::fs::rename(&part, &out_path) {
                     Ok(()) => {
+                        let _ = write_cache_sidecar(&out_path, &mode);
                         st.state = "done".into();
                         st.progress = 1.0;
                         st.error = None;
@@ -1106,9 +1395,17 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                 }
             }
         } else {
-            let _ = std::fs::remove_file(&part);
+            if !streaming {
+                let _ = std::fs::remove_file(&part);
+            } else {
+                let _ = std::fs::remove_file(&out_path);
+                let _ = std::fs::remove_file(sidecar_path(&out_path));
+            }
             st.state = "error".into();
-            st.error = Some(if last_err.is_empty() {
+            let kill_msg = job2.kill_reason.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            st.error = Some(if let Some(reason) = kill_msg {
+                reason
+            } else if last_err.is_empty() {
                 if mode == "audio" { "音频转换失败".into() } else { "转码失败".into() }
             } else if mode == "audio" {
                 format!("音频转换失败：{}", last_err)
@@ -1145,10 +1442,19 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, dur
     let key = cache_key(path, mtime_ms, md.len(), &format!("{}-{}", m, out_ext));
     let dir = media_cache_dir();
     let out_path = dir.join(format!("{}.{}", key, out_ext));
-    if let Ok(om) = std::fs::metadata(&out_path) {
-        if om.is_file() && om.len() > 0 && !is_streaming_path(&out_path.to_string_lossy()) {
-            mark_cache_access(&out_path.to_string_lossy());
-            return json!({ "ok": true, "cached": true, "jobId": 0, "mode": m, "outPath": out_path.to_string_lossy(), "state": "done", "streaming": streaming });
+    let out_s = out_path.to_string_lossy().to_string();
+    if !is_streaming_path(&out_s) {
+        match cache_hit_state(&out_path, m) {
+            CacheHit::Valid => {
+                mark_cache_access(&out_s);
+                return json!({ "ok": true, "cached": true, "jobId": 0, "mode": m, "outPath": out_s, "state": "done", "streaming": streaming });
+            }
+            CacheHit::Incomplete => {
+                /* 没有 sidecar 或 size 不符（取消/崩溃/断电留下的半截文件）：删除重做 */
+                let _ = std::fs::remove_file(&out_path);
+                let _ = std::fs::remove_file(sidecar_path(&out_path));
+            }
+            CacheHit::Missing => {}
         }
     }
     let audio_copy = matches!(audio_codec.to_lowercase().as_str(), "aac" | "mp3");
@@ -1204,7 +1510,7 @@ pub fn clear_cache() -> usize {
     n
 }
 
-/// 清理遗留的 seek-* 临时流文件（跳过仍在写入的）
+/// 清理遗留的 seek-* 临时流文件（含其 .done sidecar；跳过仍在写入的）
 pub fn cleanup_seek_temps() {
     let dir = media_cache_dir();
     if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -1220,11 +1526,18 @@ pub fn cleanup_seek_temps() {
     }
 }
 
+/// 清理无 sidecar 的孤儿缓存与孤立 .done（启动后台治理调用；不持锁做磁盘 IO）
+pub fn cleanup_orphan_cache() -> usize {
+    let dir = media_cache_dir();
+    let keep = active_cache_keep_set(false);
+    cleanup_orphan_cache_dir(&dir, &keep)
+}
+
 pub fn job_status(id: u32) -> Value {
-    let map = jobs().lock().unwrap();
+    let map = jobs().lock().unwrap_or_else(|e| e.into_inner());
     match map.get(&id) {
         Some(job) => {
-            let st = job.state.lock().unwrap();
+            let st = job.state.lock().unwrap_or_else(|e| e.into_inner());
             json!({
                 "ok": true,
                 "jobId": id,
@@ -1244,13 +1557,13 @@ pub fn job_status(id: u32) -> Value {
 }
 
 pub fn cancel(id: u32) {
-    let map = jobs().lock().unwrap();
+    let map = jobs().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(job) = map.get(&id) {
         job.cancelled.store(true, Ordering::SeqCst);
-        if let Some(child) = job.child.lock().unwrap().as_mut() {
+        if let Some(child) = job.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             let _ = child.kill();
         }
-        let mut st = job.state.lock().unwrap();
+        let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.state == "running" {
             st.state = "cancelled".into();
         }
@@ -1348,11 +1661,8 @@ pub fn subtitle_extract(path: &str, index: usize) -> Value {
     let lp = crate::fs_ops::long_path(path);
     cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-i"]).arg(&lp);
     cmd.args(["-map", &format!("0:s:{}", index), "-f", "srt", "-"]);
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
     no_window(&mut cmd);
-    match cmd.output() {
+    match run_capture_timeout(cmd, extract_timeout(), "字幕提取超时（文件可能损坏或磁盘无响应）", "内置解码器") {
         Ok(out) => {
             if out.status.success() && !out.stdout.is_empty() {
                 json!({ "ok": true, "format": "srt", "text": decode_text(&out.stdout) })
@@ -1361,7 +1671,7 @@ pub fn subtitle_extract(path: &str, index: usize) -> Value {
                 json!({ "ok": false, "error": format!("无法提取内嵌字幕：{}", err.trim().lines().last().unwrap_or("未知错误")) })
             }
         }
-        Err(e) => json!({ "ok": false, "error": format!("无法运行内置解码器：{}", e) }),
+        Err(e) => json!({ "ok": false, "error": e }),
     }
 }
 
@@ -1682,5 +1992,112 @@ mod tests {
         assert!(plan_job_evictions(&[(1, false, false), (2, true, false)], 1).is_empty());
         assert!(plan_job_evictions(&[(1, true, false), (2, true, false), (3, true, false)], 2).is_empty());
         assert!(plan_job_evictions(&[(1, false, false)], 64).is_empty());
+    }
+
+    static ENV_LOCK_V: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn sidecar_cache_hit_states_and_orphan_cleanup() {
+        let dir = std::env::temp_dir().join(format!("pvlook-sidecar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("abc.mp4");
+        std::fs::write(&p, b"partial").unwrap();
+        /* 无 sidecar：不命中 */
+        assert_eq!(cache_hit_state(&p, "remux"), CacheHit::Incomplete);
+        assert!(!cache_is_complete(&p, None));
+        /* 正确 sidecar：命中 */
+        write_cache_sidecar(&p, "transcode").unwrap();
+        assert!(sidecar_path(&p).exists());
+        assert_eq!(cache_hit_state(&p, "transcode"), CacheHit::Valid);
+        assert!(cache_is_complete(&p, None));
+        /* mode 不符：不命中 */
+        assert!(!cache_is_complete(&p, Some("remux")));
+        assert_eq!(cache_hit_state(&p, "remux"), CacheHit::Incomplete);
+        /* size 不符：不命中 */
+        std::fs::write(&p, b"partial-changed-size").unwrap();
+        assert_eq!(cache_hit_state(&p, "transcode"), CacheHit::Incomplete);
+        write_cache_sidecar(&p, "transcode").unwrap();
+        assert_eq!(cache_hit_state(&p, "transcode"), CacheHit::Valid);
+        /* 文件不存在：Missing */
+        assert_eq!(cache_hit_state(&dir.join("none.mp4"), "remux"), CacheHit::Missing);
+
+        /* 孤儿清理：无 sidecar 媒体、孤立 .done 删除；有效缓存、keep、seek-.part 保留 */
+        let orphan = dir.join("orphan.mp4");
+        std::fs::write(&orphan, b"x").unwrap();
+        let keep_file = dir.join("keep.mp4");
+        std::fs::write(&keep_file, b"x").unwrap();
+        let stray_done = dir.join("stray.done");
+        std::fs::write(&stray_done, b"size=1").unwrap();
+        let seek = dir.join("seek-1-1.mp4");
+        std::fs::write(&seek, b"x").unwrap();
+        let part = dir.join("x.part.mp4");
+        std::fs::write(&part, b"x").unwrap();
+        let mut keep = HashSet::new();
+        keep.insert(stream_key(&keep_file.to_string_lossy()));
+        let removed = cleanup_orphan_cache_dir(&dir, &keep);
+        assert!(removed >= 2, "expected orphan + stray.done removed, got {}", removed);
+        assert!(!orphan.exists());
+        assert!(!stray_done.exists());
+        assert!(keep_file.exists(), "keep set protected");
+        assert!(seek.exists() && part.exists(), "seek/part skipped");
+        assert!(p.exists() && sidecar_path(&p).exists(), "valid cache kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_removes_sidecar_with_media_and_counts_size() {
+        let dir = std::env::temp_dir().join(format!("pvlook-prune-sidecar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.mp4");
+        std::fs::write(&a, vec![0u8; 100]).unwrap();
+        write_cache_sidecar(&a, "remux").unwrap();
+        let sc_size = std::fs::metadata(sidecar_path(&a)).unwrap().len();
+        #[cfg(windows)]
+        set_file_mtime(&a, 7200);
+        #[cfg(windows)]
+        set_file_mtime(&sidecar_path(&a), 7200);
+        let r = prune_media_cache(&dir, 50, &HashSet::new());
+        assert!(!a.exists(), "media removed");
+        assert!(!sidecar_path(&a).exists(), "sidecar removed together with media");
+        assert_eq!(r.removed, 1, "{:?}", r);
+        assert_eq!(r.freed_bytes, 100 + sc_size, "{:?}", r);
+        assert_eq!(r.remaining_bytes, 0, "{:?}", r);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn timeout_runner_and_job_timeout_clamps() {
+        /* 通用超时：cmd /C ping 挂起 150ms 后被 kill（不依赖 ffmpeg） */
+        #[cfg(windows)]
+        {
+            let mut cmd = Command::new("ping.exe");
+            cmd.args(["-n", "30", "127.0.0.1"]);
+            no_window(&mut cmd);
+            let t0 = std::time::Instant::now();
+            let r = run_capture_timeout(cmd, std::time::Duration::from_millis(150), "测试超时已中止", "测试程序");
+            assert!(r.is_err(), "hanging command should time out");
+            let msg = r.err().unwrap();
+            assert!(msg.contains("测试超时已中止"), "{}", msg);
+            assert!(t0.elapsed() < std::time::Duration::from_secs(5), "must return promptly after kill");
+        }
+        let _g = ENV_LOCK_V.lock().unwrap_or_else(|e| e.into_inner());
+        let saved_probe = std::env::var("POT_PROBE_TIMEOUT_MS").ok();
+        let saved_job = std::env::var("POT_JOB_TIMEOUT_MS").ok();
+        std::env::set_var("POT_PROBE_TIMEOUT_MS", "100");
+        assert_eq!(probe_timeout().as_millis(), 1000, "probe timeout clamps min 1000ms");
+        std::env::set_var("POT_PROBE_TIMEOUT_MS", "9999999");
+        assert_eq!(probe_timeout().as_millis(), 120000, "probe timeout clamps max 120000ms");
+        std::env::remove_var("POT_PROBE_TIMEOUT_MS");
+        assert_eq!(probe_timeout().as_millis(), 15000, "probe timeout default 15s");
+        assert_eq!(extract_timeout().as_millis(), 30000, "extract timeout default 30s");
+        assert_eq!(job_total_timeout(0).as_millis(), 15 * 60 * 1000, "job timeout min 15min");
+        assert_eq!(job_total_timeout(600_000).as_millis(), (600_000u128) * 30, "slow job scaled duration*30");
+        std::env::set_var("POT_JOB_TIMEOUT_MS", "5000");
+        assert_eq!(job_total_timeout(0).as_millis(), 5000, "POT_JOB_TIMEOUT_MS override");
+        std::env::remove_var("POT_JOB_TIMEOUT_MS");
+        if let Some(v) = saved_probe { std::env::set_var("POT_PROBE_TIMEOUT_MS", v); }
+        if let Some(v) = saved_job { std::env::set_var("POT_JOB_TIMEOUT_MS", v); }
     }
 }

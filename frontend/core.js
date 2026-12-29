@@ -381,6 +381,14 @@
     return (Array.isArray(list) ? list : []).filter(function (it) { return !it || albumKey(it.path) !== k; });
   }
 
+  /* 专辑上限：超出丢弃最旧（队首）条目，返回保留尾部的新数组与丢弃数量 */
+  function albumTrim(list, max) {
+    const arr = Array.isArray(list) ? list : [];
+    const m = max > 0 ? Math.floor(max) : 0;
+    if (arr.length <= m) return { list: arr.slice(), dropped: 0 };
+    return { list: arr.slice(arr.length - m), dropped: arr.length - m };
+  }
+
   /* 重命名后按旧路径同步更新专辑条目（保留原 folder 等字段，应用新条目字段） */
   function albumUpdatePath(list, oldPath, newItem) {
     const k = albumKey(oldPath);
@@ -606,5 +614,6 @@
     albumSort: albumSort,
     albumRemove: albumRemove,
     albumUpdatePath: albumUpdatePath,
+    albumTrim: albumTrim,
   };
 });

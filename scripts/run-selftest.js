@@ -22,7 +22,7 @@ const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'pot-tauri-st-'));
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 const t0 = Date.now();
 
-function runPhase(phase, extraCfg, waitMs) {
+function runPhase(phase, extraCfg, waitMs, extraEnv) {
   return new Promise((resolve) => {
     const outFile = path.join(userData, 'report-' + phase + '.json');
     try { fs.unlinkSync(outFile); } catch (e) { /* ignore */ }
@@ -32,7 +32,7 @@ function runPhase(phase, extraCfg, waitMs) {
       POT_MEDIA_CACHE_DIR: path.join(userData, 'media-cache'),
       POT_SELFTEST_OUT: outFile,
       POT_SELFTEST_CONFIG: JSON.stringify(Object.assign({}, cfg, extraCfg || {})),
-    });
+    }, extraEnv || {});
     const child = cp.spawn(exe, [], { env, stdio: 'ignore', windowsHide: true });
     let exited = false;
     let settled = false;
@@ -76,16 +76,22 @@ function cleanup() {
     cleanup();
     process.exit(2);
   }
-  /* 重启校验：同一 userData 再启动一次，验证默认专辑纯内存（重启清空）且启动恢复不写入专辑 */
-  if (report.ok) {
-    const restart = await runPhase('restart', { restartCheckOnly: true }, 60000);
-    if (restart.report && Array.isArray(restart.report.results)) {
-      for (const r of restart.report.results) report.results.push(r);
-      if (Array.isArray(restart.report.consoleErrors) && restart.report.consoleErrors.length) {
-        report.consoleErrors = (report.consoleErrors || []).concat(restart.report.consoleErrors);
+  const mergePhase = (phase, extraCfg, waitMs, extraEnv, stepName) => runPhase(phase, extraCfg, waitMs, extraEnv).then((res) => {
+    if (res.report && Array.isArray(res.report.results)) {
+      for (const r of res.report.results) report.results.push(r);
+      if (Array.isArray(res.report.consoleErrors) && res.report.consoleErrors.length) {
+        report.consoleErrors = (report.consoleErrors || []).concat(res.report.consoleErrors);
       }
     } else {
-      report.results.push({ name: 'album_restart_clear', pass: false, ms: 0, error: 'restart phase produced no report' });
+      report.results.push({ name: stepName, pass: false, ms: 0, error: phase + ' phase produced no report' });
+    }
+  });
+  /* 重启校验：同一 userData 再启动一次，验证默认专辑纯内存（重启清空）且启动恢复不写入专辑 */
+  if (report.ok) {
+    await mergePhase('restart', { restartCheckOnly: true }, 60000, null, 'album_restart_clear');
+    /* 大目录截断：独立进程用低上限 POT_FOLDER_ITEM_LIMIT=20 验证 truncated 标记与 toast */
+    if (cfg.longList) {
+      await mergePhase('truncation', { truncationCheckOnly: true }, 60000, { POT_FOLDER_ITEM_LIMIT: '20' }, 'huge_folder_truncated');
     }
     report.total = report.results.length;
     report.passed = report.results.filter((r) => r.pass).length;
