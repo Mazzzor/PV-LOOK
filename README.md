@@ -1,6 +1,6 @@
-# PV LOOK v2.12.3 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v2.12.3 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
-深色主题、PotPlayer 风格布局（顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条）的本地图片、视频与音频查看器。
+深色主题的本地图片、视频、音频三合一查看器：顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 ffmpeg 9.0.2 静态解码器（zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。

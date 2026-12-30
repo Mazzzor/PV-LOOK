@@ -1,7 +1,7 @@
 [package]
 name = "pv-look"
 version = "2.12.3"
-description = "PV LOOK —— 仿 PotPlayer 布局的 Windows 图片/视频/音频查看器（Tauri 2，内置解码器）"
+description = "PV LOOK —— 图片视频音频三合一查看器（Tauri 2，内置解码器）"
 authors = ["Mazzzor"]
 license = "MIT"
 edition = "2021"
