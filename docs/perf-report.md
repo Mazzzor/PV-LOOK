@@ -1,4 +1,6 @@
-# 性能与体积报告（v2.9.0：转码路径硬件解码）
+# 性能与体积报告（v2.10.0：默认专辑与目录树来源隔离）
+
+> **v2.10.0 变更说明（2026-12-30）**：默认专辑与目录树来源隔离（纯前端 `frontend/app.js` 行为调整，未改 Rust、图片/视频/音频加载与转码路径）。外部打开（拖放/对话框/命令行/默认专辑「添加」）只收录默认专辑、绝不新增/修改目录树根与节点/不写 `treeRoots`；目录树内点击/搜索播放不收录专辑；目录树加根只由目录树「添加」完成；启动恢复 lastFolder/历史根与专辑点击使用 `restore/album` 来源不触树不收录。测试：Rust 86/86（连跑 5 次）、前端 36/36、隐藏 e2e **51/51**（新增 `source_isolation_external`、`source_isolation_tree`、`source_isolation_restart`；旧 48 项仅做显式加根/显式收录的测试准备调整、未削弱断言；release 连跑 3 轮 + 打包 exe 均 0 consoleErrors）、persist 4/4、update 9/9、perf **12/12**。本轮 perf 实测（`docs/perf-v2.10.0.json`，单次运行）：启动 1373ms、打开 1200 张 12ms、列表子项中位 13ms、顺序/随机切换 18.97/20.1ms、8000×6000 首内容 127.6ms、工作集 73.21MB、长列表锚点 2300 保持/虚拟行 29；`hevc_stream_fast_start` 首帧 841ms、写完 4116ms、重开 388ms（转码路径未变，硬件解码默认策略保持不变）。exe 38,964,736 → **38,967,808 字节（+3,072 字节）**。以下为 v2.9.0 及更早的报告内容。
 
 > **v2.9.0 变更说明（2026-12-30）**：新增转码路径硬件解码（仅 `transcode` 及 remux 回退/seek 临时流；直连与 remux copy 不经过解码）。`transcode_args_full` 支持 `-hwaccel <name>`（位于 `-i` 前、不设 `-hwaccel_output_format`）；启动后台预热探测 `ffmpeg -hwaccels` 并按 `d3d11va → cuda → qsv → dxva2` 用 `hwdec-probe.mp4` 逐项校验缓存；探测进行中任务按软件解码继续不阻塞。首个编码器先试硬件解码，失败（非取消/终止）时同编码器软件重试一次，后续编码器软件；每任务最多一次额外重试；同一 hwaccel 本会话失败 2 次后移出候选缓存。`job_status.hwdec` 返回实际解码（`pending`→名称或 `software`），`prepare`/`prepare_seek` 非阻塞提示，前端快照 `videoHwdec`，信息条在转码后追加 `· 硬解 <名称>`（软解不显示）。开关 `POT_HWDEC`：未设置/`auto`/空=自动；`0`/`off`/`none`/`software`=强制软件；指定名称=仅该名称（仍需探测通过）。
 >

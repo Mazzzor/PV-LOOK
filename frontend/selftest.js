@@ -142,7 +142,7 @@
 
     if (cfg.truncationCheckOnly) {
       await step('huge_folder_truncated', async () => {
-        const okOpen = await pot().openFolder(cfg.longList);
+        const okOpen = await pot().openFolder(cfg.longList, { source: 'external', collectAlbum: 'folder' });
         const img = await waitImage(15000).catch(() => ({ ok: false }));
         await sleep(220);
         const s = await snap();
@@ -230,6 +230,15 @@
     }
 
     if (cfg.restartCheckOnly) {
+      await step('source_isolation_restart', async () => {
+        const s = await snap();
+        assert(s.folder && s.folder.toLowerCase() === cfg.sampleDir.toLowerCase(), 'restore reopened lastFolder ' + s.folder);
+        assert(s.count > 0, 'restore loaded folder content ' + s.count);
+        assert(s.treeRootCount === 0 && Array.isArray(s.treeRoots) && s.treeRoots.length === 0, 'restore lastFolder did not add tree root ' + JSON.stringify({ r: s.treeRoots, c: s.treeRootCount }));
+        assert(Array.isArray(s.treeNodes) && s.treeNodes.length === 0, 'restore did not create tree nodes ' + JSON.stringify(s.treeNodes));
+        assert(s.albumCount === 0, 'restore did not write album ' + s.albumCount);
+        return { folder: s.folder, roots: s.treeRoots, nodes: s.treeNodes.length, album: s.albumCount };
+      });
       await step('album_restart_clear', async () => {
         const s = await snap();
         assert(s.sideTab === 'album', 'restart default tab album ' + s.sideTab);
@@ -293,7 +302,10 @@
     });
 
     await step('open_folder', async () => {
-      await pot().openFolder(sampleDir);
+      /* v2.10.0：目录树加根与外部打开分离；先用目录树显式加根，再走外部打开收集默认专辑 */
+      await pot().treeAdd(sampleDir);
+      await waitImage();
+      await pot().openFolder(sampleDir, { source: 'external', collectAlbum: 'folder' });
       const img = await waitImage();
       const s = await snap();
       assert(s.count === N, 'count ' + s.count);
@@ -330,16 +342,17 @@
       assert(p.rows.every((r) => r.title && r.title.indexOf(':') !== -1), 'album rows title full path');
       assert(p.rows.some((r) => r.icon.indexOf('image') !== -1), 'album image icon');
       assert(p.rows.some((r) => r.current === true), 'current item highlighted in album');
-      /* 打开文件夹：整目录按顺序追加到末尾 */
-      await pot().openFolder(cfg.tree.rootA);
+      /* 外部打开文件夹：整目录按顺序追加到末尾（不进目录树） */
+      await pot().openFolder(cfg.tree.rootA, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
+      await pot().treeAdd(cfg.tree.rootA);
       await sleep(160);
       s = await snap();
       assert(s.albumCount === baseCount + 2, 'folder open appends all media ' + s.albumCount);
       assert(s.albumNames.slice(-2).join(',') === 'pic1.png,pic2.png', 'appended order ' + JSON.stringify(s.albumNames.slice(-4)));
       assert(s.albumBadge === String(s.albumCount), 'badge updated ' + s.albumBadge);
       const afterRootA = s.albumCount;
-      await pot().openFolder(cfg.tree.rootA);
+      await pot().openFolder(cfg.tree.rootA, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       await sleep(140);
       s = await snap();
@@ -363,8 +376,9 @@
       assert(s.sideTab === 'album', 'still album tab');
       /* 点击跨目录专辑项：切换文件夹并高亮，不重复收录 */
       assert(pot().albumClick(cfg.expectedNames[0]) === true, 'albumClick sample item');
+      await waitUntil(async () => { const x = await snap(); return x.folder && x.folder.toLowerCase() === cfg.sampleDir.toLowerCase() && x.name === cfg.expectedNames[0]; }, 8000, 'album click cross-folder');
       await waitImage();
-      await sleep(180);
+      await sleep(160);
       s = await snap();
       assert(s.folder.toLowerCase() === cfg.sampleDir.toLowerCase() && s.name === cfg.expectedNames[0], 'album click cross-folder ' + JSON.stringify({ f: s.folder, n: s.name }));
       assert(s.albumCount === afterSingle, 'album click does not re-collect');
@@ -420,7 +434,7 @@
       s = await snap();
       assert(s.sortMode === 'name-asc', 'sort restored ' + s.sortMode);
       /* 删除（专辑）：无选中时移除当前项，不删磁盘 */
-      await pot().openFolder(cfg.sampleDir);
+      await pot().openFolder(cfg.sampleDir, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       await sleep(140);
       s = await snap();
@@ -435,6 +449,7 @@
       assert(s.toast.indexOf('默认专辑') !== -1 && s.toast.indexOf('未删除磁盘文件') !== -1, 'remove toast ' + s.toast);
       /* 删除（专辑）：选中项优先 */
       assert(pot().albumClick('pic1.png') === true, 'albumClick pic1');
+      await waitUntil(async () => { const x = await snap(); return x.name === 'pic1.png'; }, 8000, 'album click pic1');
       await waitImage();
       await sleep(160);
       s = await snap();
@@ -464,7 +479,7 @@
       assert(s.albumBadge === String(albumBeforeTree.length), 'badge preserved ' + s.albumBadge);
       /* 长列表虚拟滚动：打开 150 张目录，专辑追加 150；滚到底部渲染行数仍受控 */
       const beforeLong = s.albumCount;
-      await pot().openFolder(cfg.longList);
+      await pot().openFolder(cfg.longList, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       await sleep(180);
       s = await snap();
@@ -489,7 +504,7 @@
       if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
       const input = document.getElementById('tree-search');
       const clickTab = async (id) => { document.getElementById(id).click(); await sleep(200); };
-      await pot().openFolder(cfg.sampleDir);
+      await pot().resetTreeRoots([cfg.sampleDir]);
       await waitImage();
       await sleep(140);
       pot().setSideTab('album');
@@ -551,12 +566,12 @@
     await step('album_missing_item', async () => {
       pot().setSideTab('album');
       await sleep(160);
-      await pot().openFolder(cfg.missing.dir);
+      await pot().openFolder(cfg.missing.dir, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       await sleep(160);
       let s = await snap();
       assert(s.albumNames.indexOf('m1.png') !== -1 && s.albumNames.indexOf('m2.png') !== -1, 'missing fixture collected ' + JSON.stringify(s.albumNames.slice(-4)));
-      await pot().openFolder(cfg.sampleDir);
+      await pot().openFolder(cfg.sampleDir, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       await sleep(140);
       s = await snap();
@@ -575,8 +590,9 @@
       assert(s.albumNames.indexOf('m2.png') !== -1, 'm2 still in album');
       /* 其他正常条目仍可点击打开 */
       assert(pot().albumClick('m2.png') === true, 'albumClick m2');
+      await waitUntil(async () => { const x = await snap(); return x.folder && x.folder.toLowerCase() === cfg.missing.dir.toLowerCase() && x.name === 'm2.png'; }, 8000, 'album click m2');
       await waitImage();
-      await sleep(180);
+      await sleep(160);
       s = await snap();
       assert(s.folder.toLowerCase() === cfg.missing.dir.toLowerCase() && s.name === 'm2.png', 'm2 clickable after invalid item ' + JSON.stringify({ f: s.folder, n: s.name }));
       await pot().resetTreeRoots([cfg.sampleDir]);
@@ -666,7 +682,8 @@
 
       /* 构造 rootA/{sub1/{a1,a2},sub2/{b1},pic1,pic2} */
       const tree = cfg.tree;
-      await pot().openFolder(tree.rootA);
+      await pot().treeAdd(tree.rootA);
+      await pot().openFolder(tree.rootA, { source: 'tree', collectAlbum: false });
       await waitImage();
       let t = pot().tree();
       assert(t.roots.some((r) => r.name === 'rootA'), 'rootA added');
@@ -734,7 +751,7 @@
 
     await step('long_list_scroll', async () => {
       const listDir = cfg.longList;
-      await pot().openFolder(listDir);
+      await pot().resetTreeRoots([listDir]);
       await waitImage();
       await sleep(120);
       const view = () => {
@@ -809,9 +826,12 @@
       await sleep(180);
       let t = pot().tree();
       assert(t.roots.some((r) => r.name === 'root'), 'sticky root in tree');
-      /* 打开 B 中图片（展开 root → A → B） */
-      await pot().openFolder(cfg.sticky.b);
+      /* 打开 B 中图片（通过目录树「添加」定位并展开 root → A → B，再树内打开） */
+      await pot().treeAdd(cfg.sticky.b);
+      await pot().openFolder(cfg.sticky.b, { source: 'tree', collectAlbum: false });
       await waitImage();
+      /* 回到列表顶部（树定位可能使滚动位置变化） */
+      wrap.scrollTop = 0; wrap.dispatchEvent(new Event('scroll'));
       await sleep(180);
       let p = probe();
       assert(p.hidden === true && p.rows.length === 0, 'no sticky at list top ' + JSON.stringify(p));
@@ -837,7 +857,8 @@
       const namesAt2 = visibleNormalNames();
       assert(JSON.stringify(namesAt1) !== JSON.stringify(namesAt2), 'normal rows changed while sticky stays');
       /* 3) 展开 C（root → A → B → C）：四级链堆叠 */
-      await pot().openFolder(cfg.sticky.c);
+      await pot().treeAdd(cfg.sticky.c);
+      await pot().openFolder(cfg.sticky.c, { source: 'tree', collectAlbum: false });
       await waitImage();
       await sleep(180);
       t = pot().tree();
@@ -849,7 +870,8 @@
       assertSticky(p, ['root', 'A', 'B', 'C'], [0, 1, 2, 3], 'C-deep');
       detail.level4 = { rows: p.rows.map((r) => r.name), depth: p.rows.map((r) => r.depth), height: p.height, rendered: p.playlistRowsRendered };
       /* 4) 另一个根区域：吸顶链切换；回到顶部消失 */
-      await pot().openFolder(cfg.sticky.other);
+      await pot().treeAdd(cfg.sticky.other);
+      await pot().openFolder(cfg.sticky.other, { source: 'tree', collectAlbum: false });
       await waitImage();
       await sleep(180);
       const z20 = rowOf('z-20.png');
@@ -914,7 +936,7 @@
     await step('video_mixed_list', async () => {
       if (!cfg.hasVideos) return { skipped: true, reason: cfg.videoError || 'no ffmpeg' };
       const M = cfg.mediaDir;
-      await pot().openFolder(M);
+      await pot().resetTreeRoots([M]);
       await waitImage();
       let s = await snap();
       assert(s.count === 9, 'mixed count ' + s.count);
@@ -1414,7 +1436,7 @@
     await step('ts_variants', async () => {
       if (!cfg.hasTs) return { skipped: true, reason: cfg.tsError || 'no ffmpeg' };
       try {
-        await pot().openFolder(cfg.tsDir);
+        await pot().resetTreeRoots([cfg.tsDir]);
         await waitImage();
         let s = await snap();
         assert(s.count === 11, 'ts dir count ' + s.count);
@@ -1530,7 +1552,7 @@
     await step('audio_mixed_list', async () => {
       if (!cfg.hasAudio) return { skipped: true, reason: cfg.audioError || 'no ffmpeg' };
       try {
-        await pot().openFolder(cfg.audioDir);
+        await pot().resetTreeRoots([cfg.audioDir]);
         await waitImage();
         let s = await snap();
         assert(s.count === 11, 'audio mixed count ' + s.count);
@@ -1752,7 +1774,7 @@
     });
 
     await step('rename_delete', async () => {
-      await pot().openFolder(sampleDir);
+      await pot().openFolder(sampleDir, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       pot().loadImage(0); await waitImage();
       let s = await snap();
@@ -1787,7 +1809,7 @@
 
       /* 删除：取消保留 → 确认进回收站 */
       const delDir = cfg.delDir;
-      await pot().openFolder(delDir);
+      await pot().openFolder(delDir, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       s = await snap();
       assert(s.count === 2, 'del fixture ' + s.count);
@@ -1825,7 +1847,7 @@
       pot().setSideTab('album');
       await sleep(160);
       pot().setAlbumCap(8);
-      await pot().openFolder(cfg.cap.dir);
+      await pot().openFolder(cfg.cap.dir, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       await sleep(180);
       let s = await snap();
@@ -1835,7 +1857,7 @@
       assert(JSON.stringify(s.albumNames) === JSON.stringify(cfg.cap.expected.slice(4)), 'newest 8 kept ' + JSON.stringify(s.albumNames));
       assert(s.albumNames.indexOf('cap-01.png') === -1, 'oldest dropped');
       /* 再次访问同一目录不重复、不改变计数 */
-      await pot().openFolder(cfg.cap.dir);
+      await pot().openFolder(cfg.cap.dir, { source: 'external', collectAlbum: 'folder' });
       await waitImage();
       await sleep(140);
       s = await snap();
@@ -2236,7 +2258,7 @@
       assert(document.getElementById('st-video').textContent === '', 'st-video empty for image');
       /* 视频 */
       if (cfg.hasVideos) {
-        await pot().openFolder(cfg.mediaDir);
+        await pot().resetTreeRoots([cfg.mediaDir]);
         await waitImage();
         pot().clickPlaylist(1);
         const v = await pot().waitVideo(15000);
@@ -2342,7 +2364,7 @@
 
       /* ---- 视频模式：验证 音量条宽度/隐藏、速度、字幕、静音，以及最紧凑布局无溢出 ---- */
       if (cfg.hasVideos) {
-        await pot().openFolder(cfg.mediaDir);
+        await pot().resetTreeRoots([cfg.mediaDir]);
         await waitImage();
         pot().clickPlaylist(1);
         const v = await pot().waitVideo(15000);
@@ -2474,7 +2496,7 @@
       assert(s.sidebarVisible === true && sbShown() === true, 'Ctrl+B shows sidebar');
       /* 视频模式：Ctrl+B / 关闭按钮都能真正隐藏并可重新显示 */
       if (cfg.hasVideos) {
-        await pot().openFolder(cfg.mediaDir);
+        await pot().resetTreeRoots([cfg.mediaDir]);
         await waitImage();
         pot().clickPlaylist(1);
         const v = await pot().waitVideo(15000);
@@ -2617,8 +2639,8 @@
       window.__pot.ctxClick('打开目标文件夹');
       await sleep(260);
       assert(window.__pot.lastRevealPath() === path0, 'reveal invoked: ' + window.__pot.lastRevealPath());
-      /* 列表项（视频行）右键 */
-      await pot().openFolder(cfg.mediaDir);
+      /* 列表项（视频行）右键（先显式将目录加入目录树，外部打开本身不加根） */
+      await pot().resetTreeRoots([cfg.mediaDir]);
       await waitImage();
       await sleep(150);
       const r3 = window.__pot.ctxAt('playlistVideo', 30, 6);
@@ -2686,6 +2708,163 @@
       return { errorCount: s.errorCount };
     });
 
+    await step('source_isolation_external', async () => {
+      if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
+      pot().setSideTab('album');
+      await sleep(160);
+      /* 基线：显式通过目录树测试钩子加根 sampleDir */
+      await pot().resetTreeRoots([cfg.sampleDir]);
+      await waitImage();
+      await sleep(160);
+      let s = await snap();
+      assert(s.treeRootCount === 1 && s.treeRoots.length === 1 && s.treeRoots[0].toLowerCase() === cfg.sampleDir.toLowerCase(), 'baseline tree root sampleDir ' + JSON.stringify(s.treeRoots));
+      const baseTree = JSON.stringify({ roots: s.treeRoots, nodes: s.treeNodes });
+      const checkTree = async (tag) => {
+        const x = await snap();
+        assert(JSON.stringify({ roots: x.treeRoots, nodes: x.treeNodes }) === baseTree, tag + ' tree unchanged ' + JSON.stringify({ roots: x.treeRoots, nodes: x.treeNodes }));
+      };
+      /* a) openPaths 单个图片：默认专辑只加该文件，目录树不变且无该目录节点 */
+      const c0 = s.albumCount;
+      const okImg = await pot().openPaths([cfg.tree.a1]);
+      await waitImage();
+      await sleep(180);
+      s = await snap();
+      assert(okImg === true && s.folder.toLowerCase() === cfg.tree.sub1.toLowerCase() && s.name === 'a1.png', 'external single image opened ' + JSON.stringify({ ok: okImg, f: s.folder, n: s.name }));
+      assert(s.albumCount === c0 + 1 && s.albumNames[s.albumNames.length - 1] === 'a1.png', 'single image adds only itself ' + JSON.stringify(s.albumNames.slice(-3)));
+      assert(s.albumNames.indexOf('a2.png') === -1, 'single image sibling not collected');
+      await checkTree('single image');
+      /* a2) openPaths 单个视频 */
+      if (cfg.hasVideos) {
+        const c1 = s.albumCount;
+        const okV = await pot().openPaths([cfg.videoFiles.mp4]);
+        const v = await pot().waitVideo(15000);
+        await sleep(140);
+        s = await snap();
+        assert(okV === true && v.ok && s.name === '02-clip.mp4' && s.folder.toLowerCase() === cfg.mediaDir.toLowerCase(), 'external single video opened ' + JSON.stringify({ ok: okV, v: v.ok, n: s.name }));
+        assert(s.albumCount === c1 + 1 && JSON.stringify(s.albumNames.slice(c1)) === JSON.stringify(['02-clip.mp4']), 'single video adds only itself ' + JSON.stringify(s.albumNames.slice(-3)));
+        await checkTree('single video');
+      }
+      /* b) openPaths 文件夹：整目录按顺序加入默认专辑，目录树不变 */
+      const beforeFolder = (await snap()).albumCount;
+      const okF = await pot().openPaths([cfg.sticky.other]);
+      await waitImage();
+      await sleep(180);
+      s = await snap();
+      const zNames = [];
+      for (let i = 1; i <= 30; i++) zNames.push('z-' + String(i).padStart(2, '0') + '.png');
+      assert(okF === true && s.folder.toLowerCase() === cfg.sticky.other.toLowerCase() && s.count === 30, 'external folder opened ' + JSON.stringify({ ok: okF, f: s.folder, c: s.count }));
+      assert(s.albumCount === beforeFolder + 30 && JSON.stringify(s.albumNames.slice(beforeFolder)) === JSON.stringify(zNames), 'openPaths folder collects all in order ' + JSON.stringify(s.albumNames.slice(-5)));
+      await checkTree('openPaths folder');
+      /* b2) 菜单/对话框入口 cmdOpenFolder 与 e) 默认专辑「添加」按钮（模拟文件夹对话框返回） */
+      const origDialog = window.potApi.openFolderDialog;
+      try {
+        window.potApi.openFolderDialog = async () => cfg.sticky.c;
+        pot().cmd('openFolder');
+        await waitUntil(async () => { const x = await snap(); return x.folder && x.folder.toLowerCase() === cfg.sticky.c.toLowerCase() && x.count === 3; }, 8000, 'cmdOpenFolder dialog opens folder');
+        await waitImage();
+        await sleep(160);
+        s = await snap();
+        assert(s.albumCount === beforeFolder + 33 && JSON.stringify(s.albumNames.slice(-3)) === JSON.stringify(['c-01.png', 'c-02.png', 'c-03.png']), 'dialog open folder collected ' + JSON.stringify(s.albumNames.slice(-4)));
+        await checkTree('dialog open folder');
+        const beforeAdd = s.albumCount;
+        window.potApi.openFolderDialog = async () => cfg.tree.sub2;
+        document.getElementById('tab-album').click();
+        await sleep(180);
+        document.getElementById('btn-tree-add').click();
+        await waitUntil(async () => { const x = await snap(); return x.folder && x.folder.toLowerCase() === cfg.tree.sub2.toLowerCase(); }, 8000, 'album add dialog opens folder');
+        await waitImage();
+        await sleep(160);
+        s = await snap();
+        assert(s.sideTab === 'album' && s.albumCount === beforeAdd + 1 && s.albumNames[s.albumNames.length - 1] === 'b1.png', 'album add only adds to album ' + JSON.stringify(s.albumNames.slice(-3)));
+        await checkTree('album add dialog');
+        assert(!s.treeNodes.some((n) => n.path.toLowerCase().indexOf('sub2') !== -1), 'album add did not create tree node');
+        /* 当前在默认专辑标签时外部打开后，应能在专辑里看到新增项并高亮当前项 */
+        const probe = pot().albumProbe();
+        assert(s.sideTab === 'album' && probe.rows.some((r) => r.name === 'b1.png' && r.current === true), 'album highlight current after external open ' + JSON.stringify(probe.rows.slice(0, 2)));
+      } finally {
+        window.potApi.openFolderDialog = origDialog;
+      }
+      return { roots: s.treeRoots.slice(), albumCount: s.albumCount, tail: s.albumNames.slice(-5) };
+    });
+
+    await step('source_isolation_tree', async () => {
+      pot().setSideTab('tree');
+      await sleep(160);
+      /* c) 目录树「添加」加根：rootA / mediaDir */
+      await pot().treeAdd(cfg.tree.rootA);
+      await sleep(220);
+      if (cfg.hasVideos) { await pot().treeAdd(cfg.mediaDir); await sleep(220); }
+      let s = await snap();
+      assert(s.treeRoots.some((r) => r.toLowerCase() === cfg.tree.rootA.toLowerCase()), 'treeAdd added rootA ' + JSON.stringify(s.treeRoots));
+      if (cfg.hasVideos) assert(s.treeRoots.some((r) => r.toLowerCase() === cfg.mediaDir.toLowerCase()), 'treeAdd added mediaDir ' + JSON.stringify(s.treeRoots));
+      const albumBefore = JSON.stringify(s.albumNames);
+      const treeState = async () => { const x = await snap(); return { roots: JSON.stringify(x.treeRoots), nodes: JSON.stringify(x.treeNodes) }; };
+      const baseline = await treeState();
+      const checkNoAlbum = async (tag) => {
+        const x = await snap();
+        assert(JSON.stringify(x.albumNames) === albumBefore, tag + ' album unchanged ' + JSON.stringify(x.albumNames.slice(-4)));
+      };
+      /* 目录树内点击目录 */
+      await pot().treeClickFolder(cfg.tree.sub1);
+      await waitImage();
+      await sleep(160);
+      s = await snap();
+      assert(s.folder.toLowerCase() === cfg.tree.sub1.toLowerCase(), 'tree folder click opened sub1 ' + s.folder);
+      await checkNoAlbum('tree folder');
+      /* 目录树内点击图片（点击目录已展开 sub1） */
+      await pot().treeClickImage(cfg.tree.a1);
+      await waitImage();
+      await sleep(160);
+      s = await snap();
+      assert(s.name === 'a1.png', 'tree image click opened a1 ' + s.name);
+      await checkNoAlbum('tree image');
+      /* 目录树搜索 Enter 打开 */
+      const input = document.getElementById('tree-search');
+      pot().treeSetSearch('a1');
+      await sleep(240);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await waitImage();
+      await sleep(200);
+      s = await snap();
+      assert(s.name === 'a1.png', 'tree search enter opened a1 ' + s.name);
+      await checkNoAlbum('tree search');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await sleep(180);
+      /* 目录树内播放视频 */
+      if (cfg.hasVideos) {
+        await pot().treeClickImage(cfg.videoFiles.mp4);
+        const v = await pot().waitVideo(15000);
+        await sleep(140);
+        s = await snap();
+        assert(v.ok && s.name === '02-clip.mp4' && s.videoActive === true, 'tree video played ' + JSON.stringify({ ok: v.ok, n: s.name }));
+        await checkNoAlbum('tree video');
+      }
+      /* d) 点击默认专辑条目：跨目录/同目录可播放，不收录、不修改目录树 */
+      const afterTree = await treeState();
+      assert(afterTree.roots === baseline.roots, 'tree playback does not change roots');
+      pot().setSideTab('album');
+      await sleep(200);
+      const albumBeforeClick = JSON.stringify((await snap()).albumNames);
+      assert(pot().albumClick('c-01.png') === true, 'albumClick c-01');
+      await waitUntil(async () => { const x = await snap(); return x.folder && x.folder.toLowerCase() === cfg.sticky.c.toLowerCase() && x.name === 'c-01.png'; }, 8000, 'album click c-01');
+      await waitImage();
+      await sleep(160);
+      s = await snap();
+      assert(s.folder.toLowerCase() === cfg.sticky.c.toLowerCase() && s.name === 'c-01.png', 'album click opened c-01 ' + JSON.stringify({ f: s.folder, n: s.name }));
+      assert(JSON.stringify(s.albumNames) === albumBeforeClick, 'album click did not re-collect');
+      const afterClick = await treeState();
+      assert(afterClick.roots === afterTree.roots && afterClick.nodes === afterTree.nodes, 'album click did not modify tree ' + JSON.stringify({ ra: JSON.parse(afterTree.roots), rb: JSON.parse(afterClick.roots), na: JSON.parse(afterTree.nodes), nb: JSON.parse(afterClick.nodes) }));
+      assert(pot().albumClick('c-02.png') === true, 'albumClick c-02');
+      await waitUntil(async () => (await snap()).name === 'c-02.png', 6000, 'album click c-02');
+      await waitImage();
+      await sleep(140);
+      s = await snap();
+      assert(s.name === 'c-02.png' && JSON.stringify(s.albumNames) === albumBeforeClick, 'same-folder album click no re-collect');
+      const afterClick2 = await treeState();
+      assert(afterClick2.roots === afterTree.roots && afterClick2.nodes === afterTree.nodes, 'same-folder album click did not modify tree ' + JSON.stringify({ ra: JSON.parse(afterTree.roots), rb: JSON.parse(afterClick2.roots), na: JSON.parse(afterTree.nodes), nb: JSON.parse(afterClick2.nodes) }));
+      return { roots: s.treeRoots.slice(), albumCount: s.albumCount, treeVideo: cfg.hasVideos ? '02-clip.mp4' : 'skipped' };
+    });
+
     await step('settings_persistence', async () => {
       await pot().openFolder(sampleDir);
       await waitImage();
@@ -2697,8 +2876,15 @@
 
     await step('cleanup', async () => {
       await api.removeTree(tmpDir);
+      /* v2.10.0：清空目录树根后外部打开 sampleDir 作为 lastFolder，重启阶段验证恢复 lastFolder 不自动加根 */
+      await pot().resetTreeRoots([]);
+      await pot().openFolder(sampleDir, { source: 'external', collectAlbum: false });
+      await waitImage();
+      await pot().savePrefsNow();
+      await sleep(120);
       const s = await snap();
-      return { folder: s.folder };
+      assert(s.treeRootCount === 0 && s.folder.toLowerCase() === sampleDir.toLowerCase(), 'cleanup prepared lastFolder with empty tree');
+      return { folder: s.folder, roots: s.treeRoots };
     });
 
     const passed = results.filter((r) => r.pass).length;

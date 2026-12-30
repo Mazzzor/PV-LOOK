@@ -34,6 +34,9 @@
         manyRuns.push(Date.now() - t0);
         await sleep(120);
       }
+      /* v2.10.0：外部打开不自动加根；显式用目录树测试钩子加根，保证播放列表虚拟滚动在目录树标签下测量 */
+      await pot().treeAdd(cfg.manyDir);
+      await sleep(120);
       let s = await snap();
       metrics.open_many = {
         openMs: med(manyRuns), openMsRuns: manyRuns, count: s.count,

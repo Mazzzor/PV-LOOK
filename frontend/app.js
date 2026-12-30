@@ -950,7 +950,7 @@
   async function cmdOpenFolder() {
     try {
       const p = await api.openFolderDialog();
-      if (p) await openFolder(p);
+      if (p) await openFolder(p, { source: 'external', collectAlbum: 'folder' });
     } catch (e) { showToast('打开文件夹失败，请重试'); }
   }
 
@@ -960,10 +960,10 @@
     for (const p of list) {
       if (!p) continue;
       const info = await api.resolvePath(p);
-      if (info && info.kind === 'folder') { await openFolder(info.folder); return true; }
-      if (info && info.kind === 'image') { return await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); }
-      if (info && info.kind === 'video') { return await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); }
-      if (info && info.kind === 'audio') { return await openFolder(info.folder, { selectFile: info.file, albumSingleFile: info.file }); }
+      if (info && info.kind === 'folder') { await openFolder(info.folder, { source: 'external', collectAlbum: 'folder' }); return true; }
+      if (info && info.kind === 'image') { return await openFolder(info.folder, { source: 'external', selectFile: info.file, collectAlbum: 'file', albumSingleFile: info.file }); }
+      if (info && info.kind === 'video') { return await openFolder(info.folder, { source: 'external', selectFile: info.file, collectAlbum: 'file', albumSingleFile: info.file }); }
+      if (info && info.kind === 'audio') { return await openFolder(info.folder, { source: 'external', selectFile: info.file, collectAlbum: 'file', albumSingleFile: info.file }); }
       if (info && info.kind === 'unsupported') unsupported = p;
     }
     if (unsupported) showToast('不支持的文件类型：' + unsupported);
@@ -973,6 +973,9 @@
 
   async function openFolder(folder, opts) {
     const options = opts || {};
+    /* 来源隔离：source=external（拖放/对话框/命令行/默认专辑添加）不触碰目录树；source=tree 仅目录树内交互；source=album/restore 不触树也不收专辑 */
+    const source = options.source || 'external';
+    const collectMode = (options.collectAlbum === 'folder' || options.collectAlbum === 'file') ? options.collectAlbum : false;
     const seq = ++state.folderSeq;
     let res;
     if (options.prefetched) {
@@ -1030,30 +1033,27 @@
       clearThumbCache();
     }
 
-    /* 加入 / 揭示到播放列表目录树（asRoot 默认 true；树内进入目录时传 false） */
+    /* 仅目录树内交互才更新树节点；外部打开/专辑点击/启动恢复绝不修改目录树（不写 treePrefs、不改展开态） */
     const dataForTree = { folder: res.folder, name: res.name || baseName(res.folder), items: res.items || [], dirs: res.dirs || [], mtimeMs: res.mtimeMs };
-    if (options.asRoot !== false) {
-      try { await ensureRootInTree(res.folder, dataForTree); } catch (e) { /* 树更新失败不影响浏览 */ }
-      if (seq !== state.folderSeq) return false;
-    }
-    const nodeForFolder = state.tree.nodes.get(pathKey(res.folder));
+    const nodeForFolder = source === 'tree' ? state.tree.nodes.get(pathKey(res.folder)) : null;
     if (nodeForFolder) {
       touchTreeNode(nodeForFolder);
       nodeForFolder.expanded = true;
-      /* asRoot=true 时 ensureRootInTree 已写入数据；树内进入带 prefetched 时节点数据本来就最新，均无需重复排序 */
-      if (options.asRoot === false && !options.prefetched && Array.isArray(res.dirs)) applyDataToNode(nodeForFolder, dataForTree);
+      /* 树内进入带 prefetched 时节点数据本来就最新，无需重复排序 */
+      if (!options.prefetched && Array.isArray(res.dirs)) applyDataToNode(nodeForFolder, dataForTree);
     }
-    /* 复用树节点里已按当前排序模式排好序的图片数组（slice 仅复制引用，不再 O(n log n) 重排） */
+    /* 树内复用节点已排序图片数组；外部/专辑/恢复一律使用本次 listImages 返回的 items 重新排序（不复用可能过期的树节点数据） */
     if (nodeForFolder && nodeForFolder.loaded && !nodeForFolder.error && nodeForFolder.images) {
       state.items = nodeForFolder.images.slice();
     } else {
       state.items = sortItemsForMode(res.items || []);
     }
 
-    /* 默认专辑收录（纯内存临时列表）：文件夹=整目录按当前顺序；单文件打开=仅该文件；启动恢复传 collectAlbum:false */
-    if (options.collectAlbum !== false) {
-      if (options.albumSingleFile) {
-        const single = state.items.find((it) => samePath(it.path, options.albumSingleFile)) || { path: options.albumSingleFile, name: baseName(options.albumSingleFile), mtimeMs: 0 };
+    /* 默认专辑收录（纯内存临时列表）：仅 external 来源可收录；folder=整目录按当前顺序；file=仅该文件；树内/专辑/恢复一律不收录 */
+    if (collectMode !== false && source === 'external') {
+      if (collectMode === 'file') {
+        const target = options.albumSingleFile || options.selectFile;
+        const single = state.items.find((it) => samePath(it.path, target)) || { path: target, name: baseName(target), mtimeMs: 0 };
         collectAlbum('file', res.folder, single);
       } else {
         collectAlbum('folder', res.folder, state.items);
@@ -3489,7 +3489,7 @@
       updateAlbumHighlight(false);
       return true;
     }
-    const ok = await openFolder(item.folder, { selectFile: item.path, collectAlbum: false, strictSelect: true });
+    const ok = await openFolder(item.folder, { source: 'album', selectFile: item.path, collectAlbum: false, strictSelect: true });
     if (!ok) {
       const fail = state.lastSelectFailure;
       if (fail && fail.reason === 'truncated') {
@@ -3554,7 +3554,7 @@
     let p = null;
     try { p = await api.openFolderDialog(); } catch (e) { p = null; }
     if (!p) return;
-    await openFolder(p);
+    await openFolder(p, { source: 'external', collectAlbum: 'folder' });
   }
 
   function cmdAlbumRemove() {
@@ -3680,7 +3680,7 @@
     const loadP = needLoad
       ? loadTreeChildren(node).then((ok) => { if (ok) sortTreeNodeChildren(node); renderTree(); updateChrome(); })
       : Promise.resolve();
-    const ok = await openFolder(node.path, { asRoot: false, prefetched: prefetched });
+    const ok = await openFolder(node.path, { source: 'tree', collectAlbum: false, prefetched: prefetched });
     if (needLoad) { renderTree(); updateChrome(); }
     await loadP;
     if (ok) updateChrome();
@@ -3724,7 +3724,7 @@
       ? { folder: fnode.path, name: fnode.name, items: fnode.images, dirs: fnode.dirs, mtimeMs: fnode.mtimeMs }
       : undefined;
     state.treeSelected = { kind: 'image', key: row.key, path: row.path };
-    await openFolder(fnode.path, { asRoot: false, prefetched: prefetched, selectFile: row.path });
+    await openFolder(fnode.path, { source: 'tree', collectAlbum: false, prefetched: prefetched, selectFile: row.path });
     /* 目标目录为当前目录后，图片行的 key 仍为 'img:'+path；保持选中态 */
     renderTree();
     updateChrome();
@@ -3753,7 +3753,7 @@
     const existed = state.tree.roots.indexOf(key) >= 0;
     const r = await ensureRootInTree(res.folder, res);
     if (!state.folder) {
-      await openFolder(res.folder, { asRoot: false, prefetched: res });
+      await openFolder(res.folder, { source: 'tree', collectAlbum: false, prefetched: res });
     } else {
       renderTree();
       updateChrome();
@@ -3825,7 +3825,7 @@
         const prefetched = (nextNode.loaded && !nextNode.error)
           ? { folder: nextNode.path, name: nextNode.name, items: nextNode.images, dirs: nextNode.dirs, mtimeMs: nextNode.mtimeMs }
           : undefined;
-        await openFolder(nextNode.path, { asRoot: false, prefetched: prefetched });
+        await openFolder(nextNode.path, { source: 'tree', collectAlbum: false, prefetched: prefetched });
         renderTree();
         updateChrome();
         showToast(toastMsg);
@@ -6143,7 +6143,7 @@
     if (info.initialPaths && info.initialPaths.length) {
       try { opened = await openPaths(info.initialPaths); } catch (e) { opened = false; }
     } else if (prefs.lastFolder) {
-      try { opened = await openFolder(prefs.lastFolder, { selectFile: prefs.lastFile, collectAlbum: false }); } catch (e) { opened = false; }
+      try { opened = await openFolder(prefs.lastFolder, { source: 'restore', selectFile: prefs.lastFile, collectAlbum: false }); } catch (e) { opened = false; }
     }
     if (!opened) {
       const roots = state.tree.roots.slice();
@@ -6151,7 +6151,7 @@
         const n = state.tree.nodes.get(rk);
         if (!n) continue;
         try {
-          const ok = await openFolder(n.path, { asRoot: false, collectAlbum: false });
+          const ok = await openFolder(n.path, { source: 'restore', collectAlbum: false });
           if (ok) { opened = true; break; }
         } catch (e) { /* try next root */ }
       }
@@ -6315,6 +6315,8 @@
         playlistCurrentName: plCur ? plCur.querySelector('.pl-name').textContent : null,
         panelTitle: els.sideTitle ? els.sideTitle.textContent : '',
         treeRootCount: state.tree.roots.length,
+        treeRoots: state.tree.roots.map((k) => { const n = state.tree.nodes.get(k); return n ? n.path : k; }),
+        treeNodes: Array.from(state.tree.nodes.values()).map((n) => ({ path: n.path, expanded: !!n.expanded, loaded: !!n.loaded, isRoot: !!n.isRoot })),
         treeRowCount: state.treeFlat.length,
         searchQuery: state.searchQuery,
         sortMode: state.sortMode,
@@ -6575,7 +6577,7 @@
         } catch (e) { /* ignore */ }
       }
       renderTree();
-      if (paths && paths.length) await openFolder(paths[0], { asRoot: false });
+      if (paths && paths.length) await openFolder(paths[0], { source: 'tree', collectAlbum: false });
       updateChrome();
       return state.tree.roots.length;
     },
