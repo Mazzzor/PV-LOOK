@@ -2949,23 +2949,32 @@
       if (!api.windowProbe || !api.windowMoveToTop) return { skipped: true, reason: 'no window api' };
       const before = await api.windowProbe();
       assert(before && before.ok === true, 'probe before ' + JSON.stringify(before));
-      assert(before.borderPx > 0, 'border px ' + before.borderPx);
-      /* 把窗口外框顶边放到屏幕上边缘下方 2px（模拟贴顶拖动后的位置） */
-      const moved = await api.windowMoveToTop(2);
+      /* v2.12.3：关闭系统阴影后窗口外框与内容区对齐（无 8px/1px 透明内缩） */
+      assert(before.borderPx <= 1 && before.borderPxY <= 1, 'no shadow inset border ' + JSON.stringify({ x: before.borderPx, y: before.borderPxY }));
+      /* 贴顶（外框顶边=屏幕顶部）：无需补偿，内容区也真正贴顶，无可见空隙 */
+      const moved = await api.windowMoveToTop(0);
       assert(moved && moved.ok === true, 'move to top ' + JSON.stringify(moved));
-      await sleep(260);
+      await sleep(300);
       const p = await api.windowProbe();
       assert(p.ok === true && p.maximized === false && p.fullscreen === false, 'probe after ' + JSON.stringify(p));
-      assert(Math.abs(p.outerY - (p.monitorTop - p.borderPx)) <= 1, 'outerY compensated ' + JSON.stringify({ outerY: p.outerY, monitorTop: p.monitorTop, border: p.borderPx }));
-      assert(Math.abs(p.visibleTopGap) <= 1, 'visible top gap should be ~0, got ' + JSON.stringify({ vgap: p.visibleTopGap, outerY: p.outerY, monitorTop: p.monitorTop, border: p.borderPx }));
+      assert(Math.abs(p.outerY - p.monitorTop) <= 1, 'window top at monitor top (no forced overshoot) ' + JSON.stringify({ outerY: p.outerY, monitorTop: p.monitorTop }));
+      assert(Math.abs(p.innerY - p.monitorTop) <= 1, 'content top at screen top (no inset gap) ' + JSON.stringify({ innerY: p.innerY, monitorTop: p.monitorTop }));
+      assert(Math.abs(p.visibleTopGap) <= 1, 'visible top gap ~0 ' + JSON.stringify({ vgap: p.visibleTopGap, borderY: p.borderPxY, outerY: p.outerY, monitorTop: p.monitorTop }));
+      /* 距顶部 2px：位置被尊重，不再被硬补偿到屏幕外（避免生硬跳变） */
+      const near = await api.windowMoveToTop(2);
+      assert(near && near.ok === true, 'move near top');
+      await sleep(220);
+      const n = await api.windowProbe();
+      assert(Math.abs(n.outerY - (n.monitorTop + 2)) <= 1, 'near-top position respected ' + JSON.stringify({ outerY: n.outerY, monitorTop: n.monitorTop }));
+      assert(Math.abs(n.innerY - (n.monitorTop + 2)) <= 1, 'near-top content matches window ' + JSON.stringify({ innerY: n.innerY }));
       /* 远离顶部时不干预 */
-      const far = await api.windowMoveTo(p.monitorLeft + 120, p.monitorTop + 160);
+      const far = await api.windowMoveTo(n.monitorLeft + 120, n.monitorTop + 160);
       assert(far && far.ok === true, 'move far');
       await sleep(240);
       const q = await api.windowProbe();
       assert(Math.abs(q.outerY - (q.monitorTop + 160)) <= 1, 'far position kept ' + JSON.stringify({ outerY: q.outerY, want: q.monitorTop + 160 }));
       assert(q.visibleTopGap >= 100, 'far position untouched ' + JSON.stringify({ vgap: q.visibleTopGap, outerY: q.outerY }));
-      return { borderPx: p.borderPx, vgapAfterSnap: p.visibleTopGap, vgapFar: q.visibleTopGap };
+      return { borderPx: p.borderPx, borderPxY: p.borderPxY, vgapTop: p.visibleTopGap, vgapNear: n.visibleTopGap };
     });
 
     await step('context_menu', async () => {

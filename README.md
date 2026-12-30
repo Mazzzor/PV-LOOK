@@ -1,9 +1,14 @@
-# PV LOOK v2.12.2 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v2.12.3 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题、PotPlayer 风格布局（顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条）的本地图片、视频与音频查看器。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 ffmpeg 9.0.2 静态解码器（zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
+
+**v2.12.3 更新（关闭系统阴影，贴顶自然无缝）**：
+- **根因**：`decorations:false` 的无边框窗口默认 `shadow:true`，Tauri/tao 会为 Windows 阴影预留透明边距（四周约 8px、Win11 顶部额外 1px）：窗口外框顶边在 0 时内容区从 1 开始，四周还有 8px 透明边距，贴顶看起来有一条空隙；旧实现用 `fix_top_edge_gap` 把窗口外框上移 8px 做硬补偿，拖动贴顶时会跳变、显得生硬。
+- **修复**：`tauri.conf.json` 关闭 `shadow`；删除 `fix_top_edge_gap`/`snap_top_y`/`invisible_border_y` 硬补偿，以及窗口 Moved 事件、启动恢复、`window_move_to_top` 中的补偿调用；`window_probe` 改为实际测量内容区相对外框的偏移（`borderPx`/`borderPxY`，关闭阴影后为 0）。窗口贴顶即外框贴屏幕顶部、内容同步贴顶，无透明内缩、无强制跳变，用户拖到离顶 2px 时也保留其位置。
+- **测试**：`window_top_edge_gap` 更新为 shadow=false 语义（内容顶=屏幕顶、无 8px/1px 内缩、距顶 2px 位置被尊重、远离不干预）；Rust 87/87。
 
 **v2.12.2 更新（顶栏信息条动态自适应 + 信息简化）**：
 - **动态显示/隐藏**：顶栏 `#tb-info` 不再用固定视口阈值（原 <1080/900/760/640/560 的 @media 隐藏与 `st-name` max-width 省略号），改为 `layoutTopInfo()` 按实际可用宽度测量：能完整显示就完整显示（不限宽、不截断、不省略号）；放不下时按优先级**整项隐藏**——先隐藏标题（文件名），依次序号→缩放→尺寸，最后才隐藏视频/音频信息；空文本项自动隐藏不占位（如图片模式无视频信息、视频/音频模式无缩放）。窗口缩放/状态文字变化时实时重新布局。

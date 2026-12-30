@@ -484,87 +484,42 @@ fn emit_open_paths(app: AppHandle, paths: Vec<String>) {
     let _ = app.emit("open-paths", paths);
 }
 
-// ---------------------------------------------------------------- 窗口贴顶缝隙补偿
+// ---------------------------------------------------------------- 窗口尺寸与位置诊断
 
 /// 恢复上次窗口尺寸：不再设业务下限（用户要求最小宽高不设下限），仅拒绝明显非法的数值
 pub fn restore_size_allowed(w: f64, h: f64) -> bool {
     w.is_finite() && h.is_finite() && w >= 80.0 && h >= 60.0 && w <= 20000.0 && h <= 20000.0
 }
 
-/// 计算贴顶补偿后的窗口外框 Y：把无边框窗口保留的不可见 resize/阴影边框推到屏幕外，
-/// 使菜单栏在窗口化贴顶时真正贴住屏幕上沿。仅当窗口顶部落在屏幕上边缘 ±2×边框范围内才补偿。
-pub fn snap_top_y(monitor_top: i32, outer_y: i32, border: i32) -> Option<i32> {
-    if border <= 0 {
-        return None;
-    }
-    if outer_y >= monitor_top - border * 2 && outer_y < monitor_top + border {
-        let want = monitor_top - border;
-        if outer_y != want {
-            return Some(want);
-        }
-    }
-    None
-}
-
-#[cfg(windows)]
-fn invisible_border_y(scale: f64) -> i32 {
-    extern "system" {
-        fn GetSystemMetrics(index: i32) -> i32;
-    }
-    const SM_CYSIZEFRAME: i32 = 33;
-    const SM_CXPADDEDBORDER: i32 = 92;
-    let a = unsafe { GetSystemMetrics(SM_CYSIZEFRAME) };
-    let b = unsafe { GetSystemMetrics(SM_CXPADDEDBORDER) };
-    let px = (((a + b) as f64) * scale).round() as i32;
-    if px < 0 {
-        0
-    } else {
-        px
-    }
-}
-
-#[cfg(not(windows))]
-fn invisible_border_y(_scale: f64) -> i32 {
-    0
-}
-
-fn fix_top_edge_gap(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else { return };
-    if w.is_maximized().unwrap_or(false) || w.is_fullscreen().unwrap_or(false) {
-        return;
-    }
-    let scale = w.scale_factor().unwrap_or(1.0);
-    let border = invisible_border_y(scale);
-    if border <= 0 {
-        return;
-    }
-    let Ok(Some(m)) = w.current_monitor() else { return };
-    let Ok(pos) = w.outer_position() else { return };
-    if let Some(want) = snap_top_y(m.position().y, pos.y, border) {
-        let _ = w.set_position(tauri::PhysicalPosition::new(pos.x, want));
-    }
+/// 窗口外框与 WebView 内容区的位置偏移（关闭系统阴影后应为 0；取非负，仅用于诊断与测试）
+fn window_border_offsets(ox: i32, oy: i32, ix: i32, iy: i32) -> (i32, i32) {
+    ((ix - ox).max(0), (iy - oy).max(0))
 }
 
 #[tauri::command]
 fn window_probe(app: AppHandle) -> Value {
     let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
     let scale = w.scale_factor().unwrap_or(1.0);
-    let border = invisible_border_y(scale);
     let outer = w.outer_position().ok();
     let inner = w.inner_position().ok();
     let mon = w.current_monitor().ok().flatten();
     let mt = mon.as_ref().map(|m| m.position().y).unwrap_or(0);
     let ml = mon.as_ref().map(|m| m.position().x).unwrap_or(0);
-    let ih = inner.map(|p| p.y).unwrap_or(0);
+    let ox = outer.map(|p| p.x).unwrap_or(0);
+    let oy = outer.map(|p| p.y).unwrap_or(0);
     let ix = inner.map(|p| p.x).unwrap_or(0);
+    let iy = inner.map(|p| p.y).unwrap_or(0);
+    let (bx, by) = window_border_offsets(ox, oy, ix, iy);
     json!({
         "ok": true,
-        "borderPx": border,
+        /* v2.12.3 起 shadow=false：实际测量内容区相对外框的偏移，正常应为 0 */
+        "borderPx": bx,
+        "borderPxY": by,
         "scaleFactor": (scale * 100.0).round() / 100.0,
-        "outerX": outer.map(|p| p.x).unwrap_or(0),
-        "outerY": outer.map(|p| p.y).unwrap_or(0),
+        "outerX": ox,
+        "outerY": oy,
         "innerX": ix,
-        "innerY": ih,
+        "innerY": iy,
         "monitorTop": mt,
         "monitorLeft": ml,
         "monitorHeight": mon.as_ref().map(|m| m.size().height as i64).unwrap_or(0),
@@ -572,9 +527,9 @@ fn window_probe(app: AppHandle) -> Value {
         "fullscreen": w.is_fullscreen().unwrap_or(false),
         "innerWidth": w.inner_size().ok().map(|s| (s.width as f64 / scale).round() as i64).unwrap_or(0),
         "innerHeight": w.inner_size().ok().map(|s| (s.height as f64 / scale).round() as i64).unwrap_or(0),
-        "clientTopGap": ih - mt,
-        /* 用户可见缝隙：窗口外框 Y + 不可见边框 - 屏幕上边缘（贴顶补偿后应 ≈ 0） */
-        "visibleTopGap": outer.map(|p| p.x).unwrap_or(0) * 0 + (outer.map(|p| p.y).unwrap_or(0) + border - mt),
+        "clientTopGap": iy - mt,
+        /* 用户可见缝隙：窗口外框 Y + 实际上边框偏移 - 屏幕上边缘（shadow=false 且贴顶时应为 0） */
+        "visibleTopGap": oy + by - mt,
     })
 }
 
@@ -600,8 +555,6 @@ fn window_move_to_top(app: AppHandle, offset: Option<i32>) -> Value {
     let pos = m.position();
     let x = w.outer_position().map(|p| p.x).unwrap_or(pos.x);
     let _ = w.set_position(tauri::PhysicalPosition::new(x, pos.y + off));
-    // 有些平台/隐藏窗口不会派发 Moved 事件，这里主动补偿一次
-    fix_top_edge_gap(&app);
     json!({ "ok": true, "monitorTop": pos.y, "movedTo": pos.y + off })
 }
 
@@ -890,7 +843,6 @@ pub fn run() {
                     *app.state::<AppState>().always_on_top.lock().unwrap_or_else(|e| e.into_inner()) = true;
                 }
                 let _ = w.set_title("PV LOOK");
-                fix_top_edge_gap(app.handle());
             }
             Ok(())
         })
@@ -951,9 +903,6 @@ pub fn run() {
         .run(move |app, event| {
             if let tauri::RunEvent::WindowEvent { label, event, .. } = &event {
                 if label == "main" {
-                    if let tauri::WindowEvent::Moved(_) = event {
-                        fix_top_edge_gap(app);
-                    }
                     if let tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed = event {
                         let snapshot = app.state::<AppState>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
                         let _ = settings::write(&snapshot);
@@ -970,7 +919,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::restore_size_allowed;
-    use super::snap_top_y;
+    use super::window_border_offsets;
 
     #[test]
     fn automation_mode_guards_external_spawns() {
@@ -1016,22 +965,12 @@ mod tests {
     }
 
     #[test]
-    fn snap_top_y_only_near_edge() {
-        // 贴顶（在边框范围内）→ 外框上移到屏幕外，藏住不可见边框
-        assert_eq!(snap_top_y(0, 0, 8), Some(-8));
-        assert_eq!(snap_top_y(0, 2, 8), Some(-8));
-        assert_eq!(snap_top_y(0, 7, 8), Some(-8));
-        // 已补偿过 → 不再动（避免抖动）
-        assert_eq!(snap_top_y(0, -8, 8), None);
-        // 远离顶部（正常位置）→ 不干预
-        assert_eq!(snap_top_y(0, 40, 8), None);
-        assert_eq!(snap_top_y(0, 1080, 8), None);
-        // 多显示器顶部为负坐标同样适用
-        assert_eq!(snap_top_y(-1080, -1078, 8), Some(-1088));
-        // 无不可见边框（非 Windows/已关闭阴影）→ 不干预
-        assert_eq!(snap_top_y(0, 0, 0), None);
-        // 过度拖出屏幕（超出 2 倍边框）→ 尊重用户位置
-        assert_eq!(snap_top_y(0, -40, 8), None);
+    fn window_border_offsets_actual_measurement() {
+        // 关闭系统阴影后内容区与外框对齐，无透明内缩
+        assert_eq!(window_border_offsets(100, 200, 100, 200), (0, 0));
+        // 若未来重新出现预留边距也能正确测量（非负）
+        assert_eq!(window_border_offsets(100, 200, 108, 208), (8, 8));
+        assert_eq!(window_border_offsets(100, 200, 99, 198), (0, 0));
     }
 
     #[test]
