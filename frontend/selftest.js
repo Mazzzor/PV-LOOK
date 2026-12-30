@@ -229,24 +229,93 @@
       return;
     }
 
+    if (cfg.initialPathsCheckOnly) {
+      await step('startup_with_args', async () => {
+        const v = await pot().waitVideo(15000);
+        assert(v.ok, 'initialPaths video ready ' + JSON.stringify(v));
+        let s = await snap();
+        assert(s.folder && s.folder.toLowerCase() === cfg.mediaDir.toLowerCase() && s.name === '02-clip.mp4', 'initialPaths opened passed media file ' + JSON.stringify({ f: s.folder, n: s.name }));
+        assert(s.videoActive === true && s.videoReady === true, 'initialPaths video active/ready');
+        assert(s.albumCount === 1 && s.albumNames[0] === '02-clip.mp4', 'initialPaths single file collected only itself ' + JSON.stringify(s.albumNames));
+        assert(s.treeRootCount === 2 && s.treeNodes.every((n) => n.loaded === false && n.expanded === false), 'saved roots remain collapsed on args startup ' + JSON.stringify(s.treeNodes));
+        const autoPlaying = s.videoPaused === false;
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.25, 10000, 'initialPaths video plays');
+        let frame = null;
+        for (let i = 0; i < 25; i++) {
+          frame = window.__pot.videoFrameStats();
+          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
+          await sleep(100);
+        }
+        assert(frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'initialPaths video frame non-black ' + JSON.stringify(frame));
+        s = await snap();
+        assert(s.videoActive === true && s.videoPaused === false, 'initialPaths video playing');
+        pot().videoSeek(1.5);
+        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 1.5) < 0.8; }, 10000, 'initialPaths seek 1.5s');
+        return { folder: s.folder, name: s.name, autoPlaying: autoPlaying, frameLuma: frame.avgLuma, treeRoots: s.treeRoots, album: s.albumNames };
+      });
+      const passed = results.filter((r) => r.pass).length;
+      const report = {
+        time: new Date().toISOString(),
+        backend: 'tauri',
+        total: results.length,
+        passed: passed,
+        failed: results.length - passed,
+        consoleErrors: consoleErrors,
+        results: results,
+        ok: passed === results.length && consoleErrors.length === 0,
+      };
+      console.error = origError;
+      await window.potApi.selftestDone(report);
+      return;
+    }
+
     if (cfg.restartCheckOnly) {
       await step('source_isolation_restart', async () => {
         const s = await snap();
-        assert(s.folder && s.folder.toLowerCase() === cfg.sampleDir.toLowerCase(), 'restore reopened lastFolder ' + s.folder);
-        assert(s.count > 0, 'restore loaded folder content ' + s.count);
-        assert(s.treeRootCount === 0 && Array.isArray(s.treeRoots) && s.treeRoots.length === 0, 'restore lastFolder did not add tree root ' + JSON.stringify({ r: s.treeRoots, c: s.treeRootCount }));
-        assert(Array.isArray(s.treeNodes) && s.treeNodes.length === 0, 'restore did not create tree nodes ' + JSON.stringify(s.treeNodes));
-        assert(s.albumCount === 0, 'restore did not write album ' + s.albumCount);
-        return { folder: s.folder, roots: s.treeRoots, nodes: s.treeNodes.length, album: s.albumCount };
+        /* v2.12.0：正常启动停在空状态，不自动恢复 lastFolder/lastFile、不自动打开历史根，也不自动写专辑 */
+        assert(s.folder == null || s.folder === '', 'startup must not auto-open folder: ' + JSON.stringify(s.folder));
+        assert(s.count === 0 && s.index === -1 && !s.name && !s.path, 'startup empty items/index ' + JSON.stringify({ c: s.count, i: s.index, n: s.name, p: s.path }));
+        assert(s.emptyVisible === true && s.emptyTitle.indexOf('打开图片或文件夹') !== -1, 'startup empty state visible ' + JSON.stringify({ v: s.emptyVisible, t: s.emptyTitle }));
+        assert(s.statusName === '未打开图片', 'startup statusName ' + s.statusName);
+        assert(s.videoActive === false && s.audioActive === false && s.videoReady === false, 'startup no media active');
+        assert(s.albumCount === 0 && s.sideTab === 'album', 'startup album empty + default album tab ' + JSON.stringify({ a: s.albumCount, t: s.sideTab }));
+        /* 上次保存的 lastFolder/lastFile 仍可有效存在（cleanup 保存了视频），并已记录到 prefs，但不会被自动打开 */
+        assert(s.savedLastFolder && s.savedLastFolder.toLowerCase() === cfg.mediaDir.toLowerCase(), 'saved lastFolder kept ' + s.savedLastFolder);
+        assert(s.savedLastFile && s.savedLastFile.toLowerCase() === cfg.videoFiles.mp4.toLowerCase(), 'saved lastFile video kept ' + s.savedLastFile);
+        assert(await window.potApi.exists(s.savedLastFile), 'saved lastFile exists on disk');
+        /* 已保存 treeRoots 恢复到树标签：只展示根，未展开/未加载，不设为当前目录 */
+        const expectRoots = [cfg.sampleDir.toLowerCase(), cfg.mediaDir.toLowerCase()].sort();
+        const gotRoots = (s.treeRoots || []).map((x) => String(x).toLowerCase()).sort();
+        assert(s.treeRootCount === 2 && JSON.stringify(gotRoots) === JSON.stringify(expectRoots), 'saved treeRoots restored ' + JSON.stringify({ got: s.treeRoots, expect: expectRoots }));
+        assert(Array.isArray(s.treeNodes) && s.treeNodes.length === 2, 'only saved roots nodes created ' + JSON.stringify(s.treeNodes));
+        assert(s.treeNodes.every((n) => n.isRoot === true && n.loaded === false && n.expanded === false), 'saved roots not auto-expanded/loaded ' + JSON.stringify(s.treeNodes));
+        assert(s.treeRowCount === 2, 'tree renders roots only ' + s.treeRowCount);
+        return { folder: s.folder, roots: s.treeRoots, nodes: s.treeNodes, album: s.albumCount, savedLastFile: s.savedLastFile };
+      });
+      await step('startup_no_autoplay', async () => {
+        await sleep(450);
+        const s = await snap();
+        assert(s.folder == null || s.folder === '', 'no folder opened after delay: ' + JSON.stringify(s.folder));
+        assert(s.count === 0 && s.index === -1 && !s.name && !s.path && s.imageSrc === '', 'no item/image shown ' + JSON.stringify({ c: s.count, i: s.index, n: s.name, src: s.imageSrc }));
+        assert(s.emptyVisible === true && s.statusName === '未打开图片', 'still empty state ' + JSON.stringify({ e: s.emptyVisible, st: s.statusName }));
+        assert(s.videoActive === false && s.audioActive === false && s.videoReady === false && s.videoCurrentTime === 0, 'no video/audio playback ' + JSON.stringify({ va: s.videoActive, aa: s.audioActive, vr: s.videoReady, t: s.videoCurrentTime }));
+        assert(s.albumCount === 0 && s.albumBadge === '0', 'album stays empty ' + s.albumCount);
+        assert(s.savedLastFile && s.savedLastFile.toLowerCase() === cfg.videoFiles.mp4.toLowerCase() && await window.potApi.exists(s.savedLastFile), 'last saved video still recorded + exists');
+        const v = document.getElementById('video');
+        assert(v && v.paused === true && !v.getAttribute('src') && !v.currentSrc, 'video element has no source and is paused ' + JSON.stringify({ paused: v && v.paused, src: v && v.getAttribute('src'), cur: v && v.currentSrc }));
+        const layer = document.getElementById('video-layer');
+        assert(layer && layer.hidden === true && getComputedStyle(layer).display === 'none', 'video layer hidden on startup');
+        return { autoOpened: false, videoActive: s.videoActive, album: s.albumCount, statusName: s.statusName, savedLastFile: s.savedLastFile };
       });
       await step('album_restart_clear', async () => {
         const s = await snap();
         assert(s.sideTab === 'album', 'restart default tab album ' + s.sideTab);
         assert(s.albumCount === 0 && s.albumBadge === '0', 'album cleared after restart ' + s.albumCount + ' badge ' + s.albumBadge);
         assert(s.albumEmptyVisible === true && s.albumEmptyText.indexOf('打开图片或视频') !== -1, 'album empty hint after restart ' + s.albumEmptyText);
-        assert(s.count > 0 && s.folder && s.folder.toLowerCase() === cfg.sampleDir.toLowerCase(), 'startup restored folder ' + s.folder + ' count ' + s.count);
+        assert(s.count === 0 && (s.folder == null || s.folder === '') && s.emptyVisible === true && s.statusName === '未打开图片', 'startup empty state ' + JSON.stringify({ c: s.count, f: s.folder, e: s.emptyVisible, st: s.statusName }));
         assert(s.albumCount === 0, 'startup restore did not write album');
-        return { restoredFolder: s.folder, restoredCount: s.count, albumCount: s.albumCount };
+        return { restoredFolder: s.folder, restoredCount: s.count, albumCount: s.albumCount, statusName: s.statusName };
       });
       const passed = results.filter((r) => r.pass).length;
       const report = {
@@ -3067,15 +3136,36 @@
 
     await step('cleanup', async () => {
       await api.removeTree(tmpDir);
-      /* v2.10.0：清空目录树根后外部打开 sampleDir 作为 lastFolder，重启阶段验证恢复 lastFolder 不自动加根 */
-      await pot().resetTreeRoots([]);
+      /* v2.12.0：重启前保存两个 treeRoots + lastFolder/lastFile 指向有效视频，重启阶段验证空状态启动且不自动播放，同时树根仅展示不展开 */
+      if (cfg.hasVideos) {
+        await pot().resetTreeRoots([sampleDir, cfg.mediaDir]);
+        await waitImage();
+        await sleep(160);
+        await pot().openFolder(cfg.mediaDir, { source: 'external', collectAlbum: false });
+        await waitImage();
+        pot().loadImage(1);
+        const v = await pot().waitVideo(15000);
+        assert(v.ok, 'cleanup saved video ready ' + JSON.stringify(v));
+        if (!(await snap()).videoPaused) pot().togglePlay();
+        await sleep(160);
+        await pot().savePrefsNow();
+        await sleep(140);
+        const s = await snap();
+        assert(s.folder && s.folder.toLowerCase() === cfg.mediaDir.toLowerCase() && s.path && s.path.toLowerCase() === cfg.videoFiles.mp4.toLowerCase(), 'cleanup saved lastFolder/lastFile video ' + JSON.stringify({ f: s.folder, p: s.path }));
+        const rs = s.treeRoots.map((x) => String(x).toLowerCase()).sort();
+        const es = [sampleDir.toLowerCase(), cfg.mediaDir.toLowerCase()].sort();
+        assert(JSON.stringify(rs) === JSON.stringify(es), 'cleanup saved two tree roots ' + JSON.stringify(s.treeRoots));
+        return { folder: s.folder, lastFile: s.path, roots: s.treeRoots };
+      }
+      await pot().resetTreeRoots([sampleDir]);
+      await waitImage();
       await pot().openFolder(sampleDir, { source: 'external', collectAlbum: false });
       await waitImage();
       await pot().savePrefsNow();
       await sleep(120);
       const s = await snap();
-      assert(s.treeRootCount === 0 && s.folder.toLowerCase() === sampleDir.toLowerCase(), 'cleanup prepared lastFolder with empty tree');
-      return { folder: s.folder, roots: s.treeRoots };
+      assert(s.treeRootCount === 1 && s.folder && s.folder.toLowerCase() === sampleDir.toLowerCase(), 'cleanup prepared lastFolder image');
+      return { folder: s.folder, lastFile: s.path, roots: s.treeRoots };
     });
 
     const passed = results.filter((r) => r.pass).length;

@@ -1,5 +1,5 @@
 {
-  "time": "2026-12-30T11:06:49.420Z",
+  "time": "2026-12-30T11:39:25.582Z",
   "exe": "F:\\AI\\Cindy\\PV\\src-tauri\\target\\release\\pv-look.exe",
   "ok": true,
   "total": 4,
@@ -8,7 +8,7 @@
     {
       "phase": 1,
       "ok": true,
-      "ms": 1771,
+      "ms": 2213,
       "exitCode": 0,
       "checks": [
         "default_100_unmuted",
@@ -19,7 +19,7 @@
     {
       "phase": 2,
       "ok": true,
-      "ms": 1762,
+      "ms": 2408,
       "exitCode": 0,
       "checks": [
         "restored_37_state",
@@ -31,7 +31,7 @@
     {
       "phase": 3,
       "ok": true,
-      "ms": 1555,
+      "ms": 2492,
       "exitCode": 0,
       "checks": [
         "restored_muted_state",
@@ -44,7 +44,7 @@
     {
       "phase": 4,
       "ok": true,
-      "ms": 1663,
+      "ms": 2306,
       "exitCode": 0,
       "checks": [
         "restored_zero_state",

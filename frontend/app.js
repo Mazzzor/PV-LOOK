@@ -198,6 +198,7 @@
   const state = {
     folder: null,
     folderName: '',
+    folderSource: null,
     folderSeq: 0,
     items: [],
     index: -1,
@@ -1025,6 +1026,7 @@
     const folderChanged = !state.folder || !samePath(state.folder, res.folder);
     state.folder = res.folder;
     state.folderName = res.name || baseName(res.folder);
+    state.folderSource = source;
     state.gridSelected = -1;
     state.prefs.lastFolder = res.folder;
 
@@ -1282,7 +1284,7 @@
     schedulePrefetch();
     updateChrome();
     /* 当前图片所在目录被折叠时（用户切换图片 / 幻灯片推进），自动展开并滚动到当前行 */
-    if (currentRowIndexNow() < 0 && state.folder && !state.searchQuery) scheduleRevealCurrentFolder();
+    if (currentRowIndexNow() < 0 && state.folder && state.folderSource === 'tree' && !state.searchQuery) scheduleRevealCurrentFolder();
   }
 
   /* 加载流水线：
@@ -2036,7 +2038,7 @@
     savePrefs({ lastFile: item.path, lastFolder: state.folder });
     applyVideoPrefs();
     updateChrome();
-    if (currentRowIndexNow() < 0 && state.folder && !state.searchQuery) scheduleRevealCurrentFolder();
+    if (currentRowIndexNow() < 0 && state.folder && state.folderSource === 'tree' && !state.searchQuery) scheduleRevealCurrentFolder();
 
     if (isAudio) {
       let direct = core.isDirectAudio(item.name);
@@ -3780,6 +3782,7 @@
     if (state.slideshow.active) pauseSlideshow();
     state.folder = null;
     state.folderName = '';
+    state.folderSource = null;
     state.items = [];
     state.index = -1;
     state.gridSelected = -1;
@@ -6138,53 +6141,22 @@
       relayout();
     });
 
-    /* 打开启动目标：命令行路径 > 上次目录 > 第一个历史根 */
-    let opened = false;
+    /* v2.12.0 启动目标：仅命令行/文件关联等 initialPaths 自动打开并播放；正常启动不恢复上次文件夹/历史根，停在空状态 */
     if (info.initialPaths && info.initialPaths.length) {
-      try { opened = await openPaths(info.initialPaths); } catch (e) { opened = false; }
-    } else if (prefs.lastFolder) {
-      try { opened = await openFolder(prefs.lastFolder, { source: 'restore', selectFile: prefs.lastFile, collectAlbum: false }); } catch (e) { opened = false; }
+      try { await openPaths(info.initialPaths); } catch (e) { /* 打开失败保持空状态 */ }
+    } else {
+      state.folder = null;
+      state.folderName = '';
+      state.items = [];
+      state.index = -1;
+      showEmpty();
+      updateChrome();
     }
-    if (!opened) {
-      const roots = state.tree.roots.slice();
-      for (const rk of roots) {
-        const n = state.tree.nodes.get(rk);
-        if (!n) continue;
-        try {
-          const ok = await openFolder(n.path, { source: 'restore', collectAlbum: false });
-          if (ok) { opened = true; break; }
-        } catch (e) { /* try next root */ }
-      }
-    }
-    if (!opened && !state.folder) showEmpty();
+    /* 已保存的 treeRoots 仅作为根节点展示（collapsed/unloaded），不自动展开/加载根下内容，不设为当前目录 */
     relayout();
     window.__potReady = true;
     try { api.signalReady(); } catch (e) { /* 非基准模式无监听，忽略 */ }
     scheduleBackgroundUpdateCheck();
-
-    /* 首屏就绪后再后台加载未加载的历史根，并静默剔除已不存在的根 */
-    setTimeout(async () => {
-      let changed = false;
-      const roots = state.tree.roots.slice();
-      for (const rk of roots) {
-        const n = state.tree.nodes.get(rk);
-        if (!n) continue;
-        if (!n.loaded && !n.loading) {
-          const ok = await loadTreeChildren(n);
-          if (!ok && (n.errorCode === 'ENOENT' || n.errorCode === 'ENOTDIR')) {
-            state.tree.roots = state.tree.roots.filter((k) => k !== rk);
-            state.tree.nodes.delete(rk);
-            changed = true;
-          } else if (ok) {
-            n.expanded = true;
-          }
-        }
-      }
-      if (changed) saveTreePrefs();
-      sortTreeRoots();
-      renderTree();
-      updateChrome();
-    }, 30);
   }
 
   /* ================= 测试钩子（自测 / 性能基准脚本使用） ================= */
@@ -6347,6 +6319,8 @@
         transform: els.image.style.transform,
         imageSrc: els.image.getAttribute('src') || '',
         ready: !!window.__potReady,
+        savedLastFolder: state.prefs.lastFolder || null,
+        savedLastFile: state.prefs.lastFile || null,
         videoActive: state.video.active,
         mediaKind: state.video.kind || '',
         audioActive: state.video.active && state.video.kind === 'audio',

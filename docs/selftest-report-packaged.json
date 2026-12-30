@@ -3,7 +3,7 @@
   "consoleErrors": [],
   "failed": 0,
   "ok": true,
-  "passed": 52,
+  "passed": 54,
   "results": [
     {
       "detail": {
@@ -11,7 +11,7 @@
         "tab": "album",
         "title": "PV LOOK"
       },
-      "ms": 1,
+      "ms": 0,
       "name": "app_ready",
       "pass": true
     },
@@ -21,7 +21,7 @@
         "count": 12,
         "stage": "988x736"
       },
-      "ms": 75,
+      "ms": 59,
       "name": "open_folder",
       "pass": true
     },
@@ -32,7 +32,7 @@
         "baseCount": 12,
         "longCount": 163
       },
-      "ms": 4860,
+      "ms": 4800,
       "name": "album_temp_list",
       "pass": true
     },
@@ -41,7 +41,7 @@
         "ok": true,
         "total": 163
       },
-      "ms": 2912,
+      "ms": 2893,
       "name": "search_tab_isolation",
       "pass": true
     },
@@ -50,7 +50,7 @@
         "remaining": 165,
         "toast": "文件不存在或已被移动：m1.png"
       },
-      "ms": 1152,
+      "ms": 1153,
       "name": "album_missing_item",
       "pass": true
     },
@@ -117,7 +117,7 @@
           "ok": true
         }
       ],
-      "ms": 234,
+      "ms": 199,
       "name": "all_formats_load",
       "pass": true
     },
@@ -125,7 +125,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 17,
+      "ms": 13,
       "name": "navigation",
       "pass": true
     },
@@ -133,7 +133,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 84,
+      "ms": 86,
       "name": "zoom_pan_rotate",
       "pass": true
     },
@@ -141,7 +141,7 @@
       "detail": {
         "roots": 1
       },
-      "ms": 1194,
+      "ms": 1489,
       "name": "tree_panel",
       "pass": true
     },
@@ -150,7 +150,7 @@
         "after": 2300,
         "before": 2300
       },
-      "ms": 1021,
+      "ms": 989,
       "name": "long_list_scroll",
       "pass": true
     },
@@ -204,7 +204,7 @@
           ]
         }
       },
-      "ms": 4302,
+      "ms": 4207,
       "name": "playlist_sticky_folder",
       "pass": true
     },
@@ -214,7 +214,7 @@
         "duration": 8,
         "subtitle": "02-clip.srt"
       },
-      "ms": 122,
+      "ms": 105,
       "name": "video_mixed_list",
       "pass": true
     },
@@ -222,7 +222,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 3437,
+      "ms": 3448,
       "name": "video_playback_controls",
       "pass": true
     },
@@ -246,7 +246,7 @@
           "x": 8,
           "y": 36
         },
-        "frameLuma": 127.66,
+        "frameLuma": 127.67,
         "fullscreen": {
           "h": 720,
           "w": 1280,
@@ -278,7 +278,7 @@
           "y": 126.13
         }
       },
-      "ms": 6523,
+      "ms": 6593,
       "name": "video_fit_window",
       "pass": true
     },
@@ -287,16 +287,16 @@
         "ok": true,
         "step": 2
       },
-      "ms": 1335,
+      "ms": 1358,
       "name": "wheel_volume_step",
       "pass": true
     },
     {
       "detail": {
         "mode": "remux",
-        "reopenMs": 161
+        "reopenMs": 144
       },
-      "ms": 575,
+      "ms": 581,
       "name": "video_remux_embedded_sub",
       "pass": true
     },
@@ -307,7 +307,7 @@
         "hevc": "transcode",
         "webm": "direct"
       },
-      "ms": 3548,
+      "ms": 3918,
       "name": "video_formats_transcode",
       "pass": true
     },
@@ -321,34 +321,34 @@
         },
         "main10": "transcode"
       },
-      "ms": 4841,
+      "ms": 5939,
       "name": "hevc_mp4_transcode",
       "pass": true
     },
     {
       "detail": {
-        "firstMs": 1441,
+        "firstMs": 1619,
         "frameLuma": 127.73,
         "hwAvailable": true,
         "hwdec": "d3d11va",
-        "seekLuma": 127.8,
+        "seekLuma": 127.67,
         "status": "视频 MP4(MOV) · HEVC / AAC · 0:03 · 转码 · 硬解 d3d11va"
       },
-      "ms": 1731,
+      "ms": 1960,
       "name": "hevc_hwdec",
       "pass": true
     },
     {
       "detail": {
-        "doneMs": 3755,
-        "firstMs": 768,
+        "doneMs": 4526,
+        "firstMs": 830,
         "frame40Luma": 127.79,
         "frameLuma": 127.87,
-        "reopenMs": 279,
+        "reopenMs": 424,
         "streamingAtReady": true,
         "streamingBeforeSeek": true
       },
-      "ms": 5231,
+      "ms": 6249,
       "name": "hevc_88s_stream_bench",
       "pass": true
     },
@@ -371,14 +371,14 @@
         "04-mpeg2-ac3.ts": {
           "dur": 2.02,
           "h": 720,
-          "luma": 127.9,
+          "luma": 127.85,
           "mode": "transcode",
           "w": 1280
         },
         "05-h264-mp2.ts": {
           "dur": 2.08,
           "h": 720,
-          "luma": 127.89,
+          "luma": 127.86,
           "mode": "remux",
           "w": 1280
         },
@@ -397,31 +397,31 @@
           "w": 1280
         },
         "08-avchd.mts": {
-          "dur": 2.1,
+          "dur": 2.02,
           "h": 720,
           "luma": 127.89,
           "mode": "remux",
           "w": 1280
         },
         "09-offset.ts": {
-          "dur": 3.1,
+          "dur": 3.02,
           "h": 720,
-          "luma": 127.86,
+          "luma": 127.89,
           "mode": "remux",
           "w": 1280
         },
         "10-discont.ts": {
-          "dur": 4.06,
+          "dur": 61.94,
           "h": 720,
           "luma": 127.89,
           "mode": "remux",
           "w": 1280
         },
         "broken": "无法识别的媒体流或格式不受支持",
-        "offsetDuration": 3.1,
+        "offsetDuration": 3.02,
         "userlikeSeek": 5
       },
-      "ms": 12322,
+      "ms": 13644,
       "name": "ts_variants",
       "pass": true
     },
@@ -431,7 +431,7 @@
         "cover": true,
         "title": "夜曲测试"
       },
-      "ms": 254,
+      "ms": 218,
       "name": "audio_mixed_list",
       "pass": true
     },
@@ -439,7 +439,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 2892,
+      "ms": 2842,
       "name": "audio_playback_controls",
       "pass": true
     },
@@ -454,7 +454,7 @@
         "wav": "direct",
         "wma": "audio"
       },
-      "ms": 2630,
+      "ms": 3415,
       "name": "audio_formats_transcode",
       "pass": true
     },
@@ -462,7 +462,7 @@
       "detail": {
         "cells": 35
       },
-      "ms": 432,
+      "ms": 458,
       "name": "grid_view",
       "pass": true
     },
@@ -470,7 +470,7 @@
       "detail": {
         "advancedTo": 1
       },
-      "ms": 3323,
+      "ms": 3327,
       "name": "slideshow",
       "pass": true
     },
@@ -478,7 +478,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 957,
+      "ms": 952,
       "name": "rename_delete",
       "pass": true
     },
@@ -486,7 +486,7 @@
       "detail": {
         "capped": 8
       },
-      "ms": 1289,
+      "ms": 1353,
       "name": "album_cap",
       "pass": true
     },
@@ -494,7 +494,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 144,
+      "ms": 178,
       "name": "robustness",
       "pass": true
     },
@@ -502,7 +502,7 @@
       "detail": {
         "ok": true
       },
-      "ms": 358,
+      "ms": 353,
       "name": "menus_dialogs",
       "pass": true
     },
@@ -555,7 +555,7 @@
           160
         ]
       },
-      "ms": 9668,
+      "ms": 9812,
       "name": "menu_dropdown",
       "pass": true
     },
@@ -564,7 +564,7 @@
         "cleared": 28,
         "left": 0
       },
-      "ms": 1470,
+      "ms": 1911,
       "name": "media_cache_menu",
       "pass": true
     },
@@ -572,7 +572,7 @@
       "detail": {
         "stray403": true
       },
-      "ms": 3,
+      "ms": 14,
       "name": "whitelist_denied",
       "pass": true
     },
@@ -580,17 +580,17 @@
       "detail": {
         "huge": "8000x6000"
       },
-      "ms": 771,
+      "ms": 874,
       "name": "imgserver_stream",
       "pass": true
     },
     {
       "detail": {
-        "outPath": "C:\\Users\\50876\\AppData\\Local\\Temp\\pot-tauri-st-zrbsqP\\media-cache\\406efd4ae7f4b435.mp4",
+        "outPath": "C:\\Users\\50876\\AppData\\Local\\Temp\\pot-tauri-st-i9c45w\\media-cache\\d5764a6a5be680ee.mp4",
         "probeMode": "remux",
-        "sidecar": "C:\\Users\\50876\\AppData\\Local\\Temp\\pot-tauri-st-zrbsqP\\media-cache\\406efd4ae7f4b435.done"
+        "sidecar": "C:\\Users\\50876\\AppData\\Local\\Temp\\pot-tauri-st-i9c45w\\media-cache\\d5764a6a5be680ee.done"
       },
-      "ms": 384,
+      "ms": 711,
       "name": "cache_integrity",
       "pass": true
     },
@@ -604,7 +604,7 @@
           "y": 12
         }
       },
-      "ms": 704,
+      "ms": 926,
       "name": "tb_info_status",
       "pass": true
     },
@@ -795,7 +795,7 @@
           }
         }
       },
-      "ms": 8148,
+      "ms": 8511,
       "name": "controlbar_responsive",
       "pass": true
     },
@@ -822,7 +822,7 @@
           820
         ]
       },
-      "ms": 2153,
+      "ms": 2175,
       "name": "window_min_size",
       "pass": true
     },
@@ -836,7 +836,7 @@
           "narrow"
         ]
       },
-      "ms": 4513,
+      "ms": 4587,
       "name": "sidebar_close",
       "pass": true
     },
@@ -846,7 +846,7 @@
         "vgapAfterSnap": 0,
         "vgapFar": 168
       },
-      "ms": 538,
+      "ms": 617,
       "name": "window_top_edge_gap",
       "pass": true
     },
@@ -861,7 +861,7 @@
         ],
         "revealPath": "F:\\AI\\Cindy\\PV\\test\\.data\\sample\\01-日落山景.png"
       },
-      "ms": 1843,
+      "ms": 2007,
       "name": "context_menu",
       "pass": true
     },
@@ -869,7 +869,7 @@
       "detail": {
         "errorCount": 2
       },
-      "ms": 748,
+      "ms": 750,
       "name": "unhandled_error_recovery",
       "pass": true
     },
@@ -887,7 +887,7 @@
           "b1.png"
         ]
       },
-      "ms": 1984,
+      "ms": 1964,
       "name": "source_isolation_external",
       "pass": true
     },
@@ -901,45 +901,79 @@
         ],
         "treeVideo": "02-clip.mp4"
       },
-      "ms": 2417,
+      "ms": 2380,
       "name": "source_isolation_tree",
       "pass": true
     },
     {
       "detail": {
-        "privateMB": 41.61,
+        "privateMB": 41.02,
         "settingsFile": "%APPDATA%\\PVLOOK\\settings.json",
-        "workingSetMB": 88.6
+        "workingSetMB": 88.07
       },
-      "ms": 48,
+      "ms": 274,
       "name": "settings_persistence",
       "pass": true
     },
     {
       "detail": {
-        "folder": "F:\\AI\\Cindy\\PV\\test\\.data\\sample",
-        "roots": []
+        "folder": "F:\\AI\\Cindy\\PV\\test\\.data\\media",
+        "lastFile": "F:\\AI\\Cindy\\PV\\test\\.data\\media\\02-clip.mp4",
+        "roots": [
+          "F:\\AI\\Cindy\\PV\\test\\.data\\media",
+          "F:\\AI\\Cindy\\PV\\test\\.data\\sample"
+        ]
       },
-      "ms": 154,
+      "ms": 562,
       "name": "cleanup",
       "pass": true
     },
     {
       "detail": {
         "album": 0,
-        "folder": "F:\\AI\\Cindy\\PV\\test\\.data\\sample",
-        "nodes": 0,
-        "roots": []
+        "folder": null,
+        "nodes": [
+          {
+            "expanded": false,
+            "isRoot": true,
+            "loaded": false,
+            "path": "F:\\AI\\Cindy\\PV\\test\\.data\\media"
+          },
+          {
+            "expanded": false,
+            "isRoot": true,
+            "loaded": false,
+            "path": "F:\\AI\\Cindy\\PV\\test\\.data\\sample"
+          }
+        ],
+        "roots": [
+          "F:\\AI\\Cindy\\PV\\test\\.data\\media",
+          "F:\\AI\\Cindy\\PV\\test\\.data\\sample"
+        ],
+        "savedLastFile": "F:\\AI\\Cindy\\PV\\test\\.data\\media\\02-clip.mp4"
       },
-      "ms": 1,
+      "ms": 20,
       "name": "source_isolation_restart",
       "pass": true
     },
     {
       "detail": {
+        "album": 0,
+        "autoOpened": false,
+        "savedLastFile": "F:\\AI\\Cindy\\PV\\test\\.data\\media\\02-clip.mp4",
+        "statusName": "未打开图片",
+        "videoActive": false
+      },
+      "ms": 492,
+      "name": "startup_no_autoplay",
+      "pass": true
+    },
+    {
+      "detail": {
         "albumCount": 0,
-        "restoredCount": 12,
-        "restoredFolder": "F:\\AI\\Cindy\\PV\\test\\.data\\sample"
+        "restoredCount": 0,
+        "restoredFolder": null,
+        "statusName": "未打开图片"
       },
       "ms": 0,
       "name": "album_restart_clear",
@@ -947,10 +981,28 @@
     },
     {
       "detail": {
+        "album": [
+          "02-clip.mp4"
+        ],
+        "autoPlaying": true,
+        "folder": "F:\\AI\\Cindy\\PV\\test\\.data\\media",
+        "frameLuma": 125.38,
+        "name": "02-clip.mp4",
+        "treeRoots": [
+          "F:\\AI\\Cindy\\PV\\test\\.data\\media",
+          "F:\\AI\\Cindy\\PV\\test\\.data\\sample"
+        ]
+      },
+      "ms": 314,
+      "name": "startup_with_args",
+      "pass": true
+    },
+    {
+      "detail": {
         "count": 20,
         "toast": "该目录媒体文件过多，仅显示前 20 项"
       },
-      "ms": 301,
+      "ms": 262,
       "name": "huge_folder_truncated",
       "pass": true
     },
@@ -959,7 +1011,7 @@
         "count": 20,
         "toast": "目标文件超出目录显示上限（前 20 项），无法定位"
       },
-      "ms": 279,
+      "ms": 498,
       "name": "truncated_select",
       "pass": true
     },
@@ -969,7 +1021,7 @@
         "cap": 5,
         "purged": 3
       },
-      "ms": 2381,
+      "ms": 2582,
       "name": "tree_data_cap",
       "pass": true
     },
@@ -979,11 +1031,11 @@
         "hwdec": "software",
         "status": "视频 MP4(MOV) · HEVC / AAC · 0:03 · 转码"
       },
-      "ms": 1509,
+      "ms": 1568,
       "name": "hevc_hwdec_off",
       "pass": true
     }
   ],
-  "time": "2026-12-30T11:06:30.611Z",
-  "total": 52
+  "time": "2026-12-30T11:44:56.985Z",
+  "total": 54
 }

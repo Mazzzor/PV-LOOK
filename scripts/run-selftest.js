@@ -22,7 +22,7 @@ const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'pot-tauri-st-'));
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 const t0 = Date.now();
 
-function runPhase(phase, extraCfg, waitMs, extraEnv) {
+function runPhase(phase, extraCfg, waitMs, extraEnv, extraArgs) {
   return new Promise((resolve) => {
     const outFile = path.join(userData, 'report-' + phase + '.json');
     try { fs.unlinkSync(outFile); } catch (e) { /* ignore */ }
@@ -33,7 +33,7 @@ function runPhase(phase, extraCfg, waitMs, extraEnv) {
       POT_SELFTEST_OUT: outFile,
       POT_SELFTEST_CONFIG: JSON.stringify(Object.assign({}, cfg, extraCfg || {})),
     }, extraEnv || {});
-    const child = cp.spawn(exe, [], { env, stdio: 'ignore', windowsHide: true });
+    const child = cp.spawn(exe, Array.isArray(extraArgs) ? extraArgs : [], { env, stdio: 'ignore', windowsHide: true });
     let exited = false;
     let settled = false;
     child.on('exit', () => { exited = true; });
@@ -76,7 +76,7 @@ function cleanup() {
     cleanup();
     process.exit(2);
   }
-  const mergePhase = (phase, extraCfg, waitMs, extraEnv, stepName) => runPhase(phase, extraCfg, waitMs, extraEnv).then((res) => {
+  const mergePhase = (phase, extraCfg, waitMs, extraEnv, stepName, extraArgs) => runPhase(phase, extraCfg, waitMs, extraEnv, extraArgs).then((res) => {
     if (res.report && Array.isArray(res.report.results)) {
       for (const r of res.report.results) report.results.push(r);
       if (Array.isArray(res.report.consoleErrors) && res.report.consoleErrors.length) {
@@ -89,6 +89,10 @@ function cleanup() {
   /* 重启校验：同一 userData 再启动一次，验证默认专辑纯内存（重启清空）且启动恢复不写入专辑 */
   if (report.ok) {
     await mergePhase('restart', { restartCheckOnly: true }, 60000, null, 'album_restart_clear');
+    /* 带命令行启动参数（文件关联/命令行路径）仍正常打开并播放视频；同一 userData 保留已保存树根作为对照 */
+    if (cfg.hasVideos && cfg.videoFiles && cfg.videoFiles.mp4) {
+      await mergePhase('startup_args', { initialPathsCheckOnly: true }, 60000, null, 'startup_with_args', [cfg.videoFiles.mp4]);
+    }
     /* 大目录截断：独立进程用低上限 POT_FOLDER_ITEM_LIMIT=20 验证 truncated 标记与 toast */
     if (cfg.longList) {
       await mergePhase('truncation', { truncationCheckOnly: true }, 90000, { POT_FOLDER_ITEM_LIMIT: '20', POT_TREE_DATA_MAX_NODES: '5' }, 'huge_folder_truncated');
