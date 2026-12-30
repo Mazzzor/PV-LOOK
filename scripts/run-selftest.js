@@ -93,6 +93,10 @@ function cleanup() {
     if (cfg.longList) {
       await mergePhase('truncation', { truncationCheckOnly: true }, 90000, { POT_FOLDER_ITEM_LIMIT: '20', POT_TREE_DATA_MAX_NODES: '5' }, 'huge_folder_truncated');
     }
+    /* 强制软解 phase：POT_HWDEC=0，验证 videoHwdec === 'software' 且播放正常 */
+    if (cfg.hasHevc) {
+      await mergePhase('hwdec_off', { hwdecOffCheckOnly: true }, 90000, { POT_HWDEC: '0' }, 'hevc_hwdec_off');
+    }
     report.total = report.results.length;
     report.passed = report.results.filter((r) => r.pass).length;
     report.failed = report.total - report.passed;

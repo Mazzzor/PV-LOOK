@@ -1,4 +1,25 @@
-# 性能与体积报告（v2.8.0：复查修复批次）
+# 性能与体积报告（v2.9.0：转码路径硬件解码）
+
+> **v2.9.0 变更说明（2026-12-30）**：新增转码路径硬件解码（仅 `transcode` 及 remux 回退/seek 临时流；直连与 remux copy 不经过解码）。`transcode_args_full` 支持 `-hwaccel <name>`（位于 `-i` 前、不设 `-hwaccel_output_format`）；启动后台预热探测 `ffmpeg -hwaccels` 并按 `d3d11va → cuda → qsv → dxva2` 用 `hwdec-probe.mp4` 逐项校验缓存；探测进行中任务按软件解码继续不阻塞。首个编码器先试硬件解码，失败（非取消/终止）时同编码器软件重试一次，后续编码器软件；每任务最多一次额外重试；同一 hwaccel 本会话失败 2 次后移出候选缓存。`job_status.hwdec` 返回实际解码（`pending`→名称或 `software`），`prepare`/`prepare_seek` 非阻塞提示，前端快照 `videoHwdec`，信息条在转码后追加 `· 硬解 <名称>`（软解不显示）。开关 `POT_HWDEC`：未设置/`auto`/空=自动；`0`/`off`/`none`/`software`=强制软件；指定名称=仅该名称（仍需探测通过）。
+>
+> **本机探测结果**：`d3d11va` 通过校验并作为默认硬解（`cuda` 校验未通过，`qsv`/`dxva2` 本机不可用）。
+>
+> **88s 720p30 HEVC 软解（`POT_HWDEC=0`）vs 硬解（默认 `d3d11va`）对比**（同机 i5-12600KF / RTX 5060 / ffmpeg 9.0.2，隐藏窗口，先清空隔离媒体缓存）：
+>
+> | 指标 | 硬解（默认自动，实际 `d3d11va`） | 软解（`POT_HWDEC=0`） | 备注 |
+> | --- | ---: | ---: | --- |
+> | perf 全量 `hevc_stream_fast_start.firstFrameMs` | 1004 ms | 541 ms | 打开→首帧出画（≤1500ms 检查均通过） |
+> | perf 全量 `transcodeDoneMs` | 4310 ms | 2675 ms | 打开→完整缓存写完 |
+> | perf 全量 `reopenMs` | 373 ms | 325 ms | 切走再开缓存命中 |
+> | perf 全量 `startupMs` / `workingSetMB` | 1379 ms / 74.82 MB | 1011 ms / 29.54 MB | 硬解轮工作集更高（含 GPU/D3D 相关占用，如实记录） |
+> | 聚焦基准交替 3 次：`firstMs`（中位） | 911 ms（852–1177） | 792 ms（538–834） | 报告写出后自动退出的单文件隐藏运行，启动预热完成后计时 |
+> | 聚焦基准：`doneMs`（中位） | 4207 ms（4043–4318） | 3074 ms（3037–3332） | 同上 |
+> | 聚焦基准：`reopenMs`（中位） | 521 ms（501–548） | 457 ms（350–547） | 同上 |
+> | **ffmpeg 子进程累计 CPU 时间**（3 次） | 10.67 / 10.45 / 10.20 s（中位 10.45 s） | 15.52 / 15.86 / 15.72 s（中位 15.72 s） | PowerShell `Get-Process` 每 50ms 采样所有 `ffmpeg*` 子进程，各 PID 峰值 CPU 求和；统计窗口为应用启动到报告写出（硬解含一次性探测开销，3 次进程数 9 vs 软解 3） |
+>
+> **结论与默认策略**：硬解在本机显著降低 CPU 时间（约 -34%），但**墙钟转码更慢**（写入耗时约 +35%，首帧也偏慢；硬件解码后帧需拷回系统内存再交给 nvenc 编码，带来额外传输/同步开销，与 v2.2.2 手工复测结论一致）。按任务要求保留默认 `auto` 能力（`d3d11va` 优先）与 `POT_HWDEC` 开关；若只看本机最快墙钟，可设 `POT_HWDEC=0` 使用软件解码。数据落盘：`docs/perf-v2.9.0.json`（含 `hwdec_comparison`）、`docs/perf-v2.9.0-soft.json`。
+>
+> **测试**：Rust 86/86（连跑 5 次）；前端 36/36；隐藏 e2e 48/48（新增 `hevc_hwdec`、独立 `POT_HWDEC=0` 阶段 `hevc_hwdec_off`；release 连跑 3 轮 + 打包 exe 均 0 consoleErrors）；persist 4/4；update 9/9；perf 12/12（硬解、软解各一轮，均 0 consoleErrors）。exe 38,949,888 → **38,964,736 字节（+14,848 字节 ≈ +14.5 KB）**。以下为 v2.8.0 及更早的报告内容。
 
 > **v2.8.0 变更说明（2026-12-29）**：修复 8 项复查问题：白名单 LRU 改 HashMap+BTreeMap O(log n) 批量登记；同 out_path 并发 prepare 复用 running 任务 + STREAMING 单次 swap 注销 + sidecar tmp pid/序号唯一；settings 原子 rename 覆盖写与失败恢复；配额统计排除 sidecar 且 remaining 只减媒体大小；搜索防抖跨标签隔离（切标签先 flush 旧标签输入/取消 pending）；截断目录 selectFile 区分超出显示上限与缺失（toast「目标文件超出目录显示上限（前 N 项），无法定位」，保留视图/专辑）；缩略图失败 503/瞬断 250ms 仅重试一次；目录树已加载折叠节点内存上限 400（POT_TREE_DATA_MAX_NODES，纯函数 LRU 清理数据壳保留，懒加载恢复）；自查修复 bridge 透传 treeDataMaxNodes、hevc88 seek 非黑帧有限轮询、并发测试轮询、env 单测加锁。测试：Rust 80/80（连跑 5 次）、前端 36/36、隐藏 e2e 46/46（release 连跑 3 轮 + 打包 exe 全绿）、persist 4/4、update 9/9、perf 12/12。性能实测（本轮）：打开 1200 张 21ms、列表子项中位 6.6ms、顺序/随机切换 21.04/28.75ms、8000×6000 首内容 115.6ms、工作集 28.8MB（低于 v2.7.0 72.6MB）、启动 release 1055ms；长列表锚点 2300、虚拟行数 29。exe 38,937,600 → 38,949,888 字节（+12 KB）。以下为 v2.7.0 及更早的报告内容。
 

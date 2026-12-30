@@ -453,7 +453,7 @@ fn test_mode(state: &State<AppState>) -> bool {
     state.selftest_out.is_some() || state.perf_out.is_some()
 }
 
-fn debug_log_line(msg: &str) {
+pub(crate) fn debug_log_line(msg: &str) {
     if let Ok(path) = std::env::var("POT_DEBUG_LOG") {
         use std::io::Write;
         if !path.is_empty() {
@@ -803,6 +803,8 @@ pub fn run() {
     let start = std::time::Instant::now();
     /* 后台缓存治理：窗口就绪约 1 秒后清理遗留 seek 临时文件并按配额清理 media-cache（不阻塞启动） */
     std::thread::spawn(|| {
+        /* 后台预热解码/编码能力探测（不阻塞窗口就绪与启动基准） */
+        video::warm_codec_probes();
         std::thread::sleep(std::time::Duration::from_millis(1000));
         video::cleanup_seek_temps();
         video::cleanup_orphan_cache();

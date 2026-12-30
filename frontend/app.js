@@ -246,6 +246,7 @@
       probe: null, fallbackTried: false, duration: 0, currentTime: 0, buffered: 0, width: 0, height: 0, paused: true, ended: false,
       error: null, src: '', lastSaveAt: 0, kind: '', meta: null, streaming: false, streamProgress: 0,
       url: '', chunked: false, seekTarget: 0, cacheUrl: '', cacheDone: false, streamJobId: 0, baseTime: 0, seekBusy: false,
+      hwdec: '',
     },
     sub: { enabled: true, size: 28, delayMs: 0, cues: [], label: '', lastText: '', items: [], activeSource: null },
     videoWaiters: [],
@@ -1714,7 +1715,7 @@
     v.active = false; v.ready = false; v.loading = false; v.mode = ''; v.converting = false; v.convertProgress = 0; v.convertMode = '';
     v.error = null; v.duration = 0; v.currentTime = 0; v.buffered = 0; v.width = 0; v.height = 0; v.paused = true; v.ended = false;
     v.probe = null; v.fallbackTried = false; v.src = ''; v.kind = ''; v.meta = null; v.streaming = false; v.streamProgress = 0; v.url = ''; v.chunked = false; v.seekTarget = 0;
-    v.cacheUrl = ''; v.cacheDone = false; v.streamJobId = 0; v.baseTime = 0; v.seekBusy = false;
+    v.cacheUrl = ''; v.cacheDone = false; v.streamJobId = 0; v.baseTime = 0; v.seekBusy = false; v.hwdec = '';
     pendingNoResume = false; pendingHashSeek = null; pendingPauseAfterSeek = false;
     if (els.audioCoverImg) { els.audioCoverImg.hidden = true; els.audioCoverImg.removeAttribute('src'); }
     if (els.audioBigPlay) els.audioBigPlay.hidden = true;
@@ -1934,7 +1935,7 @@
       active: v.active, ready: v.ready, mode: v.mode, converting: v.converting, convertProgress: v.convertProgress,
       paused: v.active ? !!videoEl.paused : true, currentTime: v.active ? +(videoEl.currentTime || 0).toFixed(3) : 0,
       duration: v.active ? +((v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0)) || 0).toFixed(3) : 0,
-      width: v.width, height: v.height, error: v.error, src: v.src || '',
+      width: v.width, height: v.height, error: v.error, src: v.src || '', hwdec: v.hwdec || '',
       muted: !!videoEl.muted, volume: Math.round((videoEl.volume || 0) * 100), speed: videoEl.playbackRate || 1,
       buffered: v.buffered || 0, readyState: v.active ? videoEl.readyState : 0, pausedProp: v.active ? videoEl.paused : true, ended: v.active ? videoEl.ended : false, lastPlayError: v.lastPlayError || '', visibility: document.visibilityState, probe: v.probe ? { format: v.probe.format, videoCodec: v.probe.videoCodec, audioCodec: v.probe.audioCodec, subs: (v.probe.subs || []).length } : null,
       subtitle: { enabled: !!state.sub.enabled, label: state.sub.label || '', cues: state.sub.cues.length, text: state.sub.lastText || '', items: (state.sub.items || []).length },
@@ -2009,7 +2010,7 @@
     const isAudio = itemIsAudio(item);
     v.active = true; v.ready = false; v.loading = true; v.mode = ''; v.error = null; v.duration = 0; v.currentTime = 0; v.buffered = 0;
     v.kind = isAudio ? 'audio' : 'video'; v.meta = null; v.streaming = false; v.streamProgress = 0; v.url = ''; v.chunked = false; v.seekTarget = 0;
-    v.cacheUrl = ''; v.cacheDone = false; v.streamJobId = 0; v.baseTime = 0; v.seekBusy = false;
+    v.cacheUrl = ''; v.cacheDone = false; v.streamJobId = 0; v.baseTime = 0; v.seekBusy = false; v.hwdec = '';
     pendingNoResume = false; pendingHashSeek = null; pendingPauseAfterSeek = false;
     v.width = 0; v.height = 0; v.paused = true; v.ended = false; v.converting = false; v.convertProgress = 0; v.convertMode = '';
     v.probe = null; v.fallbackTried = false; v.jobId = 0; v.src = '';
@@ -2109,6 +2110,7 @@
       const prep = await api.videoPrepare(item.path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
       if (gen !== v.gen || !v.active) { if (prep && prep.jobId) { try { api.videoCancel(prep.jobId); } catch (e) { /* ignore */ } } return; }
       if (!prep || !prep.ok) { showVideoError((prep && prep.error) || '无法准备视频'); return; }
+      if (prep.hwdec && prep.hwdec !== 'auto') v.hwdec = prep.hwdec;
       v.cacheUrl = videoUrl(prep.outPath, 'c1');
       if (prep.cached || prep.state === 'done') {
         v.cacheDone = true;
@@ -2149,6 +2151,7 @@
         try { st = await api.videoJob(v.jobId); } catch (e) { st = null; }
         if (gen !== v.gen || !v.active) return;
         if (!st || !st.ok) { videoPollTimer = setTimeout(tick, 250); return; }
+        if (st.hwdec && st.hwdec !== 'pending') v.hwdec = st.hwdec;
         if (st.state === 'running') {
           v.convertProgress = st.progress || 0;
           if (st.fallback) v.convertMode = 'transcode';
@@ -2165,7 +2168,8 @@
           }
           if (!attachedEarly) {
             const pct = Math.round((st.progress || 0) * 100);
-            setVideoSpinner((isAudio ? '正在转码音频 ' : (probe.mode === 'remux' ? '正在转封装（无需重编码） ' : '正在转码 ')) + pct + '%');
+            const hwSpin = (!isAudio && v.hwdec && v.hwdec !== 'software' && v.hwdec !== 'pending' && v.hwdec !== 'auto') ? ' · 硬解' : '';
+            setVideoSpinner((isAudio ? '正在转码音频 ' : (probe.mode === 'remux' ? '正在转封装（无需重编码） ' : '正在转码 ')) + pct + '%' + hwSpin);
             updateVideoProgressBar();
             updateStatus();
           } else {
@@ -4378,7 +4382,8 @@
       const pctNow = Math.round((v.streaming ? (v.streamProgress || 0) : (v.convertProgress || 0)) * 100);
       if (v.streaming) modeTxt += '中 ' + pctNow + '%（边转边播）';
       else if (v.converting) modeTxt = ' · ' + (v.convertMode === 'remux' ? '转封装' : '转码') + '中 ' + pctNow + '%';
-      setText(els.stVideo, '视频 ' + ext + (fmt !== ext ? '(' + fmt + ')' : '') + vc + ac + ' · ' + core.formatTime(v.duration) + modeTxt);
+      const hwTxt = (v.hwdec && v.hwdec !== 'software' && v.hwdec !== 'pending' && v.hwdec !== 'auto') ? ' · 硬解 ' + v.hwdec : '';
+      setText(els.stVideo, '视频 ' + ext + (fmt !== ext ? '(' + fmt + ')' : '') + vc + ac + ' · ' + core.formatTime(v.duration) + modeTxt + hwTxt);
       return;
     }
     setText(els.stVideo, '');
@@ -6363,6 +6368,7 @@
         videoStreaming: state.video.streaming,
         videoStreamProgress: state.video.streamProgress,
         videoChunked: !!state.video.chunked,
+        videoHwdec: state.video.hwdec || '',
         videoSeekableEnd: (function () { try { return videoEl.seekable && videoEl.seekable.length ? +videoEl.seekable.end(videoEl.seekable.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
         videoBufferedEnd: (function () { try { return videoEl.buffered && videoEl.buffered.length ? +videoEl.buffered.end(videoEl.buffered.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
         videoElDuration: (function () { try { return isFinite(videoEl.duration) ? +videoEl.duration.toFixed(1) : -1; } catch (e) { return -1; } })(),

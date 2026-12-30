@@ -45,6 +45,101 @@
 
     await waitUntil(() => window.__potReady, 20000, 'renderer ready');
 
+    if (cfg.hwdecBenchOnly) {
+      await step('hevc_88s_hwdec_bench', async () => {
+        if (!cfg.hasBench) return { skipped: true };
+        await window.__pot.videoApi.clearMediaCache();
+        await pot().openFolder(cfg.benchDir);
+        await waitImage();
+        await sleep(2500);
+        const t0 = Date.now();
+        pot().loadImage(1);
+        const v = await pot().waitVideo(30000);
+        const firstMs = Date.now() - t0;
+        assert(v.ok && v.mode === 'transcode', 'bench ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return x.videoStreaming === false && x.videoConverting === false; }, 30000, 'bench transcode done');
+        const doneMs = Date.now() - t0;
+        let s = await snap();
+        const hwdec = s.videoHwdec;
+        const firstFrame = s.videoWidth + 'x' + s.videoHeight;
+        if (!s.videoPaused) pot().togglePlay();
+        await sleep(120);
+        pot().loadImage(0);
+        await waitImage();
+        const t1 = Date.now();
+        pot().loadImage(1);
+        const v2 = await pot().waitVideo(15000);
+        const reopenMs = Date.now() - t1;
+        assert(v2.ok && v2.mode === 'transcode', 'bench reopen ok');
+        s = await snap();
+        if (!s.videoPaused) pot().togglePlay();
+        await sleep(100);
+        return { firstMs: firstMs, doneMs: doneMs, reopenMs: reopenMs, hwdec: hwdec, dims: firstFrame };
+      });
+      const passed = results.filter((r) => r.pass).length;
+      const report = {
+        time: new Date().toISOString(),
+        backend: 'tauri',
+        total: results.length,
+        passed: passed,
+        failed: results.length - passed,
+        consoleErrors: consoleErrors,
+        results: results,
+        ok: passed === results.length && consoleErrors.length === 0,
+      };
+      console.error = origError;
+      await window.potApi.selftestDone(report);
+      return;
+    }
+
+    if (cfg.hwdecOffCheckOnly) {
+      await step('hevc_hwdec_off', async () => {
+        if (!cfg.hasHevc) return { skipped: true };
+        await window.__pot.videoApi.clearMediaCache();
+        await pot().openFolder(cfg.hevcDir);
+        await waitImage();
+        await sleep(150);
+        pot().loadImage(1);
+        const v = await pot().waitVideo(45000);
+        assert(v.ok && v.mode === 'transcode', 'hwdec off ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return x.videoHwdec === 'software' && x.videoStreaming === false && x.videoConverting === false; }, 30000, 'hwdec_off job done software');
+        let s = await snap();
+        assert(s.videoHwdec === 'software', 'POT_HWDEC=0 must yield software: ' + s.videoHwdec);
+        assert(s.statusVideo.indexOf('转码') !== -1 && s.statusVideo.indexOf('硬解') === -1, 'software status text: ' + s.statusVideo);
+        if (!s.videoMuted) pot().toggleMute();
+        s = await snap();
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.35, 10000, 'hwdec_off playback');
+        let frame = null;
+        for (let i = 0; i < 30; i++) {
+          frame = window.__pot.videoFrameStats();
+          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
+          await sleep(100);
+        }
+        assert(frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hwdec_off frame non-black ' + JSON.stringify(frame));
+        pot().videoSeek(1.5);
+        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 1.5) < 0.8; }, 10000, 'hwdec_off seek');
+        await sleep(160);
+        if (!(await snap()).videoPaused) pot().togglePlay();
+        await sleep(100);
+        return { hwdec: s.videoHwdec, frameLuma: frame.avgLuma, status: s.statusVideo };
+      });
+      const passed = results.filter((r) => r.pass).length;
+      const report = {
+        time: new Date().toISOString(),
+        backend: 'tauri',
+        total: results.length,
+        passed: passed,
+        failed: results.length - passed,
+        consoleErrors: consoleErrors,
+        results: results,
+        ok: passed === results.length && consoleErrors.length === 0,
+      };
+      console.error = origError;
+      await window.potApi.selftestDone(report);
+      return;
+    }
+
     if (cfg.truncationCheckOnly) {
       await step('huge_folder_truncated', async () => {
         const okOpen = await pot().openFolder(cfg.longList);
@@ -1165,6 +1260,57 @@
         s = await snap();
         assert(!s.videoActive && s.name === '01-photo.png', 'back to image');
         return detail;
+      } finally { await videoCleanup(); }
+    });
+
+    await step('hevc_hwdec', async () => {
+      if (!cfg.hasHevc) return { skipped: true, reason: cfg.hevcError || 'no ffmpeg' };
+      try {
+        await window.__pot.videoApi.clearMediaCache();
+        await pot().openFolder(cfg.hevcDir);
+        await waitImage();
+        await sleep(150);
+        pot().loadImage(1);
+        const t0 = Date.now();
+        const v = await pot().waitVideo(45000);
+        assert(v.ok && v.mode === 'transcode', 'hevc_hwdec ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return !!x.videoHwdec && x.videoHwdec !== 'pending' && x.videoHwdec !== 'auto' && x.videoStreaming === false && x.videoConverting === false; }, 30000, 'hwdec finalized and job done');
+        let s = await snap();
+        const hwName = s.videoHwdec;
+        const allowed = ['d3d11va', 'cuda', 'qsv', 'dxva2'];
+        assert(hwName === 'software' || allowed.indexOf(hwName) !== -1, 'videoHwdec valid: ' + hwName);
+        assert(s.videoWidth === 1280 && s.videoHeight === 720, 'hevc_hwdec dims ' + s.videoWidth + 'x' + s.videoHeight);
+        assert(s.videoDuration > 2.5 && s.videoDuration < 3.5, 'hevc_hwdec duration ' + s.videoDuration);
+        assert(s.statusVideo.indexOf('转码') !== -1, 'status contains 转码: ' + s.statusVideo);
+        if (hwName !== 'software') {
+          assert(s.statusVideo.indexOf('硬解 ' + hwName) !== -1, 'status shows 硬解 name: ' + s.statusVideo);
+        } else {
+          assert(s.statusVideo.indexOf('硬解') === -1, 'software status should not show 硬解: ' + s.statusVideo);
+        }
+        /* 播放进度 + 非黑帧 + seek 非黑 */
+        if (!s.videoMuted) pot().toggleMute();
+        s = await snap();
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.35, 10000, 'hevc_hwdec playback progress');
+        let frame = null;
+        for (let i = 0; i < 30; i++) {
+          frame = window.__pot.videoFrameStats();
+          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
+          await sleep(100);
+        }
+        assert(frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hevc_hwdec frame non-black ' + JSON.stringify(frame));
+        pot().videoSeek(1.5);
+        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 1.5) < 0.8; }, 10000, 'hevc_hwdec seek 1.5s');
+        await sleep(180);
+        let frame2 = null;
+        for (let i = 0; i < 30; i++) {
+          frame2 = window.__pot.videoFrameStats();
+          if (frame2 && !frame2.error && frame2.avgLuma > 8) break;
+          await sleep(100);
+        }
+        assert(frame2 && !frame2.error && frame2.avgLuma > 8, 'hevc_hwdec seek frame non-black ' + JSON.stringify(frame2));
+        s = await snap();
+        return { hwdec: hwName, firstMs: Date.now() - t0, frameLuma: frame.avgLuma, seekLuma: frame2.avgLuma, status: s.statusVideo, hwAvailable: hwName !== 'software' };
       } finally { await videoCleanup(); }
     });
 

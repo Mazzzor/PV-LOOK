@@ -689,6 +689,8 @@ struct Job {
     fallback: AtomicBool,
     /// 看门狗中止原因（超时/无进展），最终写入 error
     kill_reason: Mutex<Option<String>>,
+    /// 实际使用的解码方式：pending / d3d11va / cuda / qsv / dxva2 / software
+    hwdec: Mutex<String>,
 }
 
 static JOBS: OnceLock<Mutex<HashMap<u32, Arc<Job>>>> = OnceLock::new();
@@ -983,7 +985,12 @@ fn encoder_usable(exe: &Path, enc: &str) -> bool {
 fn encoder_candidates(exe: &Path) -> Vec<&'static str> {
     static CACHE: OnceLock<Mutex<Option<Vec<&'static str>>>> = OnceLock::new();
     let m = CACHE.get_or_init(|| Mutex::new(None));
-    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+    // 后台预热探测进行中时不阻塞任务，先用软件编码器，缓存就绪后的任务再使用硬件编码器
+    let mut g = match m.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::WouldBlock) => return vec!["libx264"],
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+    };
     if let Some(v) = g.as_ref() {
         return v.clone();
     }
@@ -998,19 +1005,278 @@ fn encoder_candidates(exe: &Path) -> Vec<&'static str> {
     list
 }
 
+/* ================= 硬件解码（transcode 链路） ================= */
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HwdecPref {
+    Auto,
+    Disabled,
+    Only(String),
+}
+
+fn parse_hwdec_pref(value: Option<&str>) -> HwdecPref {
+    let v = match value {
+        Some(s) => s.trim().to_lowercase(),
+        None => String::new(),
+    };
+    if v.is_empty() || v == "auto" {
+        return HwdecPref::Auto;
+    }
+    if v == "0" || v == "off" || v == "none" || v == "software" {
+        return HwdecPref::Disabled;
+    }
+    HwdecPref::Only(v)
+}
+
+/// 候选过滤与顺序（Windows）：d3d11va → cuda → qsv → dxva2，仅保留 ffmpeg `-hwaccels` 支持的
+fn filter_hwdec_candidates(supported: &[String], pref: &HwdecPref) -> Vec<String> {
+    let has = |n: &str| supported.iter().any(|s| s.eq_ignore_ascii_case(n));
+    match pref {
+        HwdecPref::Disabled => Vec::new(),
+        HwdecPref::Only(name) => {
+            if has(name) {
+                vec![name.clone()]
+            } else {
+                Vec::new()
+            }
+        }
+        HwdecPref::Auto => ["d3d11va", "cuda", "qsv", "dxva2"]
+            .iter()
+            .filter(|n| has(n))
+            .map(|n| n.to_string())
+            .collect(),
+    }
+}
+
+fn parse_hwaccels_output(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.to_lowercase().contains("hardware acceleration") {
+            continue;
+        }
+        for tok in l.split_whitespace() {
+            let t = tok.trim().to_lowercase();
+            if !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
+static HWDEC_CACHE: OnceLock<Mutex<Option<Vec<String>>>> = OnceLock::new();
+static HWDEC_FAILS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+
+fn hwdec_cache() -> &'static Mutex<Option<Vec<String>>> {
+    HWDEC_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn ensure_hwdec_probe(exe: &Path) -> Option<PathBuf> {
+    let dir = base_cache_dir().join("bin");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    let p = dir.join("hwdec-probe.mp4");
+    if let Ok(md) = std::fs::metadata(&p) {
+        if md.is_file() && md.len() > 1000 {
+            return Some(p);
+        }
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args([
+        "-y", "-hide_banner", "-nostdin", "-loglevel", "error",
+        "-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=0.3",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+    ]);
+    cmd.arg(&p);
+    no_window(&mut cmd);
+    match run_capture_timeout(cmd, std::time::Duration::from_secs(10), "hwdec 样本生成超时", "内置解码器") {
+        Ok(o) if o.status.success() && p.exists() => Some(p),
+        _ => {
+            let _ = std::fs::remove_file(&p);
+            None
+        }
+    }
+}
+
+fn hwdec_validate(exe: &Path, name: &str, probe: &Path) -> bool {
+    let mut cmd = Command::new(exe);
+    cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-hwaccel", name, "-i"]);
+    cmd.arg(probe);
+    cmd.args(["-f", "null", "-"]);
+    no_window(&mut cmd);
+    matches!(
+        run_capture_timeout(cmd, std::time::Duration::from_secs(5), "hwdec 探测超时", "内置解码器"),
+        Ok(o) if o.status.success()
+    )
+}
+
+fn probe_hwdec_candidates(exe: &Path, pref: &HwdecPref) -> Vec<String> {
+    if matches!(pref, HwdecPref::Disabled) {
+        return Vec::new();
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args(["-hide_banner", "-hwaccels"]);
+    no_window(&mut cmd);
+    let out = match run_capture_timeout(cmd, std::time::Duration::from_secs(5), "hwaccels 探测超时", "内置解码器") {
+        Ok(o) if o.status.success() => o,
+        _ => return Vec::new(),
+    };
+    let supported = parse_hwaccels_output(&String::from_utf8_lossy(&out.stdout));
+    let filtered = filter_hwdec_candidates(&supported, pref);
+    if filtered.is_empty() {
+        return Vec::new();
+    }
+    let probe = match ensure_hwdec_probe(exe) {
+        Some(p) => p,
+        None => return Vec::new(),
+    };
+    let mut ok = Vec::new();
+    for name in filtered {
+        if hwdec_validate(exe, &name, &probe) {
+            ok.push(name);
+        }
+    }
+    ok
+}
+
+/// 本会话硬解候选（OnceLock 缓存；POT_HWDEC 控制；结果为空表示纯软解）
+pub fn hwdec_candidates(exe: &Path) -> Vec<String> {
+    let m = hwdec_cache();
+    // 后台预热探测进行中时立即返回空（调用方按软件解码继续），不阻塞首帧
+    let mut g = match m.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::WouldBlock) => return Vec::new(),
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+    };
+    if let Some(v) = g.as_ref() {
+        return v.clone();
+    }
+    let pref = parse_hwdec_pref(std::env::var("POT_HWDEC").ok().as_deref());
+    let list = probe_hwdec_candidates(exe, &pref);
+    *g = Some(list.clone());
+    list
+}
+
+/// 硬解失败计数：累计 ≥2 次从本会话候选缓存移除该 hwaccel（返回是否已移除）
+fn note_hwdec_failure(name: &str, reason: &str) -> bool {
+    let m = HWDEC_FAILS.get_or_init(|| Mutex::new(HashMap::new()));
+    let count = {
+        let mut f = m.lock().unwrap_or_else(|e| e.into_inner());
+        let e = f.entry(name.to_string()).or_insert(0);
+        *e += 1;
+        *e
+    };
+    if count < 2 {
+        return false;
+    }
+    let mut removed = false;
+    if let Ok(mut g) = hwdec_cache().lock() {
+        if let Some(v) = g.as_mut() {
+            let before = v.len();
+            v.retain(|x| x != name);
+            removed = v.len() != before;
+        }
+    }
+    crate::debug_log_line(&format!("hwdec removed after {} failures: {} ({})", count, name, reason));
+    removed
+}
+
+/// prepare 返回的非阻塞解码提示：不等待探测
+fn hwdec_hint(mode: &str) -> String {
+    if mode != "transcode" {
+        return "software".into();
+    }
+    let pref = parse_hwdec_pref(std::env::var("POT_HWDEC").ok().as_deref());
+    if matches!(pref, HwdecPref::Disabled) {
+        return "software".into();
+    }
+    if let Ok(g) = hwdec_cache().try_lock() {
+        if let Some(v) = g.as_ref() {
+            return v.first().cloned().unwrap_or_else(|| "software".into());
+        }
+    }
+    "auto".into()
+}
+
+/// 启动后台预热探测（不阻塞窗口就绪）
+pub fn warm_codec_probes() {
+    if let Ok(exe) = ffmpeg_path() {
+        let _ = hwdec_candidates(&exe);
+        let _ = encoder_candidates(&exe);
+    }
+}
+
+/// 转码尝试计划（可单测）：首个编码器先尝试硬解；硬解失败（非取消/非 kill）降级软解同一编码器重试一次；
+/// 后续编码器全部软解；每个任务最多因硬解失败额外重试一次。
+fn run_transcode_plan<F>(
+    encoders: &[&'static str],
+    hw: Option<&str>,
+    cancelled: &dyn Fn() -> bool,
+    killed: &dyn Fn() -> bool,
+    mut runner: F,
+) -> Result<(String, Option<(String, String)>), String>
+where
+    F: FnMut(&str, Option<&str>) -> Result<(), String>,
+{
+    let mut hw_left: Option<String> = hw.map(|s| s.to_string());
+    let mut hw_failure: Option<(String, String)> = None;
+    let mut last_err = String::new();
+    for enc in encoders {
+        if cancelled() || killed() {
+            break;
+        }
+        if let Some(hname) = hw_left.take() {
+            match runner(enc, Some(&hname)) {
+                Ok(()) => return Ok((hname, None)),
+                Err(e) => {
+                    if cancelled() || killed() {
+                        last_err = e;
+                        break;
+                    }
+                    hw_failure = Some((hname.clone(), e.clone()));
+                    last_err = format!("[{} hwdec {}] {}", enc, hname, e);
+                    /* 降级软解：同一编码器重试一次 */
+                    match runner(enc, None) {
+                        Ok(()) => return Ok(("software".to_string(), hw_failure)),
+                        Err(e2) => {
+                            last_err = format!("[{} soft] {}", enc, e2);
+                            if cancelled() || killed() {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+        } else {
+            match runner(enc, None) {
+                Ok(()) => return Ok(("software".to_string(), hw_failure)),
+                Err(e) => {
+                    last_err = format!("[{}] {}", enc, e);
+                    if cancelled() || killed() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
 /// 视频转码参数：
 /// - 硬件 H.264：nvenc `p1 + tune ll + rc vbr + cq 23 + g 30`（低延迟、1 秒关键帧、首片段快出）；qsv/amf 类似低延迟档
 /// - CPU 回退 libx264：`veryfast + crf 23 + bf 0 + g 30`（无 B 帧保证分片时间戳顺序、与源 SSIM≈0.993）
 /// - 音频：源为 AAC/MP3 时直接 `-c:a copy`（不重编码）；其它源转 AAC 160k
 /// - 流式：`-movflags frag_keyframe+empty_moov+default_base_moof`（分片 MP4，首片段可播）
 fn transcode_args(enc: &str, input: &str, out_part: &Path, audio_copy: bool, streaming: bool) -> Vec<String> {
-    transcode_args_full(enc, input, out_part, audio_copy, streaming, 0, 0.0, "", false)
+    transcode_args_full(enc, input, out_part, audio_copy, streaming, 0, 0.0, "", false, None)
 }
 
 /// 转码参数：`-ss` 放在 -i 之前（输入端快速定位）；`start_seconds` 用于归一化 MPEG-TS 的起始 PTS 偏移；
 /// TS 里的 AAC 为 ADTS，拷贝进 MP4 需 `aac_adtstoasc`，mp2/ac3 等重编码为 AAC。
 #[allow(clippy::too_many_arguments)]
-fn transcode_args_full(enc: &str, input: &str, out_part: &Path, audio_copy: bool, streaming: bool, seek_ms: u64, start_seconds: f64, audio_codec: &str, input_is_ts: bool) -> Vec<String> {
+fn transcode_args_full(enc: &str, input: &str, out_part: &Path, audio_copy: bool, streaming: bool, seek_ms: u64, start_seconds: f64, audio_codec: &str, input_is_ts: bool, hwaccel: Option<&str>) -> Vec<String> {
     let mut a: Vec<String> = vec![
         "-y".into(), "-hide_banner".into(), "-nostdin".into(), "-loglevel".into(), "error".into(), "-nostats".into(),
         "-stats_period".into(), "0.2".into(),
@@ -1024,6 +1290,11 @@ fn transcode_args_full(enc: &str, input: &str, out_part: &Path, audio_copy: bool
     if start_seconds > 0.05 {
         a.push("-output_ts_offset".into());
         a.push(format!("-{:.3}", start_seconds));
+    }
+    /* 硬件解码：仅加 -hwaccel（不加 -hwaccel_output_format，保持解码帧回系统内存以兼容现有 scale 滤镜与各编码器） */
+    if let Some(h) = hwaccel {
+        a.push("-hwaccel".into());
+        a.push(h.to_string());
     }
     a.push("-i".into());
     a.push(input.into());
@@ -1132,6 +1403,7 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
         out_time_us: AtomicU64::new(0),
         fallback: AtomicBool::new(false),
         kill_reason: Mutex::new(None),
+        hwdec: Mutex::new("pending".into()),
     });
     {
         let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
@@ -1312,6 +1584,56 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
             }
         };
         let lp = crate::fs_ops::long_path(&input);
+        /* 解码策略：transcode（及 remux 失败回退 transcode）尝试硬件解码；audio/remux 本身不解码 */
+        let hw_first: Option<String> = if mode == "transcode" || mode == "remux" {
+            if matches!(parse_hwdec_pref(std::env::var("POT_HWDEC").ok().as_deref()), HwdecPref::Disabled) {
+                None
+            } else {
+                hwdec_candidates(&exe).into_iter().next()
+            }
+        } else {
+            None
+        };
+        {
+            let mut h = job2.hwdec.lock().unwrap_or_else(|e| e.into_inner());
+            *h = if mode == "transcode" { hw_first.clone().unwrap_or_else(|| "software".into()) } else { "software".into() };
+        }
+        let run_transcode_closure = |lp: &str, job: &Arc<Job>| -> Result<String, String> {
+            let encoders = encoder_candidates(&exe);
+            let job_a = job.clone();
+            let job_b = job.clone();
+            let res = run_transcode_plan(
+                &encoders,
+                hw_first.as_deref(),
+                &|| job_a.cancelled.load(Ordering::SeqCst),
+                &|| job_b.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false),
+                |enc, hdec| {
+                    if hdec.is_none() {
+                        *job.hwdec.lock().unwrap_or_else(|e| e.into_inner()) = "software".into();
+                    }
+                    let _ = std::fs::remove_file(&part);
+                    job.out_time_us.store(0, Ordering::SeqCst);
+                    {
+                        let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner());
+                        st.progress = 0.0;
+                    }
+                    let args = transcode_args_full(enc, lp, &part, audio_copy, streaming, seek_ms, start_seconds, &audio_codec, input_is_ts, hdec);
+                    run_one(args, job)
+                },
+            );
+            match res {
+                Ok((decode, hw_fail)) => {
+                    *job.hwdec.lock().unwrap_or_else(|e| e.into_inner()) = decode.clone();
+                    if decode == "software" {
+                        if let Some((hname, reason)) = hw_fail {
+                            note_hwdec_failure(&hname, &reason);
+                        }
+                    }
+                    Ok(decode)
+                }
+                Err(e) => Err(e),
+            }
+        };
         let mut last_err = String::new();
         if mode == "audio" {
             let args = audio_args(&lp, &part);
@@ -1336,50 +1658,27 @@ fn spawn_job(input: String, mode: String, out_ext: String, out_path: PathBuf, du
                     }
                 } else {
                 job2.fallback.store(true, Ordering::SeqCst);
-                for enc in encoder_candidates(&exe) {
-                    if job2.cancelled.load(Ordering::SeqCst) || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false) {
-                        break;
+                {
+                    let mut h = job2.hwdec.lock().unwrap_or_else(|e| e.into_inner());
+                    *h = hw_first.clone().unwrap_or_else(|| "software".into());
+                }
+                match run_transcode_closure(&lp, &job2) {
+                    Ok(_) => {
+                        last_err.clear();
                     }
-                    let args2 = transcode_args_full(enc, &lp, &part, audio_copy, streaming, seek_ms, start_seconds, &audio_codec, input_is_ts);
-                    match run_one(args2, &job2) {
-                        Ok(()) => {
-                            last_err.clear();
-                            break;
-                        }
-                        Err(e2) => {
-                            last_err = format!("[{}] {}", enc, e2);
-                            if enc == "libx264" || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false) {
-                                break;
-                            }
-                        }
+                    Err(e2) => {
+                        last_err = e2;
                     }
                 }
                 }
             }
         } else {
-            let candidates = encoder_candidates(&exe);
-            for enc in candidates {
-                if job2.cancelled.load(Ordering::SeqCst) || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false) {
-                    break;
+            match run_transcode_closure(&lp, &job2) {
+                Ok(_) => {
+                    last_err.clear();
                 }
-                if streaming {
-                    let _ = std::fs::remove_file(&part);
-                } else {
-                    let _ = std::fs::remove_file(&part);
-                }
-                job2.out_time_us.store(0, Ordering::SeqCst);
-                let args = transcode_args_full(enc, &lp, &part, audio_copy, streaming, seek_ms, start_seconds, &audio_codec, input_is_ts);
-                match run_one(args, &job2) {
-                    Ok(()) => {
-                        last_err.clear();
-                        break;
-                    }
-                    Err(e) => {
-                        last_err = format!("[{}] {}", enc, e);
-                        if enc == "libx264" || job2.kill_reason.lock().map(|g| g.is_some()).unwrap_or(false) {
-                            break;
-                        }
-                    }
+                Err(e) => {
+                    last_err = e;
                 }
             }
         }
@@ -1481,13 +1780,13 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, dur
         })
     };
     if let Some((jid, jmode, jstream)) = reuse {
-        return json!({ "ok": true, "cached": false, "jobId": jid, "mode": jmode, "outPath": out_s, "state": "running", "streaming": jstream });
+        return json!({ "ok": true, "cached": false, "jobId": jid, "mode": jmode, "outPath": out_s, "state": "running", "streaming": jstream, "hwdec": hwdec_hint(m) });
     }
     if !is_streaming_path(&out_s) {
         match cache_hit_state(&out_path, m) {
             CacheHit::Valid => {
                 mark_cache_access(&out_s);
-                return json!({ "ok": true, "cached": true, "jobId": 0, "mode": m, "outPath": out_s, "state": "done", "streaming": streaming });
+                return json!({ "ok": true, "cached": true, "jobId": 0, "mode": m, "outPath": out_s, "state": "done", "streaming": streaming, "hwdec": hwdec_hint(m) });
             }
             CacheHit::Incomplete => {
                 /* 没有 sidecar 或 size 不符（取消/崩溃/断电留下的半截文件）：删除重做 */
@@ -1501,7 +1800,7 @@ pub fn prepare(path: &str, mode: &str, video_codec: &str, audio_codec: &str, dur
     let input_is_ts = matches!(crate::natural::ext_of(path).as_str(), "ts" | "m2ts" | "mts");
     cleanup_seek_temps();
     let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), duration_ms, streaming, audio_copy, 0, if input_is_ts { start_seconds.max(0.0) } else { 0.0 }, audio_codec.to_string(), input_is_ts);
-    json!({ "ok": true, "cached": false, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": streaming })
+    json!({ "ok": true, "cached": false, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": streaming, "hwdec": hwdec_hint(m) })
 }
 
 static NEXT_SEEK: AtomicU32 = AtomicU32::new(1);
@@ -1528,7 +1827,7 @@ pub fn prepare_seek(path: &str, mode: &str, video_codec: &str, audio_codec: &str
     let remaining = duration_ms.saturating_sub(start_ms).max(1000);
     // 带 -ss 的输入定位会把输出时间戳归零，无需再叠加 output_ts_offset
     let id = spawn_job(path.to_string(), m.to_string(), out_ext.to_string(), out_path.clone(), remaining, true, audio_copy, start_ms, 0.0, audio_codec.to_string(), input_is_ts);
-    json!({ "ok": true, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": true })
+    json!({ "ok": true, "jobId": id, "mode": m, "outPath": out_path.to_string_lossy(), "state": "running", "streaming": true, "hwdec": hwdec_hint(m) })
 }
 
 /// 清空媒体转码缓存（菜单「清空媒体缓存」/测试用；跳过仍在 streaming 与 running 写入中的文件）
@@ -1589,6 +1888,7 @@ pub fn job_status(id: u32) -> Value {
                 "streamReady": job.stream_ready.load(Ordering::SeqCst),
                 "outTimeMs": job.out_time_us.load(Ordering::SeqCst) / 1000,
                 "fallback": job.fallback.load(Ordering::SeqCst),
+                "hwdec": job.hwdec.lock().unwrap_or_else(|e| e.into_inner()).clone(),
                 "error": st.error,
             })
         }
@@ -1814,7 +2114,7 @@ mod tests {
     #[test]
     fn transcode_args_streaming_and_audio_policy() {
         let out = Path::new("out.mp4");
-        let nv = transcode_args_full("h264_nvenc", "in.mp4", out, true, true, 0, 0.0, "aac", false).join(" ");
+        let nv = transcode_args_full("h264_nvenc", "in.mp4", out, true, true, 0, 0.0, "aac", false, None).join(" ");
         let s = nv;
         assert!(s.contains("-preset p1"), "{}", s);
         assert!(s.contains("-tune ll"), "{}", s);
@@ -1829,11 +2129,11 @@ mod tests {
         assert!(x.contains("-crf 23"), "{}", x);
         assert!(x.contains("-bf 0"), "{}", x);
         assert!(x.contains("-c:a aac"), "{}", x);
-        let old = transcode_args_full("h264_nvenc", "in.mp4", out, true, false, 0, 0.0, "mp3", false).join(" ");
+        let old = transcode_args_full("h264_nvenc", "in.mp4", out, true, false, 0, 0.0, "mp3", false, None).join(" ");
         assert!(old.contains("+faststart"), "{}", old);
         assert!(old.contains("-c:a copy"), "{}", old);
         // 未知/空音频编码一律重编码 AAC
-        let unknown = transcode_args_full("libx264", "in.mp4", out, true, true, 0, 0.0, "", false).join(" ");
+        let unknown = transcode_args_full("libx264", "in.mp4", out, true, true, 0, 0.0, "", false, None).join(" ");
         assert!(unknown.contains("-c:a aac"), "{}", unknown);
         // 流式登记表
         let p = Path::new("Z:\\tmp-test-stream\\a.mp4");
@@ -1881,10 +2181,10 @@ mod tests {
         let c = remux_args_ex("in.mp4", out, "mp4", true, 0, 0.02, "aac", false).join(" ");
         assert!(!c.contains("-output_ts_offset"), "{}", c);
         assert!(!c.contains("aac_adtstoasc"), "{}", c);
-        let d = transcode_args_full("libx264", "in.ts", out, true, true, 0, 1.5, "aac", true).join(" ");
+        let d = transcode_args_full("libx264", "in.ts", out, true, true, 0, 1.5, "aac", true, None).join(" ");
         assert!(d.contains("aac_adtstoasc"), "{}", d);
         assert!(d.contains("-output_ts_offset -1.500"), "{}", d);
-        let e = transcode_args_full("libx264", "in.ts", out, true, true, 0, 0.0, "ac3", true).join(" ");
+        let e = transcode_args_full("libx264", "in.ts", out, true, true, 0, 0.0, "ac3", true, None).join(" ");
         assert!(e.contains("-c:a aac"), "{}", e);
         assert!(!e.contains("aac_adtstoasc"), "{}", e);
     }
@@ -2193,6 +2493,7 @@ mod tests {
             out_time_us: AtomicU64::new(0),
             fallback: AtomicBool::new(false),
             kill_reason: Mutex::new(None),
+            hwdec: Mutex::new("pending".into()),
         });
         let fake_id = 987_654u32;
         let fake = make_job(fake_id, true);
@@ -2270,6 +2571,195 @@ mod tests {
         std::env::remove_var("POT_MEDIA_CACHE_DIR");
         if let Some(v) = prev { std::env::set_var("POT_MEDIA_CACHE_DIR", v); }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    #[test]
+    fn transcode_args_hwaccel_position() {
+        let out = Path::new("out.mp4");
+        let hw = transcode_args_full("h264_nvenc", "in.mkv", out, true, true, 0, 0.0, "aac", false, Some("d3d11va"));
+        let i_pos = hw.iter().position(|x| x == "-i").expect("has -i");
+        let h_pos = hw.iter().position(|x| x == "-hwaccel").expect("has -hwaccel");
+        assert!(h_pos < i_pos, "-hwaccel must be before -i: {:?}", hw);
+        assert_eq!(hw[h_pos + 1], "d3d11va");
+        assert!(!hw.iter().any(|x| x.contains("hwaccel_output_format")), "must not set hwaccel_output_format");
+        let soft = transcode_args_full("h264_nvenc", "in.mkv", out, true, true, 0, 0.0, "aac", false, None);
+        assert!(!soft.iter().any(|x| x == "-hwaccel"), "software args must not contain -hwaccel");
+        let hw_ts = transcode_args_full("libx264", "in.ts", out, true, true, 500, 1.5, "aac", true, Some("cuda"));
+        let i_ts = hw_ts.iter().position(|x| x == "-i").unwrap();
+        let h_ts = hw_ts.iter().position(|x| x == "-hwaccel").unwrap();
+        assert!(h_ts < i_ts && hw_ts[h_ts + 1] == "cuda");
+        // 编码器与滤镜保持原样（仍含 scale 滤镜、无 hwupload 等）
+        assert!(hw.iter().any(|x| x == "-c:v") && hw.iter().any(|x| x.contains("scale=trunc")));
+    }
+
+    #[test]
+    fn hwdec_pref_parse_and_candidate_filter() {
+        assert_eq!(parse_hwdec_pref(None), HwdecPref::Auto);
+        assert_eq!(parse_hwdec_pref(Some("")), HwdecPref::Auto);
+        assert_eq!(parse_hwdec_pref(Some(" AUTO ")), HwdecPref::Auto);
+        for v in ["0", "off", "OFF", "none", "software", " software "] {
+            assert_eq!(parse_hwdec_pref(Some(v)), HwdecPref::Disabled, "{}", v);
+        }
+        assert_eq!(parse_hwdec_pref(Some("d3d11va")), HwdecPref::Only("d3d11va".into()));
+        assert_eq!(parse_hwdec_pref(Some("Bogus")), HwdecPref::Only("bogus".into()));
+        let sup: Vec<String> = ["vaapi", "dxva2", "cuda", "qsv", "d3d11va", "amf"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(filter_hwdec_candidates(&sup, &HwdecPref::Auto), vec!["d3d11va", "cuda", "qsv", "dxva2"]);
+        assert!(filter_hwdec_candidates(&sup, &HwdecPref::Disabled).is_empty());
+        assert_eq!(filter_hwdec_candidates(&sup, &HwdecPref::Only("cuda".into())), vec!["cuda"]);
+        assert!(filter_hwdec_candidates(&sup, &HwdecPref::Only("bogus".into())).is_empty());
+        let parsed = parse_hwaccels_output("Hardware acceleration methods:\nvaapi\ndxva2\ncuda\nqsv\nd3d11va\n");
+        assert_eq!(parsed, vec!["vaapi", "dxva2", "cuda", "qsv", "d3d11va"]);
+        // 禁用时探测不执行外部程序（用不存在的 exe 也安全返回空）
+        assert!(probe_hwdec_candidates(Path::new("Z:\\no-such-ffmpeg.exe"), &HwdecPref::Disabled).is_empty());
+    }
+
+    #[test]
+    fn run_transcode_plan_hw_then_single_soft_retry() {
+        let mut calls: Vec<(String, Option<String>)> = Vec::new();
+        let r = run_transcode_plan(&["h264_nvenc", "libx264"], Some("d3d11va"), &|| false, &|| false, |enc, hw| {
+            calls.push((enc.to_string(), hw.map(|s| s.to_string())));
+            Ok(())
+        });
+        assert_eq!(r.unwrap(), ("d3d11va".to_string(), None));
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1.as_deref(), Some("d3d11va"));
+
+        /* 硬解失败 → 同一编码器软解重试一次成功 */
+        let mut calls: Vec<(String, Option<String>)> = Vec::new();
+        let r = run_transcode_plan(&["h264_nvenc", "libx264"], Some("cuda"), &|| false, &|| false, |enc, hw| {
+            calls.push((enc.to_string(), hw.map(|s| s.to_string())));
+            if hw.is_some() { Err("decode failed".into()) } else { Ok(()) }
+        });
+        let (dec, hw_fail) = r.unwrap();
+        assert_eq!(dec, "software");
+        assert_eq!(hw_fail.unwrap().0, "cuda");
+        assert_eq!(calls, vec![
+            ("h264_nvenc".to_string(), Some("cuda".to_string())),
+            ("h264_nvenc".to_string(), None),
+        ]);
+
+        /* 硬解失败、同编码器软解也失败 → 下一编码器软解成功；硬解只尝试一次 */
+        let mut calls: Vec<(String, Option<String>)> = Vec::new();
+        let r = run_transcode_plan(&["h264_nvenc", "h264_qsv", "libx264"], Some("d3d11va"), &|| false, &|| false, |enc, hw| {
+            calls.push((enc.to_string(), hw.map(|s| s.to_string())));
+            if enc == "h264_nvenc" { Err("nvenc fail".into()) } else { Ok(()) }
+        });
+        let (dec, hw_fail) = r.unwrap();
+        assert_eq!(dec, "software");
+        assert_eq!(hw_fail.unwrap().0, "d3d11va");
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls.iter().filter(|c| c.1.is_some()).count(), 1, "hw attempted only once per job");
+        assert_eq!(calls[2], ("h264_qsv".to_string(), None));
+
+        /* 无硬解候选：直接软解 */
+        let mut calls = 0;
+        let r = run_transcode_plan(&["libx264"], None, &|| false, &|| false, |_enc, hw| {
+            calls += 1;
+            assert!(hw.is_none());
+            Ok(())
+        });
+        assert_eq!(r.unwrap(), ("software".to_string(), None));
+        assert_eq!(calls, 1);
+
+        /* 取消/kill 导致硬解失败：不再软解重试 */
+        let cancelled = std::cell::Cell::new(false);
+        let mut calls = 0;
+        let r = run_transcode_plan(&["h264_nvenc", "libx264"], Some("cuda"), &|| cancelled.get(), &|| false, |_enc, _hw| {
+            calls += 1;
+            cancelled.set(true);
+            Err("killed".into())
+        });
+        assert!(r.is_err());
+        assert_eq!(calls, 1, "no soft retry after cancel");
+    }
+
+    #[test]
+    fn note_hwdec_failure_removes_candidate_after_two() {
+        let _g = ENV_LOCK_V.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut g = hwdec_cache().lock().unwrap_or_else(|e| e.into_inner());
+            *g = Some(vec!["d3d11va".into(), "cuda".into()]);
+        }
+        if let Some(m) = HWDEC_FAILS.get() {
+            m.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        assert!(!note_hwdec_failure("d3d11va", "first failure"));
+        {
+            let g = hwdec_cache().lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(g.as_ref().unwrap(), &vec!["d3d11va".to_string(), "cuda".to_string()], "still present after 1 failure");
+        }
+        assert!(note_hwdec_failure("d3d11va", "second failure"), "removed after 2 failures");
+        {
+            let g = hwdec_cache().lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(g.as_ref().unwrap(), &vec!["cuda".to_string()]);
+        }
+        let _ = note_hwdec_failure("d3d11va", "third failure after removal");
+        {
+            let mut g = hwdec_cache().lock().unwrap_or_else(|e| e.into_inner());
+            *g = None;
+        }
+        if let Some(m) = HWDEC_FAILS.get() {
+            m.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+
+    #[test]
+    fn job_status_reports_hwdec_field() {
+        let id = 777_001u32;
+        let job = Arc::new(Job {
+            id,
+            mode: "transcode".into(),
+            out_path: std::env::temp_dir().join("dummy-hwdec-status.mp4"),
+            state: Mutex::new(JobState { state: "done".into(), progress: 1.0, error: None }),
+            child: Mutex::new(None),
+            cancelled: AtomicBool::new(false),
+            streaming: AtomicBool::new(false),
+            stream_ready: AtomicBool::new(true),
+            out_time_us: AtomicU64::new(0),
+            fallback: AtomicBool::new(false),
+            kill_reason: Mutex::new(None),
+            hwdec: Mutex::new("d3d11va".into()),
+        });
+        jobs().lock().unwrap_or_else(|e| e.into_inner()).insert(id, job);
+        let st = job_status(id);
+        assert_eq!(st["ok"], true);
+        assert_eq!(st["hwdec"], "d3d11va");
+        assert_eq!(st["state"], "done");
+        jobs().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    }
+
+    #[test]
+    fn hwdec_hint_is_non_blocking_and_mode_aware() {
+        let _g = ENV_LOCK_V.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var("POT_HWDEC").ok();
+        {
+            let mut g = hwdec_cache().lock().unwrap_or_else(|e| e.into_inner());
+            *g = None;
+        }
+        std::env::set_var("POT_HWDEC", "0");
+        assert_eq!(hwdec_hint("transcode"), "software");
+        std::env::remove_var("POT_HWDEC");
+        assert_eq!(hwdec_hint("transcode"), "auto", "未探测时不等待，返回 auto");
+        assert_eq!(hwdec_hint("remux"), "software");
+        assert_eq!(hwdec_hint("audio"), "software");
+        {
+            let mut g = hwdec_cache().lock().unwrap_or_else(|e| e.into_inner());
+            *g = Some(vec!["d3d11va".into(), "cuda".into()]);
+        }
+        assert_eq!(hwdec_hint("transcode"), "d3d11va");
+        {
+            let mut g = hwdec_cache().lock().unwrap_or_else(|e| e.into_inner());
+            *g = Some(Vec::new());
+        }
+        assert_eq!(hwdec_hint("transcode"), "software", "probed empty → software");
+        {
+            let mut g = hwdec_cache().lock().unwrap_or_else(|e| e.into_inner());
+            *g = None;
+        }
+        if let Some(v) = prev {
+            std::env::set_var("POT_HWDEC", v);
+        }
     }
 
 }

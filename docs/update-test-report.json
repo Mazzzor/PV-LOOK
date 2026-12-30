@@ -1,5 +1,5 @@
 {
-  "time": "2026-12-29T04:22:38.554Z",
+  "time": "2026-12-30T09:28:47.642Z",
   "exe": "F:\\AI\\Cindy\\PV\\src-tauri\\target\\release\\pv-look.exe",
   "ok": true,
   "total": 9,
@@ -9,7 +9,7 @@
       "phase": "ui_flow",
       "scenario": "new",
       "ok": true,
-      "ms": 3781,
+      "ms": 4381,
       "exitCode": 0,
       "checks": [
         "status_update",
@@ -35,7 +35,7 @@
           "downloaded_ok",
           "apply_prompt"
         ],
-        "file": "<localappdata>\\PVLOOK\\update\\PVLOOK-Portable-9.9.9.exe",
+        "file": "C:\\Users\\50876\\AppData\\Local\\PVLOOK\\update\\PVLOOK-Portable-9.9.9.exe",
         "ok": true,
         "phase": "ui_flow",
         "sha256": "",
@@ -46,7 +46,7 @@
       "phase": "bad_digest",
       "scenario": "badsha",
       "ok": true,
-      "ms": 4032,
+      "ms": 4263,
       "exitCode": 0,
       "checks": [
         "status_update",
@@ -68,7 +68,7 @@
       "phase": "latest",
       "scenario": "same",
       "ok": true,
-      "ms": 2539,
+      "ms": 2777,
       "exitCode": 0,
       "checks": [
         "phase_latest",
@@ -81,7 +81,7 @@
           "text_is_latest",
           "status_flag"
         ],
-        "latest": "2.8.0",
+        "latest": "2.9.0",
         "ok": true,
         "phase": "latest",
         "status": "latest"
@@ -91,7 +91,7 @@
       "phase": "older",
       "scenario": "older",
       "ok": true,
-      "ms": 2275,
+      "ms": 2887,
       "exitCode": 0,
       "checks": [
         "phase_latest",
@@ -114,7 +114,7 @@
       "phase": "prerelease",
       "scenario": "prerelease",
       "ok": true,
-      "ms": 2414,
+      "ms": 2769,
       "exitCode": 0,
       "checks": [
         "picks_stable",
@@ -125,7 +125,7 @@
           "digest": "sha256:bfe74807c87a64433433238baa29cb800d0e4b5f3b8c96037ab15b620e9633c5",
           "name": "PVLOOK-Portable-9.9.8.exe",
           "size": 3145728,
-          "url": "http://127.0.0.1:5731/scenario/prerelease/assets/PVLOOK-Portable-9.9.8.exe"
+          "url": "http://127.0.0.1:7102/scenario/prerelease/assets/PVLOOK-Portable-9.9.8.exe"
         },
         "checks": [
           "picks_stable",
@@ -140,7 +140,7 @@
       "phase": "net_fail",
       "scenario": "fail500",
       "ok": true,
-      "ms": 3394,
+      "ms": 4268,
       "exitCode": 0,
       "checks": [
         "error_modal",
@@ -160,7 +160,7 @@
       "phase": "startup_silent",
       "scenario": "new",
       "ok": true,
-      "ms": 2917,
+      "ms": 2525,
       "exitCode": 0,
       "checks": [
         "toast_shown",
@@ -182,7 +182,7 @@
       "phase": "replace",
       "scenario": "real",
       "ok": true,
-      "ms": 2654,
+      "ms": 3018,
       "exitCode": 0,
       "checks": [
         "apply_ok",
@@ -196,18 +196,18 @@
         ],
         "log": "",
         "mode": "sync",
-        "newFile": "<temp>\\pvupd-replace-aIkiPr\\new.exe",
+        "newFile": "C:\\Users\\50876\\AppData\\Local\\Temp\\pvupd-replace-NVPPlc\\new.exe",
         "ok": true,
         "phase": "replace",
         "script": "",
-        "target": "<temp>\\pvupd-replace-aIkiPr\\PVLOOK.exe"
+        "target": "C:\\Users\\50876\\AppData\\Local\\Temp\\pvupd-replace-NVPPlc\\PVLOOK.exe"
       }
     },
     {
       "phase": "replace_fail",
       "scenario": "real",
       "ok": true,
-      "ms": 2819,
+      "ms": 2147,
       "exitCode": 0,
       "checks": [
         "apply_denied"

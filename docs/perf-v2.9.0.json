@@ -1,0 +1,423 @@
+{
+  "backend": "tauri",
+  "checks": [
+    {
+      "detail": {
+        "count": 1200,
+        "rows": 29
+      },
+      "name": "playlist_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "cells": 35
+      },
+      "name": "grid_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "after": 2300,
+        "before": 2300,
+        "visible": true
+      },
+      "name": "long_list_scroll_anchor",
+      "pass": true
+    },
+    {
+      "detail": {
+        "directMs": 116,
+        "directOk": true,
+        "remuxMs": 407,
+        "remuxOk": true,
+        "transcodeCachedMs": 247,
+        "transcodeCachedOk": true,
+        "transcodeMs": 948,
+        "transcodeOk": true
+      },
+      "name": "video_playable",
+      "pass": true
+    },
+    {
+      "detail": {
+        "mp3DirectMs": 32,
+        "mp3Ok": true,
+        "wmaCachedMs": 201,
+        "wmaCachedOk": true,
+        "wmaOk": true,
+        "wmaTranscodeMs": 645
+      },
+      "name": "audio_playable",
+      "pass": true
+    },
+    {
+      "detail": {
+        "doneOk": true,
+        "firstFrameMs": 1004,
+        "firstOk": true,
+        "reopenMs": 373,
+        "reopenOk": true,
+        "streamingAtReady": true,
+        "transcodeDoneMs": 4310
+      },
+      "name": "hevc_stream_fast_start",
+      "pass": true
+    },
+    {
+      "detail": {
+        "growthMB": -0.2
+      },
+      "name": "memory_growth_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 1554368,
+        "limit": 167772160
+      },
+      "name": "blob_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 0,
+        "limit": 50331648
+      },
+      "name": "thumb_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "folder": "<project>\\test\\.data\\huge"
+      },
+      "name": "rapid_open_latest_wins",
+      "pass": true
+    },
+    {
+      "detail": {
+        "toast": "无法读取文件夹：文件夹不存在或已被移动"
+      },
+      "name": "missing_folder_friendly",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true,
+        "w": 640
+      },
+      "name": "long_path_ok",
+      "pass": true
+    }
+  ],
+  "consoleErrors": [],
+  "meta": {
+    "initElapsedMs": 1379,
+    "label": "v2.9.0"
+  },
+  "metrics": {
+    "audio": {
+      "mp3DirectMs": 32,
+      "mp3Ok": true,
+      "wmaCachedMs": 201,
+      "wmaCachedOk": true,
+      "wmaOk": true,
+      "wmaTranscodeMs": 645
+    },
+    "grid_many": {
+      "cellsInitial": 35,
+      "domNodes": 858,
+      "firstThumbsMs": 241.4,
+      "renderMs": 6.3,
+      "scrollStopsMs": [
+        91.1,
+        97.4,
+        99.2,
+        90.9
+      ]
+    },
+    "ipc": {
+      "listChildrenMedian": 5.5,
+      "listChildrenMs": [
+        7.7,
+        5.5,
+        4.3
+      ],
+      "listImagesMedian": 5.4,
+      "listImagesMs": [
+        7.3,
+        4.3,
+        4.6,
+        6.8,
+        5.4
+      ]
+    },
+    "large_image": {
+      "coldFirstContentMs": 72.9,
+      "coldFullMs": 73,
+      "dims": "8000x6000",
+      "ok": true,
+      "warmFirstContentMs": 32.2,
+      "warmFullMs": 32.2
+    },
+    "long_list_scroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "memory_stress": {
+      "memAfter": {
+        "peakWorkingSetMB": 83.73,
+        "privateMB": 40.44,
+        "workingSetMB": 74.82
+      },
+      "memBefore": {
+        "peakWorkingSetMB": 83.73,
+        "privateMB": 41.63,
+        "workingSetMB": 75.47
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "switchesMs": 1785,
+          "totalMs": 4438,
+          "workingSetMB": 75.61
+        },
+        {
+          "round": 2,
+          "switchesMs": 1855,
+          "totalMs": 3924,
+          "workingSetMB": 75.59
+        },
+        {
+          "round": 3,
+          "switchesMs": 1784,
+          "totalMs": 2821,
+          "workingSetMB": 75.43
+        }
+      ],
+      "workingSetGrowthRound1to3MB": -0.2
+    },
+    "open_many": {
+      "count": 1200,
+      "domNodes": 673,
+      "openMs": 18,
+      "openMsRuns": [
+        129,
+        14,
+        18
+      ],
+      "playlistRenderedRows": 29
+    },
+    "startup": {
+      "toReadyMs": 1379
+    },
+    "stats": {
+      "blobCacheBytes": 1554368,
+      "blobCacheEntries": 16,
+      "blobCacheHits": 25,
+      "blobCacheLimitBytes": 167772160,
+      "blobCacheLimitEntries": 16,
+      "blobCacheMisses": 1110,
+      "blobEvictions": 916,
+      "blobFetchBytes": 111040200,
+      "blobFetches": 932,
+      "displayUrlActive": false,
+      "fullFromCache": 25,
+      "fullLoads": 571,
+      "gridDomCells": 35,
+      "gridWindows": 5,
+      "lastBlobWaitMs": 14.6,
+      "lastDecodeMs": 2.7,
+      "lastFirstContentMs": null,
+      "lastFullLoadMs": 18.2,
+      "playlistDomRows": 36,
+      "playlistRowsTotal": 1232,
+      "playlistWindows": 1675,
+      "prefetchSkips": 0,
+      "prefetches": 565,
+      "previewCancelled": 1,
+      "previewFailed": 0,
+      "previewFromBlob": 0,
+      "previewFromThumb": 0,
+      "previewShown": 0,
+      "previewVisible": false,
+      "thumbActive": 0,
+      "thumbCacheBytes": 0,
+      "thumbCacheEntries": 0,
+      "thumbCacheLimitBytes": 50331648,
+      "thumbCacheLimitEntries": 400,
+      "thumbEvictions": 0,
+      "thumbQueueLength": 0,
+      "thumbsCacheHits": 0,
+      "thumbsCanceled": 137,
+      "thumbsDecoded": 87,
+      "thumbsFailed": 0,
+      "thumbsRequested": 215,
+      "treeRowCount": 1232
+    },
+    "switch_random": {
+      "avgMs": 22.97,
+      "worstMs": 4581
+    },
+    "switch_seq_cold": {
+      "avgMs": 19.13,
+      "runs": [
+        17.77,
+        19.33,
+        19.13
+      ]
+    },
+    "transcode_bench": {
+      "doneOk": true,
+      "firstFrameMs": 1004,
+      "firstOk": true,
+      "reopenMs": 373,
+      "reopenOk": true,
+      "streamingAtReady": true,
+      "transcodeDoneMs": 4310
+    },
+    "video": {
+      "directMs": 116,
+      "directOk": true,
+      "remuxMs": 407,
+      "remuxOk": true,
+      "transcodeCachedMs": 247,
+      "transcodeCachedOk": true,
+      "transcodeMs": 948,
+      "transcodeOk": true
+    },
+    "zoom_pan": {
+      "zoom40OpsMs": 4.2
+    }
+  },
+  "ok": true,
+  "summary": {
+    "checksPassed": 12,
+    "checksTotal": 12,
+    "consoleErrors": 0,
+    "gridFirstThumbsMs": 241.4,
+    "gridRenderMs": 6.3,
+    "hugeFirstContentMs": 72.9,
+    "hugeWarmMs": 32.2,
+    "listChildrenMedianMs": 5.5,
+    "listIpcMedianMs": 5.4,
+    "longScroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "openManyMs": 18,
+    "privateMB": 40.44,
+    "startupMs": 1379,
+    "switchColdAvgMs": 19.13,
+    "switchRandomAvgMs": 22.97,
+    "workingSetMB": 74.82
+  },
+  "time": "2026-12-30T09:29:32.059Z",
+  "hwdec_comparison": {
+    "method": "同机 i5-12600KF / RTX 5060 / ffmpeg 9.0.2，隐藏窗口，先清空隔离媒体缓存；88s 720p30 HEVC 样片 test/.data/bench/hevc-88s.mp4。全量数据取 run-perf.js；聚焦基准为 hwdecBenchOnly 单文件运行交替 3 次（硬/软），应用启动后等待 2.5s 让后台预热探测完成，再 loadImage(1) 计时；CPU 由 PowerShell Get-Process 每 50ms 采样匹配 ffmpeg* 的子进程，各 PID 峰值 CPU 求和，统计窗口为应用启动至报告写出（硬解含一次性探测开销）。",
+    "probe": {
+      "ffmpeg_hwaccels_filtered_and_validated": [
+        "d3d11va"
+      ],
+      "selected_default": "d3d11va",
+      "notes": "d3d11va 通过 hwdec-probe.mp4 校验；cuda 校验未通过；qsv/dxva2 不在本机 ffmpeg -hwaccels 可用列表"
+    },
+    "perf_runs": {
+      "hard_default": {
+        "label": "v2.9.0",
+        "file": "docs/perf-v2.9.0.json",
+        "hwdec": "d3d11va",
+        "firstFrameMs": 1004,
+        "transcodeDoneMs": 4310,
+        "reopenMs": 373,
+        "startupMs": 1379,
+        "workingSetMB": 74.82,
+        "privateMB": 40.44,
+        "streamingAtReady": true
+      },
+      "soft_POT_HWDEC_0": {
+        "label": "v2.9.0-soft",
+        "file": "docs/perf-v2.9.0-soft.json",
+        "hwdec": "software",
+        "firstFrameMs": 541,
+        "transcodeDoneMs": 2675,
+        "reopenMs": 325,
+        "startupMs": 1011,
+        "workingSetMB": 29.54,
+        "privateMB": 7.34,
+        "streamingAtReady": true
+      }
+    },
+    "focused_runs": {
+      "hard": [
+        {
+          "run": "h1",
+          "firstMs": 1177,
+          "doneMs": 4318,
+          "reopenMs": 501,
+          "hwdec": "d3d11va",
+          "ffmpegCpuSec": 10.671875
+        },
+        {
+          "run": "h2",
+          "firstMs": 852,
+          "doneMs": 4207,
+          "reopenMs": 548,
+          "hwdec": "d3d11va",
+          "ffmpegCpuSec": 10.453125
+        },
+        {
+          "run": "h3",
+          "firstMs": 911,
+          "doneMs": 4043,
+          "reopenMs": 521,
+          "hwdec": "d3d11va",
+          "ffmpegCpuSec": 10.203125
+        }
+      ],
+      "soft": [
+        {
+          "run": "s1",
+          "firstMs": 538,
+          "doneMs": 3332,
+          "reopenMs": 457,
+          "hwdec": "software",
+          "ffmpegCpuSec": 15.515625
+        },
+        {
+          "run": "s2",
+          "firstMs": 792,
+          "doneMs": 3037,
+          "reopenMs": 547,
+          "hwdec": "software",
+          "ffmpegCpuSec": 15.859375
+        },
+        {
+          "run": "s3",
+          "firstMs": 834,
+          "doneMs": 3074,
+          "reopenMs": 350,
+          "hwdec": "software",
+          "ffmpegCpuSec": 15.71875
+        }
+      ],
+      "median": {
+        "hard": {
+          "firstMs": 911,
+          "doneMs": 4207,
+          "reopenMs": 521,
+          "ffmpegCpuSec": 10.453125
+        },
+        "soft": {
+          "firstMs": 792,
+          "doneMs": 3074,
+          "reopenMs": 457,
+          "ffmpegCpuSec": 15.71875
+        }
+      }
+    },
+    "conclusion": "硬解降低 CPU 时间约 34%，但本机墙钟更慢（写入耗时约 +35%、首帧偏慢），工作集更高；保留默认 auto（d3d11va 优先）与 POT_HWDEC 开关，最快墙钟可设 POT_HWDEC=0。"
+  }
+}
