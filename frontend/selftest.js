@@ -1041,6 +1041,192 @@
       return { ok: true };
     });
 
+    await step('video_fit_window', async () => {
+      if (!cfg.hasVideos) return { skipped: true };
+      if (!api.windowSetSize) return { skipped: true };
+      await api.windowSetSize(1280, 820);
+      await sleep(420);
+      if (!(await snap()).sidebarVisible) { pot().cmd('toggleSidebar'); await sleep(280); }
+      await pot().openFolder(cfg.mediaDir);
+      await waitImage();
+      pot().loadImage(1);
+      const v = await pot().waitVideo(15000);
+      assert(v.ok && v.mode === 'direct', 'fit video ready ' + JSON.stringify(v));
+      await waitUntil(async () => { const x = await snap(); return x.videoActive && x.videoWidth === 320 && x.videoHeight === 180; }, 6000, 'fit video 320x180 active');
+      let s = await snap();
+      if (!s.videoMuted) pot().toggleMute();
+      s = await snap();
+      if (s.videoPaused) pot().togglePlay();
+      await waitUntil(async () => (await snap()).videoCurrentTime > 0.35, 10000, 'fit video playing');
+      const frameOk = async (tag) => {
+        let f = null;
+        for (let i = 0; i < 30; i++) {
+          f = window.__pot.videoFrameStats();
+          if (f && !f.error && f.avgLuma > 8 && f.nonBlackRatio > 0.2) return f;
+          await sleep(100);
+        }
+        throw new Error(tag + ' frame non-black ' + JSON.stringify(f));
+      };
+      const frame1 = await frameOk('fit');
+      /* 点击视频区域（铺满后含黑边）仍切换播放/暂停 */
+      let c0 = await snap();
+      const paused0 = c0.videoPaused;
+      document.getElementById('video').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await sleep(220);
+      let c1 = await snap();
+      assert(c1.videoPaused !== paused0, 'video click toggles playback ' + paused0 + '->' + c1.videoPaused);
+      document.getElementById('video').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await sleep(220);
+      let c2 = await snap();
+      assert(c2.videoPaused === paused0, 'video click toggles back');
+      if ((await snap()).videoPaused) { pot().togglePlay(); await sleep(200); }
+      /* seek 后仍可播放且画面非黑 */
+      pot().videoSeek(1.5);
+      await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 1.5) < 0.8; }, 10000, 'fit video seek 1.5s');
+      await sleep(180);
+      const frameSeek = await frameOk('fit-seek');
+
+      const fit = () => {
+        const el = document.getElementById('video');
+        const layer = document.getElementById('video-layer');
+        const stage = document.getElementById('stage');
+        const vr = el.getBoundingClientRect();
+        const lr = layer.getBoundingClientRect();
+        const sr = stage.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const lcs = getComputedStyle(layer);
+        const vw = el.videoWidth || 320;
+        const vh = el.videoHeight || 180;
+        const sc = Math.min(vr.width / vw, vr.height / vh);
+        const cw = vw * sc;
+        const ch = vh * sc;
+        return {
+          box: { x: +vr.left.toFixed(2), y: +vr.top.toFixed(2), w: +vr.width.toFixed(2), h: +vr.height.toFixed(2) },
+          layer: { x: +lr.left.toFixed(2), y: +lr.top.toFixed(2), w: +lr.width.toFixed(2), h: +lr.height.toFixed(2) },
+          stage: { x: +sr.left.toFixed(2), y: +sr.top.toFixed(2), w: +sr.width.toFixed(2), h: +sr.height.toFixed(2) },
+          content: { x: +(vr.left + (vr.width - cw) / 2).toFixed(2), y: +(vr.top + (vr.height - ch) / 2).toFixed(2), w: +cw.toFixed(2), h: +ch.toFixed(2) },
+          vw: vw, vh: vh, objectFit: cs.objectFit, display: cs.display, bg: cs.backgroundColor, layerBg: lcs.backgroundColor,
+          innerW: window.innerWidth, innerH: window.innerHeight,
+        };
+      };
+      const checkFit = (tag, info, opts) => {
+        const o = opts || {};
+        assert(info.objectFit === 'contain' && info.display === 'block', tag + ' object-fit/display ' + JSON.stringify({ f: info.objectFit, d: info.display }));
+        assert(info.bg === 'rgb(0, 0, 0)' && info.layerBg === 'rgb(0, 0, 0)', tag + ' black bars/background ' + JSON.stringify({ bg: info.bg, lb: info.layerBg }));
+        assert(info.vw === 320 && info.vh === 180, tag + ' intrinsic 320x180 ' + info.vw + 'x' + info.vh);
+        assert(Math.abs(info.box.w - info.layer.w) <= 1.5 && Math.abs(info.box.h - info.layer.h) <= 1.5, tag + ' video box fills layer ' + JSON.stringify({ box: info.box, layer: info.layer }));
+        assert(Math.abs(info.box.x - info.stage.x) <= 1.5 && Math.abs(info.box.y - info.stage.y) <= 1.5 && Math.abs(info.box.w - info.stage.w) <= 1.5 && Math.abs(info.box.h - info.stage.h) <= 1.5, tag + ' video box fills stage ' + JSON.stringify({ box: info.box, stage: info.stage }));
+        assert(info.box.x >= -0.5 && info.box.y >= -0.5 && info.box.x + info.box.w <= info.innerW + 0.5 && info.box.y + info.box.h <= info.innerH + 0.5, tag + ' stage within window ' + JSON.stringify({ box: info.box, w: info.innerW, h: info.innerH }));
+        const c = info.content, b = info.box;
+        assert(Math.abs(c.w - c.h * info.vw / info.vh) <= 2, tag + ' content ratio 16:9 ' + JSON.stringify(c));
+        assert(Math.abs(c.x - b.x - (b.x + b.w - (c.x + c.w))) <= 2 && Math.abs(c.y - b.y - (b.y + b.h - (c.y + c.h))) <= 2, tag + ' content centered ' + JSON.stringify({ c: c, b: b }));
+        assert(c.w <= b.w + 0.5 && c.h <= b.h + 0.5, tag + ' content no overflow ' + JSON.stringify({ c: c, b: b }));
+        assert(Math.abs(c.w - b.w) <= 2 || Math.abs(c.h - b.h) <= 2, tag + ' content hugs one axis (contain) ' + JSON.stringify({ c: c, b: b }));
+        assert(c.x >= b.x - 0.5 && c.y >= b.y - 0.5 && c.x + c.w <= b.x + b.w + 0.5 && c.y + c.h <= b.y + b.h + 0.5, tag + ' content within box ' + JSON.stringify({ c: c, b: b }));
+        if (o.minW) assert(c.w > 320 && c.h > 180 && c.w >= 480 && c.h >= 270, tag + ' content upscaled beyond intrinsic ' + JSON.stringify(c));
+        if (o.within) assert(c.w <= o.within.w + 0.5 && c.h <= o.within.h + 0.5, tag + ' content within expected ' + JSON.stringify({ c: c, w: o.within }));
+      };
+      const info1280 = fit();
+      checkFit('1280x820', info1280, { minW: true });
+      assert(info1280.innerW >= 1200, 'window 1280 applied ' + info1280.innerW);
+      /* 放大窗口：画面随之变大，比例保持 */
+      await api.windowSetSize(1600, 900);
+      await sleep(450);
+      let large = fit();
+      if (large.innerW < 1400) {
+        await api.windowSetSize(1366, 768);
+        await sleep(450);
+        large = fit();
+      }
+      checkFit('large', large, { minW: true });
+      assert(large.content.w >= info1280.content.w + 20 || large.content.h >= info1280.content.h + 20, 'content grows with window ' + JSON.stringify({ a: info1280.content, b: large.content }));
+      /* 缩小窗口：不溢出，比例保持 */
+      await api.windowSetSize(400, 300);
+      await sleep(420);
+      const info400 = fit();
+      checkFit('400x300', info400, {});
+      assert(info400.innerW <= 460 && info400.innerH <= 360, 'window 400x300 applied ' + JSON.stringify({ w: info400.innerW, h: info400.innerH }));
+      await api.windowSetSize(320, 200);
+      await sleep(420);
+      const info320 = fit();
+      checkFit('320x200', info320, {});
+      assert(info320.innerW <= 380 && info320.innerH <= 260, 'window 320x200 applied ' + JSON.stringify({ w: info320.innerW, h: info320.innerH }));
+      assert(info320.content.w <= info400.content.w + 0.5 && info320.content.h <= info400.content.h + 0.5, 'content shrinks with window');
+      /* 恢复 1280 后全屏适配 */
+      await api.windowSetSize(1280, 820);
+      await sleep(450);
+      pot().setFullscreenUi(true);
+      await sleep(420);
+      let fs = await snap();
+      assert(fs.bodyClasses.indexOf('fullscreen') !== -1, 'fullscreen class set');
+      const infoFs = fit();
+      checkFit('fullscreen', infoFs, { minW: true });
+      assert(infoFs.content.w > info1280.content.w || infoFs.content.h > info1280.content.h, 'fullscreen content >= normal ' + JSON.stringify({ n: info1280.content, f: infoFs.content }));
+      pot().setFullscreenUi(false);
+      await sleep(420);
+      const infoBack = fit();
+      checkFit('after-fullscreen', infoBack, { minW: true });
+      assert(Math.abs(infoBack.content.w - info1280.content.w) <= 2 && Math.abs(infoBack.content.h - info1280.content.h) <= 2, 'restore same fit ' + JSON.stringify({ a: info1280.content, b: infoBack.content }));
+      /* 开关侧栏：宽度变化实时跟随 */
+      let sb = await snap();
+      if (!sb.sidebarVisible) { pot().cmd('toggleSidebar'); await sleep(320); }
+      const infoSbOn = fit();
+      checkFit('sidebar-on', infoSbOn, { minW: true });
+      pot().cmd('toggleSidebar');
+      await sleep(320);
+      sb = await snap();
+      assert(sb.sidebarVisible === false, 'sidebar hidden for fit test');
+      const infoSbOff = fit();
+      checkFit('sidebar-off', infoSbOff, { minW: true });
+      assert(infoSbOff.content.w > infoSbOn.content.w || infoSbOff.content.h > infoSbOn.content.h, 'sidebar hide grows content ' + JSON.stringify({ on: infoSbOn.content, off: infoSbOff.content }));
+      pot().cmd('toggleSidebar');
+      await sleep(320);
+      assert((await snap()).sidebarVisible === true, 'sidebar restored');
+      const infoSbBack = fit();
+      checkFit('sidebar-restored', infoSbBack, { minW: true });
+      assert(Math.abs(infoSbBack.content.w - info1280.content.w) <= 2 && Math.abs(infoSbBack.content.h - info1280.content.h) <= 2, 'sidebar restored same fit ' + JSON.stringify({ a: info1280.content, b: infoSbBack.content }));
+      /* 网格/图片切走再回视频：尺寸正确 */
+      pot().cmd('toggleGrid');
+      await sleep(320);
+      const sg = await snap();
+      assert(sg.view === 'grid' && getComputedStyle(document.getElementById('video-layer')).display === 'none', 'grid hides video layer');
+      pot().cmd('toggleGrid');
+      await sleep(320);
+      assert((await snap()).view === 'single', 'grid off single');
+      pot().loadImage(1);
+      const v2 = await pot().waitVideo(15000);
+      assert(v2.ok, 'video after grid ready');
+      await sleep(200);
+      const infoGrid = fit();
+      checkFit('after-grid', infoGrid, { minW: true });
+      assert(Math.abs(infoGrid.content.w - info1280.content.w) <= 2 && Math.abs(infoGrid.content.h - info1280.content.h) <= 2, 'after grid same fit ' + JSON.stringify({ a: info1280.content, b: infoGrid.content }));
+      pot().loadImage(0);
+      await waitImage();
+      await sleep(160);
+      const si = await snap();
+      assert(si.videoActive === false && si.bodyClasses.indexOf('video-mode') === -1 && getComputedStyle(document.getElementById('video-layer')).display === 'none', 'image mode hides video layer');
+      pot().loadImage(1);
+      const v3 = await pot().waitVideo(15000);
+      assert(v3.ok, 'video after image ready');
+      await sleep(200);
+      const infoImg = fit();
+      checkFit('after-image', infoImg, { minW: true });
+      assert(Math.abs(infoImg.content.w - info1280.content.w) <= 2 && Math.abs(infoImg.content.h - info1280.content.h) <= 2, 'after image same fit ' + JSON.stringify({ a: info1280.content, b: infoImg.content }));
+      /* 清理：暂停并清除续播位置后回到图片，避免影响后续步骤的自动播放/海报/字幕 toast */
+      if (!(await snap()).videoPaused) pot().togglePlay();
+      pot().videoSeek(0);
+      await sleep(240);
+      pot().loadImage(0);
+      await waitImage();
+      await pot().savePrefsNow();
+      await sleep(120);
+      return {
+        intrinsic: '320x180', at1280: info1280.content, large: large.content, at400: info400.content, at320: info320.content,
+        fullscreen: infoFs.content, sidebarOn: infoSbOn.content, sidebarOff: infoSbOff.content,
+        frameLuma: frame1.avgLuma, seekLuma: frameSeek.avgLuma, innerLarge: [large.innerW, large.innerH],
+      };
+    });
+
     await step('wheel_volume_step', async () => {
       if (!cfg.hasVideos) return { skipped: true };
       try {
@@ -1250,7 +1436,12 @@
         await sleep(150);
         s = await snap();
         assert(Math.abs(s.videoCurrentTime - 1.8) < 0.6, 'hevc seek ' + s.videoCurrentTime);
-        const frame2 = window.__pot.videoFrameStats();
+        let frame2 = null;
+        for (let i = 0; i < 15; i++) {
+          frame2 = window.__pot.videoFrameStats();
+          if (frame2 && !frame2.error && frame2.avgLuma > 8) break;
+          await sleep(100);
+        }
         assert(frame2 && !frame2.error && frame2.avgLuma > 8, 'hevc frame after seek not black ' + JSON.stringify(frame2));
         /* 03：10-bit HEVC Main10（hvc1） */
         pot().loadImage(2);
