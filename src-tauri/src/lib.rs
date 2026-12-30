@@ -423,13 +423,18 @@ fn perf_done(state: State<AppState>, report: Value) {
     std::process::exit(if ok { 0 } else { 1 });
 }
 
-#[tauri::command]
-fn path_exists(state: State<AppState>, path: String) -> bool {
-    if !test_mode(&state) {
+/// 真实路径存在性检查（正常模式与测试模式一致；不依赖 test_mode）
+fn path_exists_raw(path: &str) -> bool {
+    if path.trim().is_empty() {
         return false;
     }
-    let lp = fs_ops::long_path(&path);
+    let lp = fs_ops::long_path(path);
     std::path::Path::new(&lp).exists()
+}
+
+#[tauri::command]
+fn path_exists(_state: State<AppState>, path: String) -> bool {
+    path_exists_raw(&path)
 }
 
 #[tauri::command]
@@ -1085,6 +1090,22 @@ mod tests {
         // 嵌套 box 尺寸异常（超大/为 0/为 1）
         let bad = vec![0u8, 0, 0, 0, b'm', b'o', b'o', b'v', 0xFF, 0xFF, 0xFF, 0xFF, b't', b'r', b'a', b'k'];
         let _ = crate::codec_sniff::parse_moov_tracks(&bad);
+    }
+
+    #[test]
+    fn path_exists_raw_checks_real_files_without_test_mode() {
+        /* 回归：path_exists 曾在非 selftest/perf 模式恒返回 false，导致正常使用中点击默认专辑条目被误报「文件不存在」 */
+        let dir = std::env::temp_dir().join(format!("pvlook-path-exists-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("video.mp4");
+        std::fs::write(&f, b"x").unwrap();
+        assert!(super::path_exists_raw(&f.to_string_lossy()));
+        assert!(super::path_exists_raw(&dir.to_string_lossy()));
+        assert!(!super::path_exists_raw(&dir.join("missing.mp4").to_string_lossy()));
+        assert!(!super::path_exists_raw(""));
+        assert!(!super::path_exists_raw("   "));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
 }

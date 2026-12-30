@@ -1,9 +1,13 @@
-# PV LOOK v2.12.0 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v2.12.1 —— 仿 PotPlayer 布局的 Windows 图片 / 视频 / 音频查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题、PotPlayer 风格布局（顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条）的本地图片、视频与音频查看器。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 ffmpeg 9.0.2 静态解码器（zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
+
+**v2.12.1 更新（修复默认专辑点击误报「文件不存在」）**：
+- **根因**：后端 `path_exists` 命令被 `test_mode` 门禁限制（仅在自测/性能基准进程返回真实结果，正常启动恒返回 `false`）。前端点击默认专辑条目时的预检（以及截断目录选择文件时的存在性判断）因此在正常使用中总是失败：点击默认专辑里打开过的视频/图片会提示「文件不存在或已被移动」并从专辑移除。
+- **修复**：`path_exists` 改为始终检查真实文件存在性（空路径返回 false），测试模式门禁只保留给 `remove_tree` 等危险测试命令；新增 Rust 单测 `path_exists_raw_checks_real_files_without_test_mode`（Rust 87/87）。
 
 **v2.12.0 更新（默认启动空状态：不自动恢复/播放上次内容）**：
 - **正常启动不再自动打开上次内容**：无命令行/文件关联参数（`info.initialPaths` 为空）时，`frontend/app.js` 启动不恢复 `lastFolder`/`lastFile`、不自动打开首个历史根；`state.folder=null`、`items=[]`、`index=-1`，调用 `showEmpty()` 停在空状态（空状态提示「打开图片或文件夹开始浏览」、右上角信息条「未打开图片」、默认专辑为空、视频层隐藏无音源）。
