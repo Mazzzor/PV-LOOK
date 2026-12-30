@@ -1019,7 +1019,7 @@
       s = await snap();
       assert(s.videoActive && s.name === '02-clip.mp4' && s.videoWidth === 320 && s.videoHeight === 180, 'video meta ' + JSON.stringify({ name: s.name, w: s.videoWidth, h: s.videoHeight }));
       assert(s.videoDuration > 7.5 && s.videoDuration < 8.5, 'duration ' + s.videoDuration);
-      assert(s.statusDims === '320 × 180' && s.statusVideo.indexOf('MP4') !== -1, 'status ' + s.statusDims + ' | ' + s.statusVideo);
+      assert(s.statusDims === '320×180' && s.statusVideo.indexOf('MP4') !== -1, 'status ' + s.statusDims + ' | ' + s.statusVideo);
       assert(s.playlistCurrent === 1, 'playlist current ' + s.playlistCurrent);
       assert(s.bodyClasses.indexOf('video-mode') !== -1, 'video-mode class');
       await waitUntil(async () => (await snap()).subtitleCueCount > 0, 5000, 'external subtitle');
@@ -1565,7 +1565,8 @@
         assert(s.videoDuration > 2.5 && s.videoDuration < 3.5, 'hevc_hwdec duration ' + s.videoDuration);
         assert(s.statusVideo.indexOf('转码') !== -1, 'status contains 转码: ' + s.statusVideo);
         if (hwName !== 'software') {
-          assert(s.statusVideo.indexOf('硬解 ' + hwName) !== -1, 'status shows 硬解 name: ' + s.statusVideo);
+          assert(s.statusVideo.indexOf('硬解') !== -1, 'status shows 硬解: ' + s.statusVideo);
+          assert(document.getElementById('st-video').title.indexOf('硬解 ' + hwName) !== -1, 'status title shows 硬解 name: ' + document.getElementById('st-video').title);
         } else {
           assert(s.statusVideo.indexOf('硬解') === -1, 'software status should not show 硬解: ' + s.statusVideo);
         }
@@ -1830,7 +1831,7 @@
         assert(s.audioTitle === '夜曲测试' && s.audioArtist === '歌手A' && s.audioAlbum === '专辑X', 'id3 text ' + JSON.stringify({ t: s.audioTitle, ar: s.audioArtist, al: s.audioAlbum }));
         assert(s.audioCover === true, 'id3 cover art');
         assert(s.audioFormat === 'MP3' && s.audioSampleRate === 44100 && s.audioBitrateKbps >= 128, 'audio params ' + JSON.stringify({ f: s.audioFormat, sr: s.audioSampleRate, br: s.audioBitrateKbps }));
-        assert(s.statusVideo.indexOf('音频 MP3') !== -1 && s.statusVideo.indexOf('44.1 kHz') !== -1 && s.statusVideo.indexOf('kbps') !== -1, 'audio status ' + s.statusVideo);
+        assert(s.statusVideo.indexOf('MP3') !== -1 && s.statusVideo.indexOf('44.1kHz') !== -1 && s.statusVideo.indexOf('kbps') !== -1 && s.statusVideo.indexOf('音频') === -1, 'audio status simplified ' + s.statusVideo);
         assert(s.playlistCurrent === 1, 'playlist current ' + s.playlistCurrent);
         assert(s.videoDuration > 5.5 && s.videoDuration < 6.5, 'audio duration ' + s.videoDuration);
         assert(s.bodyClasses.indexOf('audio-mode') !== -1, 'audio-mode class');
@@ -2500,22 +2501,82 @@
       const info = document.getElementById('tb-info');
       const minBtn = document.getElementById('btn-win-min');
       assert(info && minBtn, '#tb-info and #btn-win-min exist');
+      const ids = ['st-name', 'st-dims', 'st-index', 'st-zoom', 'st-video'];
+      const vis = (id) => {
+        const el = document.getElementById(id);
+        if (!el || el.hidden) return false;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const visibleIds = () => ids.filter(vis);
+      const checkLayout = (tag) => {
+        const ir = info.getBoundingClientRect();
+        const mr = minBtn.getBoundingClientRect();
+        assert(info.scrollWidth <= info.clientWidth + 2, tag + ': tb-info overflow ' + JSON.stringify({ sw: info.scrollWidth, cw: info.clientWidth, vis: visibleIds() }));
+        if (visibleIds().length) {
+          assert(ir.right <= mr.left + 2, tag + ': tb-info left of min button ' + JSON.stringify({ right: ir.right, minLeft: mr.left }));
+          assert(ir.top >= 0 && ir.bottom <= 40, tag + ': tb-info inside titlebar');
+        }
+        /* 隐藏顺序不变量：按 name→index→zoom→dims→video 顺序前缀隐藏，可见项是 order 的后缀（空项已 hidden 不计） */
+        const order = ['st-name', 'st-index', 'st-zoom', 'st-dims', 'st-video'];
+        let seenVisible = false;
+        for (const id of order) {
+          const el = document.getElementById(id);
+          const empty = !String(el.textContent || '').trim();
+          const shown = vis(id);
+          if (shown) seenVisible = true;
+          else if (seenVisible && !empty) assert(false, tag + ': hide order violated at ' + id + ' vis=' + JSON.stringify(visibleIds()));
+        }
+      };
       await api.windowSetSize(1280, 820);
-      await sleep(420);
+      await sleep(300);
       const ir = info.getBoundingClientRect();
       const mr = minBtn.getBoundingClientRect();
       assert(ir.width > 0 && ir.height > 0, 'tb-info visible: ' + JSON.stringify(ir));
-      assert(ir.right <= mr.left + 2, 'tb-info must be left of minimize button: ' + JSON.stringify({ right: ir.right, minLeft: mr.left }));
-      assert(ir.top >= 0 && ir.bottom <= 40, 'tb-info inside titlebar: ' + JSON.stringify(ir));
+      checkLayout('empty@1280');
       await pot().openFolder(cfg.sampleDir);
       await waitImage();
+      await sleep(140);
       let s = await snap();
       assert(s.statusName === cfg.expectedNames[0], 'st-name ' + s.statusName);
-      assert(s.statusDims === '1280 × 720', 'st-dims ' + s.statusDims);
-      assert(s.statusIndex === '1 / ' + s.items.length, 'st-index ' + s.statusIndex);
+      assert(s.statusDims === '1280×720', 'st-dims simplified ' + s.statusDims);
+      assert(s.statusIndex === '1/' + s.items.length, 'st-index simplified ' + s.statusIndex);
       assert(s.statusZoom && s.statusZoom !== '—', 'st-zoom ' + s.statusZoom);
       assert(document.getElementById('st-name').title === s.path, 'st-name title full path: ' + document.getElementById('st-name').title + ' vs ' + s.path);
       assert(document.getElementById('st-video').textContent === '', 'st-video empty for image');
+      /* 1280 图片模式：标题/尺寸/序号/缩放全部完整显示（无 max-width 截断、无省略号） */
+      ['st-name', 'st-dims', 'st-index', 'st-zoom'].forEach((id) => assert(vis(id), '1280 image shows ' + id + ' vis=' + JSON.stringify(visibleIds())));
+      assert(vis('st-video') === false, 'empty st-video hidden');
+      const stNameCs = getComputedStyle(document.getElementById('st-name'));
+      assert(stNameCs.maxWidth === 'none', 'st-name no max-width limit got ' + stNameCs.maxWidth);
+      assert(stNameCs.textOverflow !== 'ellipsis', 'st-name not ellipsized got ' + stNameCs.textOverflow);
+      checkLayout('image@1280');
+      /* 缩窄：能显示全就全显；放不下时按优先级隐藏——标题(st-name)最先 */
+      const dyn = {};
+      let hideTitleSeen = false;
+      for (const w of [1100, 950, 860, 800, 740, 690, 640, 590, 540, 490, 440, 390, 330, 280]) {
+        await api.windowSetSize(w, 820);
+        await sleep(170);
+        const tag = 'image@' + w;
+        checkLayout(tag);
+        const vids = visibleIds();
+        dyn[w] = vids.join(',');
+        if (!vids.includes('st-name') && vids.some((x) => x !== 'st-name')) hideTitleSeen = true;
+        if (vids.length) {
+          /* 可见项一定完整显示（宽度不被压缩/不截断） */
+          vids.forEach((id) => {
+            const el = document.getElementById(id);
+            assert(el.scrollWidth <= el.clientWidth + 2, tag + ': item clipped ' + id);
+          });
+        }
+      }
+      assert(hideTitleSeen, 'title hidden first while other info still visible: ' + JSON.stringify(dyn));
+      await api.windowSetSize(1280, 820);
+      await sleep(300);
+      ['st-name', 'st-dims', 'st-index', 'st-zoom'].forEach((id) => assert(vis(id), 'restored image shows ' + id));
+      checkLayout('image-restored@1280');
       /* 视频 */
       if (cfg.hasVideos) {
         await pot().resetTreeRoots([cfg.mediaDir]);
@@ -2523,9 +2584,29 @@
         pot().clickPlaylist(1);
         const v = await pot().waitVideo(15000);
         assert(v.ok, 'video ready for tb-info');
+        await sleep(160);
         s = await snap();
-        assert(s.statusDims === '320 × 180', 'video st-dims ' + s.statusDims);
-        assert(document.getElementById('st-video').textContent.indexOf('视频') !== -1, 'video st-video ' + document.getElementById('st-video').textContent);
+        assert(s.statusDims === '320×180', 'video st-dims simplified ' + s.statusDims);
+        const svTxt = document.getElementById('st-video').textContent;
+        assert(svTxt.indexOf('视频') === -1 && svTxt.indexOf(' · ') !== -1, 'video st-video simplified ' + svTxt);
+        assert(svTxt.indexOf('MP4') !== -1 && svTxt.indexOf('直连') !== -1, 'video st-video content ' + svTxt);
+        assert(document.getElementById('st-video').title.indexOf('视频 ') === 0, 'video st-video title keeps full prefix');
+        assert(vis('st-video') && vis('st-dims') && vis('st-index'), '1280 video shows core info: ' + JSON.stringify(visibleIds()));
+        checkLayout('video@1280');
+        let videoKeepSeen = false;
+        for (const w of [760, 700, 650, 600, 550, 500, 450, 400, 350]) {
+          await api.windowSetSize(w, 820);
+          await sleep(170);
+          checkLayout('video@' + w);
+          const vids = visibleIds();
+          if (!vids.includes('st-name') && vids.includes('st-video')) videoKeepSeen = true;
+        }
+        assert(videoKeepSeen, 'video mode hides title first and keeps st-video visible');
+        await api.windowSetSize(1280, 820);
+        await sleep(300);
+        assert(vis('st-video') && vis('st-dims'), 'video restored at 1280');
+        checkLayout('video-restored@1280');
+        assert(document.getElementById('st-video').title.indexOf('视频 ') === 0, 'video st-video title kept ' + document.getElementById('st-video').title);
         assert(document.getElementById('st-name').title === s.path, 'video st-name title full path');
       }
       /* 音频 */
@@ -2535,14 +2616,20 @@
         pot().loadImage(1);
         const v = await pot().waitVideo(15000);
         assert(v.ok, 'audio ready for tb-info');
+        await sleep(140);
         s = await snap();
-        assert(document.getElementById('st-video').textContent.indexOf('音频') !== -1, 'audio st-video ' + document.getElementById('st-video').textContent);
-        assert(s.statusDims.indexOf('封面') !== -1 || s.statusDims === '音频', 'audio st-dims ' + s.statusDims);
+        const avTxt = document.getElementById('st-video').textContent;
+        assert(avTxt.indexOf('音频') === -1 && /\d/.test(avTxt), 'audio st-video simplified ' + avTxt);
+        assert(s.statusDims === '封面' || s.statusDims === '', 'audio st-dims simplified ' + s.statusDims);
         assert(document.getElementById('st-name').title === s.path, 'audio st-name title full path');
       }
       await pot().openFolder(cfg.sampleDir);
       await waitImage();
-      return { rect: { x: Math.round(ir.left), y: Math.round(ir.top), w: Math.round(ir.width), h: Math.round(ir.height) }, gapToMin: Math.round(mr.left - ir.right) };
+      await api.windowSetSize(1280, 820);
+      await sleep(200);
+      const ir2 = info.getBoundingClientRect();
+      const mr2 = minBtn.getBoundingClientRect();
+      return { rect: { x: Math.round(ir2.left), y: Math.round(ir2.top), w: Math.round(ir2.width), h: Math.round(ir2.height) }, gapToMin: Math.round(mr2.left - ir2.right), dyn: dyn };
     });
 
     await step('controlbar_responsive', async () => {
@@ -2591,18 +2678,25 @@
         const iw = window.innerWidth, ih = window.innerHeight;
         const tag = 'image@' + w + '(' + iw + 'x' + ih + ')';
         const core = checkCore(tag);
-        assert(shown('#tb-info') === (iw >= 560), tag + ': tb-info visibility');
-        if (iw >= 560) {
-          const ir = document.getElementById('tb-info').getBoundingClientRect();
-          const mr = document.getElementById('btn-win-min').getBoundingClientRect();
-          assert(ir.right <= mr.left + 2, tag + ': tb-info left of min button ' + JSON.stringify({ right: ir.right, minLeft: mr.left }));
-        }
-        assert(shown('#st-dims') === (iw >= 1080), tag + ': st-dims visibility');
-        assert(cssShown('#st-video') === (iw >= 900), tag + ': st-video visibility');
-        assert(shown('#st-zoom') === (iw >= 760), tag + ': st-zoom visibility');
-        assert(shown('#st-index') === (iw >= 640), tag + ': st-index visibility');
-        if (iw >= 560 && iw < 760) {
-          assert(getComputedStyle(document.getElementById('st-name')).maxWidth === '110px', tag + ': st-name max-width 110px got ' + getComputedStyle(document.getElementById('st-name')).maxWidth);
+        {
+          /* v2.12.2 顶栏信息：不再固定阈值隐藏，按实际可用宽度动态隐藏且不溢出 */
+          const info = document.getElementById('tb-info');
+          assert(info.scrollWidth <= info.clientWidth + 2, tag + ': tb-info overflow ' + JSON.stringify({ sw: info.scrollWidth, cw: info.clientWidth }));
+          const ids = ['st-name', 'st-dims', 'st-index', 'st-zoom'];
+          const vids = ids.filter((id) => shown('#' + id));
+          const order = ['st-name', 'st-index', 'st-zoom', 'st-dims'];
+          let seen = false;
+          for (const id of order) {
+            const el = document.getElementById(id);
+            const empty = !String(el.textContent || '').trim();
+            if (vids.includes(id)) seen = true;
+            else if (seen && !empty) assert(false, tag + ': tb-info hide order violated at ' + id + ' vis=' + JSON.stringify(vids));
+          }
+          if (vids.length) {
+            const ir = info.getBoundingClientRect();
+            const mr = document.getElementById('btn-win-min').getBoundingClientRect();
+            assert(ir.right <= mr.left + 2, tag + ': tb-info left of min button ' + JSON.stringify({ right: ir.right, minLeft: mr.left }));
+          }
         }
         assert(shown('.ctl-zoom') === (iw > 640), tag + ': .ctl-zoom visibility');
         assert(shown('.interval-wrap') === (iw > 760), tag + ': interval-wrap visibility');
@@ -2635,6 +2729,10 @@
           const iw = window.innerWidth, ih = window.innerHeight;
           const tag = 'video@' + w + '(' + iw + 'x' + ih + ')';
           const core = checkCore(tag);
+          {
+            const info = document.getElementById('tb-info');
+            assert(info.scrollWidth <= info.clientWidth + 2, tag + ': tb-info overflow ' + JSON.stringify({ sw: info.scrollWidth, cw: info.clientWidth }));
+          }
           const vol = document.getElementById('video-volume');
           let expectVolW = '74px';
           if (iw <= 920) expectVolW = '64px';

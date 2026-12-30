@@ -814,7 +814,6 @@ body.no-sidebar #sidebar { display: none !important; }
   align-items: center;
   gap: 8px;
   min-width: 0;
-  max-width: min(46vw, 560px);
   flex: 0 1 auto;
   margin-right: 8px;
   overflow: hidden;
@@ -826,17 +825,17 @@ body.no-sidebar #sidebar { display: none !important; }
   -webkit-app-region: no-drag;
   pointer-events: auto;
 }
+/* 顶栏信息项：能显示全就完整显示（不省略号截断、不限宽），放不下时由 layoutTopInfo() 按优先级整项隐藏 */
 #tb-info > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
   white-space: nowrap;
 }
-#st-name { color: #e9edf3; font-weight: 600; max-width: 180px; flex: 0 1 auto; }
-#st-dims { color: var(--text-dim); flex: 0 1 auto; }
-#st-index { color: #c6cdd8; flex: 0 0 auto; }
-#st-zoom { color: var(--accent); font-weight: 600; flex: 0 0 auto; }
-#st-video { color: #9fd0ff; flex: 0 1 auto; }
+#tb-info > span[hidden] { display: none !important; }
+#st-name { color: #e9edf3; font-weight: 600; }
+#st-dims { color: var(--text-dim); }
+#st-index { color: #c6cdd8; }
+#st-zoom { color: var(--accent); font-weight: 600; }
+#st-video { color: #9fd0ff; }
 
 /* ===== 按钮 ===== */
 .btn {
@@ -1359,15 +1358,7 @@ body.tiny .grid-cell { }
 .modal-card { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
 .modal-foot { flex-wrap: wrap; }
 
-/* ===== 顶栏信息条宽度响应（v2.3.4，严格按视口宽度） ===== */
-@media (max-width: 1079px) { #st-dims { display: none; } }
-@media (max-width: 899px) { #st-video { display: none; } }
-@media (max-width: 759px) {
-  #st-zoom { display: none; }
-  #st-name { max-width: 110px; }
-}
-@media (max-width: 639px) { #st-index { display: none; } }
-@media (max-width: 559px) { #tb-info { display: none; } }
+/* ===== 顶栏信息条：v2.12.2 起改为 JS 按实际可用宽度动态隐藏（layoutTopInfo），不再用固定视口阈值 ===== */
 
 /* ===== 底部控制条宽度自适应（v2.3.4，@media 按视口宽度逐级缩小/收起） ===== */
 #controlbar { flex-wrap: nowrap; white-space: nowrap; }

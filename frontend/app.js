@@ -1567,6 +1567,7 @@
     cls.toggle('short', vh < 380);
     if (vw >= 700) state.sidebarOverride = false;
     cls.toggle('auto-narrow', vw < 640 && !state.sidebarOverride);
+    layoutTopInfo();
   }
 
   function relayout() {
@@ -4337,21 +4338,53 @@
   function updateZoomLabel() {
     setText(els.zoomLabel, state.imageState === 'ready' ? core.zoomPercent(state.scale) + '%' : '—');
     setText(els.stZoom, zoomLabelText());
+    layoutTopInfo();
   }
 
   function setTitle(el, title) {
     if (el && el.title !== title) el.title = title;
   }
 
+  /* 顶栏信息条动态布局（v2.12.2）：能完整显示就完整显示（不截断不限宽）；放不下时按优先级整项隐藏：
+     先隐标题(文件名)，再次要的序号→缩放→尺寸，最后视频/音频信息；空内容项直接隐藏不占位。 */
+  const TB_INFO_IDS = ['st-name', 'st-dims', 'st-index', 'st-zoom', 'st-video'];
+  const TB_INFO_HIDE_ORDER = ['st-name', 'st-index', 'st-zoom', 'st-dims', 'st-video'];
+  function layoutTopInfo() {
+    const info = document.getElementById('tb-info');
+    if (!info || !els.stName) return;
+    const map = {
+      'st-name': els.stName,
+      'st-dims': els.stDims,
+      'st-index': els.stIndex,
+      'st-zoom': els.stZoom,
+      'st-video': els.stVideo,
+    };
+    TB_INFO_IDS.forEach((id) => {
+      const el = map[id];
+      if (el) el.hidden = !String(el.textContent || '').trim();
+    });
+    for (let k = 0; k < TB_INFO_HIDE_ORDER.length; k++) {
+      if (info.scrollWidth <= info.clientWidth + 1) break;
+      const el = map[TB_INFO_HIDE_ORDER[k]];
+      if (el && !el.hidden) el.hidden = true;
+    }
+  }
+
   function updateStatus() {
+    renderStatusText();
+    layoutTopInfo();
+  }
+
+  function renderStatusText() {
     const item = currentItem();
     if (!item) {
       setText(els.stName, '未打开图片');
       setTitle(els.stName, '');
       setText(els.stDims, '');
-      setText(els.stIndex, '0 / 0');
-      setText(els.stZoom, '—');
+      setText(els.stIndex, '0/0');
+      setText(els.stZoom, '');
       setText(els.stVideo, '');
+      setTitle(els.stVideo, '');
       return;
     }
     setText(els.stName, item.name);
@@ -4359,44 +4392,55 @@
     if (state.video.active && state.video.kind === 'audio') {
       const v = state.video;
       const m = v.meta || {};
-      setText(els.stDims, m.cover ? '内嵌封面' : '音频');
-      setText(els.stIndex, (state.index + 1) + ' / ' + state.items.length);
-      setText(els.stZoom, '—');
+      setText(els.stDims, m.cover ? '封面' : '');
+      setText(els.stIndex, (state.index + 1) + '/' + state.items.length);
+      setText(els.stZoom, '');
       const fmtA = (m.format || core.extOf(item.name).toUpperCase());
-      const parts = ['音频 ' + fmtA];
-      if (m.bitrateKbps) parts.push(m.bitrateKbps + ' kbps');
-      if (m.sampleRate) parts.push((m.sampleRate % 1000 ? (m.sampleRate / 1000).toFixed(1) : String(m.sampleRate / 1000)) + ' kHz');
-      if (m.channels) parts.push(m.channels === 1 ? '单声道' : (m.channels === 2 ? '立体声' : m.channels + ' 声道'));
+      const parts = [fmtA];
+      if (m.bitrateKbps) parts.push(m.bitrateKbps + 'kbps');
+      if (m.sampleRate) parts.push((m.sampleRate % 1000 ? (m.sampleRate / 1000).toFixed(1) : String(m.sampleRate / 1000)) + 'kHz');
+      if (m.channels) parts.push(m.channels === 1 ? '单声道' : (m.channels === 2 ? '立体声' : m.channels + '声道'));
       parts.push(core.formatTime(v.duration));
       if (v.mode) parts.push(v.mode === 'audio' ? '转码' : (v.mode === 'direct' ? '直连' : v.mode));
       setText(els.stVideo, parts.join(' · '));
+      setTitle(els.stVideo, '音频 ' + parts.join(' · '));
       return;
     }
     if (state.video.active) {
       const v = state.video;
-      setText(els.stDims, (v.width && v.height) ? v.width + ' × ' + v.height : (v.ready ? '—' : '读取中…'));
-      setText(els.stIndex, (state.index + 1) + ' / ' + state.items.length);
-      setText(els.stZoom, '—');
+      const dims = (v.width && v.height) ? v.width + '×' + v.height : (v.ready ? '—' : '读取中…');
+      setText(els.stDims, dims);
+      setText(els.stIndex, (state.index + 1) + '/' + state.items.length);
+      setText(els.stZoom, '');
       const ext = core.extOf(item.name).toUpperCase();
       const fmt = (v.probe && v.probe.format) ? String(v.probe.format).toUpperCase() : ext;
-      const vc = v.probe && v.probe.videoCodec ? ' · ' + v.probe.videoCodec.toUpperCase() : '';
-      const ac = v.probe && v.probe.audioCodec ? ' / ' + v.probe.audioCodec.toUpperCase() : '';
-      let modeTxt = v.mode === 'transcode' ? ' · 转码' : (v.mode === 'remux' ? ' · 转封装' : (v.mode === 'direct' ? ' · 直连' : ''));
+      const vc = v.probe && v.probe.videoCodec ? String(v.probe.videoCodec).toUpperCase() : '';
+      const ac = v.probe && v.probe.audioCodec ? String(v.probe.audioCodec).toUpperCase() : '';
+      const codecs = vc ? vc + (ac ? '/' + ac : '') : ac;
+      let modeTxt = v.mode === 'transcode' ? '转码' : (v.mode === 'remux' ? '转封装' : (v.mode === 'direct' ? '直连' : ''));
       const pctNow = Math.round((v.streaming ? (v.streamProgress || 0) : (v.convertProgress || 0)) * 100);
-      if (v.streaming) modeTxt += '中 ' + pctNow + '%（边转边播）';
-      else if (v.converting) modeTxt = ' · ' + (v.convertMode === 'remux' ? '转封装' : '转码') + '中 ' + pctNow + '%';
-      const hwTxt = (v.hwdec && v.hwdec !== 'software' && v.hwdec !== 'pending' && v.hwdec !== 'auto') ? ' · 硬解 ' + v.hwdec : '';
-      setText(els.stVideo, '视频 ' + ext + (fmt !== ext ? '(' + fmt + ')' : '') + vc + ac + ' · ' + core.formatTime(v.duration) + modeTxt + hwTxt);
+      if (v.streaming) modeTxt = ((v.mode === 'remux' || v.convertMode === 'remux') ? '转封装中 ' : '转码中 ') + pctNow + '%';
+      else if (v.converting) modeTxt = (v.convertMode === 'remux' ? '转封装中 ' : '转码中 ') + pctNow + '%';
+      const hwOn = !!(v.hwdec && v.hwdec !== 'software' && v.hwdec !== 'pending' && v.hwdec !== 'auto');
+      const parts = [];
+      if (fmt) parts.push(fmt);
+      if (codecs) parts.push(codecs);
+      parts.push(core.formatTime(v.duration));
+      if (modeTxt) parts.push(modeTxt);
+      if (hwOn) parts.push('硬解');
+      setText(els.stVideo, parts.join(' · '));
+      setTitle(els.stVideo, '视频 ' + fmt + (codecs ? ' · ' + codecs : '') + ' · ' + core.formatTime(v.duration) + (modeTxt ? ' · ' + modeTxt : '') + (hwOn ? ' · 硬解 ' + v.hwdec : ''));
       return;
     }
     setText(els.stVideo, '');
+    setTitle(els.stVideo, '');
     let dimsText;
-    if (state.imageState === 'ready') dimsText = state.naturalW + ' × ' + state.naturalH;
+    if (state.imageState === 'ready') dimsText = state.naturalW + '×' + state.naturalH;
     else if (state.imageState === 'error') dimsText = '无法读取';
-    else if (state.naturalW > 0 && state.naturalH > 0) dimsText = state.naturalW + ' × ' + state.naturalH;
+    else if (state.naturalW > 0 && state.naturalH > 0) dimsText = state.naturalW + '×' + state.naturalH;
     else dimsText = '读取中…';
     setText(els.stDims, dimsText);
-    setText(els.stIndex, (state.index + 1) + ' / ' + state.items.length);
+    setText(els.stIndex, (state.index + 1) + '/' + state.items.length);
     setText(els.stZoom, zoomLabelText());
   }
 
