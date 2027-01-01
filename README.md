@@ -1,9 +1,11 @@
-# PV LOOK v3.0.0 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + 内置 ffmpeg 音频解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v0.0.1 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + 内置 ffmpeg 音频解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题的本地图片、视频、音频三合一查看器：顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 **原生 mpv 视频内核**（v0.42.0-269-gafd386480，`--wid` 子窗口 + `d3d11va` 硬解 + `gpu-next` D3D11 渲染，视频不再转码、不写媒体缓存）与 ffmpeg 9.0.2 静态解码器（音频转码/旧视频回退；均 zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
+
+> **版本号规则**：自 **v0.0.1** 起重新计数——小改动第三位 +0.0.1（如 0.0.9→0.0.10→0.0.11，不回进位；0.21.50 亦合法），大改动第二位 +0.1。更新比较沿用 `src-tauri/src/update.rs` 的 `parse_semver`（按数值逐段比较，支持多位段）。此前 v3.0.0 及更早的更新说明保留为历史记录。
 
 **v3.0.0 更新（原生 mpv 视频播放内核：4K HEVC 10bit 直接硬解渲染，无转码/无缓存）**：
 - **视频播放层改为原生 mpv 子进程**：`src-tauri/src/mpv.rs` 新增 Win32 子窗口（`WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS`，`WS_EX_TRANSPARENT|WS_EX_NOACTIVATE` 鼠标穿透，位于 WebView 之上）与 mpv `--wid` 嵌入；`--vo=gpu-next --gpu-api=d3d11 --hwdec=d3d11va`（`POT_MPV_HWDEC` 覆盖 hwdec，如 `no`），named-pipe JSON IPC（`\.\pipe\pvlook-mpv-<pid>-<seq>`）实现 loadfile/seek/pause/volume/mute/speed/subtitle/screenshot/get_state/stop/quit；视频全程 **不转码、不写 `media-cache`**，按需解压内嵌 mpv 资源到 `%LOCALAPPDATA%\PVLOOK\bin\mpv-v0.42.0-269-gafd386480-<hash>\`（mpv.exe + `d3dcompiler_43.dll` + `mpv/fonts.conf`）；`POT_MPV_PATH` 可指定外置 mpv.exe。视频层在窗口/全屏/侧栏/控制条变化时由前端发送 rect（CSS→物理像素），停止/切图/切网格/音频模式隐藏子窗口。
@@ -204,23 +206,23 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 **v2.0.0 更新（Tauri 2 重写）**：便携版从 117.48 MB（Electron）降到 3.63 MB、单文件免解压；功能与界面完整对齐 v1.3.0（播放列表树、长列表滚动定位修复、虚拟滚动、网格、幻灯片、重命名/回收站、快捷键、设置持久化）。v1.3.0（Electron）保留在 tag `v1.3.0` 与对应 Release 可回退。
 
-> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-3.0.0.exe` 直接查看界面。
+> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-0.0.1.exe` 直接查看界面。
 
 ---
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-3.0.0.exe`（单文件，**88,053,248 字节 = 83.97 MB**，sha256 `4160030ac1585ff85e9a2e3ceeb8e32f18a038293449e1c5f4b278a40b3b314c`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-0.0.1.exe`（单文件，**87,962,112 字节 = 83.89 MB**，sha256 `e83dc6b8dd07d5e06752b25b040833f87f090dd3cd369c5dfcd86dfb7a9652a5`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
 - **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除；默认配额 2 GiB，超出自动按 mtime 清理旧文件，最近 30 分钟访问过的文件保留；每个缓存带 `<key>.done` sidecar，无 sidecar 或大小不符的半截缓存不会被误用并会被自动清理；「文件 → 清空媒体缓存」可手动全清；可用 `POT_MEDIA_CACHE_DIR` / `POT_MEDIA_CACHE_MB` 覆盖目录与配额）。
 - **命令行传路径**（图片、视频、音频、文件夹均可）：
   ```bat
-  PVLOOK-Portable-3.0.0.exe "D:\pics\photo.png"
-  PVLOOK-Portable-3.0.0.exe "D:\videos\movie.mkv"
-  PVLOOK-Portable-3.0.0.exe "D:\music\song.flac"
-  PVLOOK-Portable-3.0.0.exe "D:\pics"
+  PVLOOK-Portable-0.0.1.exe "D:\pics\photo.png"
+  PVLOOK-Portable-0.0.1.exe "D:\videos\movie.mkv"
+  PVLOOK-Portable-0.0.1.exe "D:\music\song.flac"
+  PVLOOK-Portable-0.0.1.exe "D:\pics"
   ```
 - **重新打包**：
   ```bash
@@ -242,7 +244,7 @@ cd <project>
 npm run fetch:ffmpeg                                # 获取内嵌解码器（vendor/ffmpeg 已存在时跳过）
 cargo build --manifest-path src-tauri/Cargo.toml --release
 # 产物：src-tauri/target/release/pv-look.exe（或 $CARGO_TARGET_DIR/release/pv-look.exe）
-./dist/PVLOOK-Portable-3.0.0.exe "D:\pics\photo.png"
+./dist/PVLOOK-Portable-0.0.1.exe "D:\pics\photo.png"
 ```
 
 环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）；`POT_MEDIA_CACHE_DIR=<目录>` 覆盖媒体缓存目录（测试隔离）；`POT_MEDIA_CACHE_MB=<MB>` 覆盖缓存配额（默认 2048）；`POT_PROBE_TIMEOUT_MS=<ms>` 覆盖媒体探测/字幕提取超时（默认 15000/30000，夹取 1000–120000）；`POT_JOB_TIMEOUT_MS=<ms>` 覆盖转码任务总时长上限；`POT_FOLDER_ITEM_LIMIT=<n>` 覆盖单目录媒体条目上限（默认 50000）；`POT_TREE_DATA_MAX_NODES=<n>` 覆盖目录树已加载折叠节点内存上限（默认 400，钳制 5–100000）；`POT_HWDEC=<auto|0|off|none|software|d3d11va|cuda|qsv|dxva2>` 控制旧 ffmpeg 转码回退路径的硬件解码；`POT_USE_MPV=0` 禁用 mpv 内核回退旧 ffmpeg 视频路径（默认启用）；`POT_MPV_HWDEC=<d3d11va|no|...>` 覆盖 mpv hwdec（默认 d3d11va）；`POT_MPV_PATH=<mpv.exe>` 指定外置 mpv（构建/运行均可用）。
@@ -436,7 +438,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 ├─ vendor/ffmpeg/            # 构建用 ffmpeg.exe（gitignore）
 ├─ docs/                     # perf-report.md、perf-v2.2.json、perf-v2.1.json、perf-tauri.json(v2.0.0)、startup-*.json、selftest-report.json、packaged-smoke.json
 ├─ test/                     # test/.data 测试数据（gitignore）
-├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-3.0.0.exe、v2.12.3 及更早 exe、archive/ 旧 Electron 1.x exe
+├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-0.0.1.exe、PVLOOK-Portable-3.0.0.exe、v2.12.3 及更早 exe、archive/ 旧 Electron 1.x exe
 ├─ package.json / LICENSE / README.md
 ```
 

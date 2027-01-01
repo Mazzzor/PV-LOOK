@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "pv-look"
-version = "3.0.0"
+version = "0.0.1"
 dependencies = [
  "encoding_rs",
  "serde",
