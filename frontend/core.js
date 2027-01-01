@@ -13,68 +13,44 @@
   const DIRECT_AUDIO_EXTENSIONS = ['mp3', 'flac', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'weba'];
   const SUBTITLE_EXTENSIONS = ['srt', 'ass', 'ssa', 'vtt'];
   const VIDEO_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-  const ZOOM_MIN = 0.02; // 2%
-  const ZOOM_MAX = 64;   // 6400%
-  const SLIDESHOW_MIN_MS = 2000;
-  const SLIDESHOW_MAX_MS = 5000;
+  const ZOOM_MIN = 0.02, ZOOM_MAX = 64, SLIDESHOW_MIN_MS = 2000, SLIDESHOW_MAX_MS = 5000;
   function extOf(name) {
     const s = String(name == null ? '' : name);
     const i = s.lastIndexOf('.');
-    if (i <= 0 || i === s.length - 1) return '';
-    return s.slice(i + 1).toLowerCase();
+    return (i <= 0 || i === s.length - 1) ? '' : s.slice(i + 1).toLowerCase();
   }
-  function isImageFile(name) {
-    return IMAGE_EXTENSIONS.indexOf(extOf(name)) !== -1;
-  }
-  function isVideoFile(name) {
-    return VIDEO_EXTENSIONS.indexOf(extOf(name)) !== -1;
-  }
-  function isAudioFile(name) {
-    return AUDIO_EXTENSIONS.indexOf(extOf(name)) !== -1;
-  }
-  function isDirectAudio(name) {
-    return DIRECT_AUDIO_EXTENSIONS.indexOf(extOf(name)) !== -1;
-  }
-  function isMediaFile(name) {
-    return isImageFile(name) || isVideoFile(name) || isAudioFile(name);
-  }
-  function isDirectVideo(name) {
-    return DIRECT_VIDEO_EXTENSIONS.indexOf(extOf(name)) !== -1;
-  }
-  function videoCodecIsDirect(codec) {
-    return ['avc1', 'avc3', 'vp09', 'av01'].indexOf(String(codec || '').toLowerCase()) !== -1;
-  }
+  const hasExt = (list, name) => list.indexOf(extOf(name)) !== -1;
+  function isImageFile(name) { return hasExt(IMAGE_EXTENSIONS, name); }
+  function isVideoFile(name) { return hasExt(VIDEO_EXTENSIONS, name); }
+  function isAudioFile(name) { return hasExt(AUDIO_EXTENSIONS, name); }
+  function isDirectAudio(name) { return hasExt(DIRECT_AUDIO_EXTENSIONS, name); }
+  function isMediaFile(name) { return isImageFile(name) || isVideoFile(name) || isAudioFile(name); }
+  function isDirectVideo(name) { return hasExt(DIRECT_VIDEO_EXTENSIONS, name); }
+  function videoCodecIsDirect(codec) { return ['avc1', 'avc3', 'vp09', 'av01'].indexOf(String(codec || '').toLowerCase()) !== -1; }
   function audioCodecIsDirect(codec) {
     const c = String(codec || '').toLowerCase();
     return c === 'mp4a' || c === '.mp3' || c === 'opus' || c === 'flac';
   }
   function formatTime(sec) {
-    const s = Math.max(0, Number(sec) || 0);
-    const total = Math.floor(s);
+    const total = Math.floor(Math.max(0, Number(sec) || 0));
     const h = Math.floor(total / 3600);
     const m = Math.floor((total % 3600) / 60);
     const ss = total % 60;
-    const mm = (h > 0 && m < 10 ? '0' : '') + m;
-    const ss2 = (ss < 10 ? '0' : '') + ss;
+    const mm = (h > 0 && m < 10 ? '0' : '') + m, ss2 = (ss < 10 ? '0' : '') + ss;
     return h > 0 ? h + ':' + mm + ':' + ss2 : mm + ':' + ss2;
   }
   function naturalCompare(a, b) {
-    const sa = String(a == null ? '' : a);
-    const sb = String(b == null ? '' : b);
-    const ax = sa.toLowerCase();
-    const bx = sb.toLowerCase();
-    let i = 0;
-    let j = 0;
+    const sa = String(a == null ? '' : a), sb = String(b == null ? '' : b);
+    const ax = sa.toLowerCase(), bx = sb.toLowerCase();
+    let i = 0, j = 0;
     while (i < ax.length && j < bx.length) {
       const ca = ax.charCodeAt(i);
       const cb = bx.charCodeAt(j);
       const da = ca >= 48 && ca <= 57;
       const db = cb >= 48 && cb <= 57;
       if (da && db) {
-        let i2 = i;
-        while (i2 < ax.length && ax.charCodeAt(i2) >= 48 && ax.charCodeAt(i2) <= 57) i2++;
-        let j2 = j;
-        while (j2 < bx.length && bx.charCodeAt(j2) >= 48 && bx.charCodeAt(j2) <= 57) j2++;
+        const i2 = digitEnd(ax, i);
+        const j2 = digitEnd(bx, j);
         const na = ax.slice(i, i2).replace(/^0+(?=\d)/, '');
         const nb = bx.slice(j, j2).replace(/^0+(?=\d)/, '');
         if (na.length !== nb.length) return na.length < nb.length ? -1 : 1;
@@ -92,12 +68,12 @@
     if (sa !== sb) return sa < sb ? -1 : 1;
     return 0;
   }
-  function sortByName(items) {
-    return items.slice().sort(function (x, y) { return naturalCompare(x.name, y.name); });
+  function sortByName(items) { return items.slice().sort((x, y) => naturalCompare(x.name, y.name)); }
+  function digitEnd(s, i) {
+    while (i < s.length && s.charCodeAt(i) >= 48 && s.charCodeAt(i) <= 57) i++;
+    return i;
   }
-  function clamp(v, lo, hi) {
-    return Math.min(hi, Math.max(lo, v));
-  }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
   function formatBytes(n) {
     const v = Number(n);
     if (!isFinite(v) || v < 0) return '';
@@ -110,9 +86,7 @@
     const r = Math.round((Number(rotation) || 0) / 90) * 90;
     return ((r % 360) + 360) % 360;
   }
-  function rotate(rotation, delta) {
-    return normalizeRotation((Number(rotation) || 0) + (Number(delta) || 0));
-  }
+  function rotate(rotation, delta) { return normalizeRotation((Number(rotation) || 0) + (Number(delta) || 0)); }
   function effectiveSize(width, height, rotation) {
     const r = normalizeRotation(rotation);
     return r % 180 === 0 ? { width: width, height: height } : { width: height, height: width };
@@ -120,14 +94,10 @@
   function fitScale(naturalW, naturalH, viewW, viewH, rotation) {
     if (!(naturalW > 0) || !(naturalH > 0) || !(viewW > 0) || !(viewH > 0)) return 1;
     const eff = effectiveSize(naturalW, naturalH, rotation || 0);
-    const s = Math.min(viewW / eff.width, viewH / eff.height);
-    return clamp(s, ZOOM_MIN, ZOOM_MAX);
+    return clamp(Math.min(viewW / eff.width, viewH / eff.height), ZOOM_MIN, ZOOM_MAX);
   }
   function panLimit(effW, effH, scale, viewW, viewH) {
-    return {
-      x: Math.max(0, (effW * scale - viewW) / 2),
-      y: Math.max(0, (effH * scale - viewH) / 2),
-    };
+    return { x: Math.max(0, (effW * scale - viewW) / 2), y: Math.max(0, (effH * scale - viewH) / 2) };
   }
   function clampPan(panX, panY, effW, effH, scale, viewW, viewH) {
     const lim = panLimit(effW, effH, scale, viewW, viewH);
@@ -136,9 +106,7 @@
   function zoomAt(state, nextScale, cursorX, cursorY, effW, effH, viewW, viewH) {
     const scale = clamp(nextScale, ZOOM_MIN, ZOOM_MAX);
     const ratio = scale / state.scale;
-    let panX = cursorX - (cursorX - state.panX) * ratio;
-    let panY = cursorY - (cursorY - state.panY) * ratio;
-    const p = clampPan(panX, panY, effW, effH, scale, viewW, viewH);
+    const p = clampPan(cursorX - (cursorX - state.panX) * ratio, cursorY - (cursorY - state.panY) * ratio, effW, effH, scale, viewW, viewH);
     return { scale: scale, panX: p.x, panY: p.y };
   }
   function nextIndex(index, total, step, wrap) {
@@ -152,53 +120,40 @@
     const index = params.index;
     if (total <= 0 || index < 0) return 0;
     const ss = params.slideshow;
-    if (ss && ss.active && ss.intervalMs > 0) {
-      const within = clamp(ss.elapsedMs / ss.intervalMs, 0, 1);
-      return clamp((index + within) / total, 0, 1);
-    }
+    if (ss && ss.active && ss.intervalMs > 0) return clamp((index + clamp(ss.elapsedMs / ss.intervalMs, 0, 1)) / total, 0, 1);
     return clamp((index + 1) / total, 0, 1);
   }
   function indexFromProgress(fraction, total) {
     if (total <= 0) return -1;
-    const f = clamp(fraction, 0, 0.999999);
-    return clamp(Math.floor(f * total), 0, total - 1);
+    return clamp(Math.floor(clamp(fraction, 0, 0.999999) * total), 0, total - 1);
   }
-  function zoomPercent(scale) {
-    return Math.round(scale * 100);
-  }
+  function zoomPercent(scale) { return Math.round(scale * 100); }
   const INVALID_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f]/;
   const RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
   function validateRename(oldName, rawNewName) {
     const newName = String(rawNewName == null ? '' : rawNewName).trim();
-    if (!newName) return { ok: false, error: '文件名不能为空' };
-    if (newName === oldName) return { ok: false, error: '新名称与原名称相同' };
-    if (newName === '.' || newName === '..') return { ok: false, error: '文件名无效' };
-    if (INVALID_NAME_CHARS.test(newName)) return { ok: false, error: '文件名不能包含 < > : " / \\ | ? *' };
-    if (/[. ]$/.test(newName)) return { ok: false, error: '文件名不能以空格或点结尾' };
-    if (RESERVED_NAMES.test(newName)) return { ok: false, error: '该名称为系统保留名称' };
-    if (newName.length > 200) return { ok: false, error: '文件名过长' };
-    if (!isMediaFile(newName)) return { ok: false, error: '新文件名必须保留图片、视频或音频扩展名（如 .png/.jpg/.mp4/.mkv/.mp3）' };
-    return { ok: true, name: newName };
+    const rules = [[!newName, '文件名不能为空'], [newName === oldName, '新名称与原名称相同'], [newName === '.' || newName === '..', '文件名无效'],
+      [INVALID_NAME_CHARS.test(newName), '文件名不能包含 < > : " / \\ | ? *'], [/[. ]$/.test(newName), '文件名不能以空格或点结尾'],
+      [RESERVED_NAMES.test(newName), '该名称为系统保留名称'], [newName.length > 200, '文件名过长'],
+      [!isMediaFile(newName), '新文件名必须保留图片、视频或音频扩展名（如 .png/.jpg/.mp4/.mkv/.mp3）']];
+    const bad = rules.find((r) => r[0]);
+    return bad ? { ok: false, error: bad[1] } : { ok: true, name: newName };
   }
   function isValidSlideshowInterval(ms) {
     return typeof ms === 'number' && isFinite(ms) && ms >= SLIDESHOW_MIN_MS && ms <= SLIDESHOW_MAX_MS;
   }
-  const PREVIEW_PIXEL_THRESHOLD = 20000000;   // 2000 万像素
+  const PREVIEW_PIXEL_THRESHOLD = 20000000; // 2000 万像素
   const PREVIEW_BYTE_THRESHOLD = 8 * 1024 * 1024; // 8MB
   function needsProgressivePreview(info) {
-    const width = info && info.width > 0 ? info.width : 0;
-    const height = info && info.height > 0 ? info.height : 0;
-    const bytes = info && info.bytes > 0 ? info.bytes : 0;
+    const width = info && info.width > 0 ? info.width : 0, height = info && info.height > 0 ? info.height : 0, bytes = info && info.bytes > 0 ? info.bytes : 0;
     if (width && height) return width * height > PREVIEW_PIXEL_THRESHOLD || bytes > PREVIEW_BYTE_THRESHOLD;
     return bytes > PREVIEW_BYTE_THRESHOLD;
   }
   function virtualWindow(params) {
     const total = params.total || 0;
     if (total <= 0) return { start: 0, end: 0 };
-    const rowH = params.rowH > 0 ? params.rowH : 1;
-    const overscan = params.overscan > 0 ? params.overscan : 0;
-    const scrollTop = Math.max(0, params.scrollTop || 0);
-    const viewH = Math.max(0, params.viewH || 0);
+    const rowH = params.rowH > 0 ? params.rowH : 1, overscan = params.overscan > 0 ? params.overscan : 0;
+    const scrollTop = Math.max(0, params.scrollTop || 0), viewH = Math.max(0, params.viewH || 0);
     const start = clamp(Math.floor(scrollTop / rowH) - overscan, 0, total);
     const end = clamp(Math.ceil((scrollTop + viewH) / rowH) + overscan, 0, total);
     return { start: start, end: Math.max(start, end) };
@@ -221,16 +176,13 @@
     const flat = p.flat || [];
     const total = flat.length;
     if (!total) return [];
-    const rowH = p.rowH > 0 ? p.rowH : 28;
-    const padTop = p.padTop > 0 ? p.padTop : 0;
-    const nodes = p.nodes;
+    const rowH = p.rowH > 0 ? p.rowH : 28, padTop = p.padTop > 0 ? p.padTop : 0, nodes = p.nodes;
     const getNode = (k) => {
       if (!k || !nodes) return null;
       if (typeof nodes.get === 'function') return nodes.get(k) || null;
       return Object.prototype.hasOwnProperty.call(nodes, k) ? nodes[k] : null;
     };
-    const rawTop = Math.floor(Math.max(0, (p.scrollTop || 0) - padTop) / rowH);
-    const topIndex = clamp(rawTop, 0, total - 1);
+    const topIndex = clamp(Math.floor(Math.max(0, (p.scrollTop || 0) - padTop) / rowH), 0, total - 1);
     const folderIndex = new Map();
     for (let i = 0; i < total; i++) {
       const r = flat[i];
@@ -248,8 +200,7 @@
     if (!dirKey) return [];
     const chain = [];
     const seen = new Set();
-    let cur = dirKey;
-    while (cur && !seen.has(cur)) {
+    for (let cur = dirKey; cur && !seen.has(cur);) {
       seen.add(cur);
       chain.unshift(cur);
       const node = getNode(cur);
@@ -262,23 +213,13 @@
     }
     return out;
   }
-  function albumKey(p) {
-    return String(p == null ? '' : p).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
-  }
+  function albumKey(p) { return String(p == null ? '' : p).replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase(); }
   function albumMerge(existing, incoming) {
     const out = Array.isArray(existing) ? existing.slice() : [];
-    const seen = new Set();
-    for (let i = 0; i < out.length; i++) {
-      const it = out[i];
-      if (it && it.path) seen.add(albumKey(it.path));
-    }
-    const inc = Array.isArray(incoming) ? incoming : [];
-    for (let i = 0; i < inc.length; i++) {
-      const it = inc[i];
-      if (!it || !it.path) continue;
-      const k = albumKey(it.path);
-      if (seen.has(k)) continue;
-      seen.add(k);
+    const seen = new Set(out.filter((it) => it && it.path).map((it) => albumKey(it.path)));
+    for (const it of (Array.isArray(incoming) ? incoming : [])) {
+      if (!it || !it.path || seen.has(albumKey(it.path))) continue;
+      seen.add(albumKey(it.path));
       out.push(it);
     }
     return out;
@@ -287,14 +228,10 @@
     const p = params || {};
     let incoming = [];
     if (p.mode === 'file') {
-      if (p.file && p.file.path) {
-        incoming = [Object.assign({}, p.file, { folder: p.file.folder || p.folder || '' })];
-      }
+      if (p.file && p.file.path) incoming = [Object.assign({}, p.file, { folder: p.file.folder || p.folder || '' })];
     } else if (p.mode === 'folder') {
       const folder = p.folder || '';
-      incoming = (p.items || []).filter(function (it) { return it && it.path; }).map(function (it) {
-        return Object.assign({}, it, { folder: it.folder || folder });
-      });
+      incoming = (p.items || []).filter((it) => it && it.path).map((it) => Object.assign({}, it, { folder: it.folder || folder }));
     }
     return albumMerge(existing, incoming);
   }
@@ -302,35 +239,27 @@
     const arr = Array.isArray(list) ? list : [];
     const q = String(query == null ? '' : query).trim();
     if (!q) return arr.slice();
-    return arr.filter(function (it) { return !!it && nameMatches(it.name, q); });
+    return arr.filter((it) => !!it && nameMatches(it.name, q));
   }
-  function albumSort(list, sortMode) {
-    return sortByMode(Array.isArray(list) ? list : [], sortMode);
-  }
+  function albumSort(list, sortMode) { return sortByMode(Array.isArray(list) ? list : [], sortMode); }
   function albumRemove(list, path) {
     const k = albumKey(path);
-    return (Array.isArray(list) ? list : []).filter(function (it) { return !it || albumKey(it.path) !== k; });
+    return (Array.isArray(list) ? list : []).filter((it) => !it || albumKey(it.path) !== k);
   }
-  function sideSearchShouldApply(pendingTab, activeTab) {
-    return !!pendingTab && pendingTab === activeTab;
-  }
-  function thumbShouldRetry(attempt, aborted, cancelled) {
-    return attempt === 0 && !aborted && !cancelled;
-  }
+  function sideSearchShouldApply(pendingTab, activeTab) { return !!pendingTab && pendingTab === activeTab; }
+  function thumbShouldRetry(attempt, aborted, cancelled) { return attempt === 0 && !aborted && !cancelled; }
   function planTreeDataPrune(entries, maxLoadedCollapsed) {
     const arr = Array.isArray(entries) ? entries : [];
     const max = maxLoadedCollapsed >= 0 ? Math.floor(maxLoadedCollapsed) : 0;
     const candidates = [];
     for (let i = 0; i < arr.length; i++) {
       const e = arr[i];
-      if (!e || !e.loaded) continue;
-      if (e.isRoot || e.expanded || e.inCurrentChain) continue;
+      if (!e || !e.loaded || e.isRoot || e.expanded || e.inCurrentChain) continue;
       candidates.push({ key: e.key, tick: Number(e.lastAccessTick) || 0, idx: i });
     }
     if (candidates.length <= max) return [];
-    const excess = candidates.length - max;
-    candidates.sort(function (a, b) { return (a.tick - b.tick) || (a.idx - b.idx); });
-    return candidates.slice(0, excess).map(function (x) { return x.key; });
+    candidates.sort((a, b) => (a.tick - b.tick) || (a.idx - b.idx));
+    return candidates.slice(0, candidates.length - max).map((x) => x.key);
   }
   function albumTrim(list, max) {
     const arr = Array.isArray(list) ? list : [];
@@ -342,13 +271,11 @@
     const k = albumKey(oldPath);
     const arr = Array.isArray(list) ? list : [];
     if (!newItem || !newItem.path) return arr.slice();
-    return arr.map(function (it) {
-      if (it && albumKey(it.path) === k) {
-        const next = Object.assign({}, it, newItem);
-        if (!next.folder) next.folder = it.folder || '';
-        return next;
-      }
-      return it;
+    return arr.map((it) => {
+      if (!it || albumKey(it.path) !== k) return it;
+      const next = Object.assign({}, it, newItem);
+      if (!next.folder) next.folder = it.folder || '';
+      return next;
     });
   }
   const SORT_MODES = [
@@ -358,37 +285,31 @@
     { id: 'time-asc', label: '时间（旧→新）' },
   ];
   function normalizeSortMode(mode) {
-    for (var i = 0; i < SORT_MODES.length; i++) if (SORT_MODES[i].id === mode) return mode;
-    return 'name-asc';
+    return SORT_MODES.some((m) => m.id === mode) ? mode : 'name-asc';
   }
   function sortModeLabel(mode) {
-    var id = normalizeSortMode(mode);
-    for (var i = 0; i < SORT_MODES.length; i++) if (SORT_MODES[i].id === id) return SORT_MODES[i].label;
-    return SORT_MODES[0].label;
+    const id = normalizeSortMode(mode);
+    return SORT_MODES.find((m) => m.id === id).label;
   }
   function nextSortMode(mode) {
-    var id = normalizeSortMode(mode);
-    for (var i = 0; i < SORT_MODES.length; i++) {
-      if (SORT_MODES[i].id === id) return SORT_MODES[(i + 1) % SORT_MODES.length].id;
-    }
-    return SORT_MODES[0].id;
+    const id = normalizeSortMode(mode);
+    const i = SORT_MODES.findIndex((m) => m.id === id);
+    return SORT_MODES[(i + 1) % SORT_MODES.length].id;
   }
   function compareBySortMode(a, b, mode) {
-    var id = normalizeSortMode(mode);
-    var na = a && a.name != null ? a.name : '';
-    var nb = b && b.name != null ? b.name : '';
-    var ta = (a && Number.isFinite(a.mtimeMs)) ? a.mtimeMs : 0;
-    var tb = (b && Number.isFinite(b.mtimeMs)) ? b.mtimeMs : 0;
-    var nameCmp = naturalCompare(na, nb);
+    const id = normalizeSortMode(mode);
+    const na = a && a.name != null ? a.name : '';
+    const nb = b && b.name != null ? b.name : '';
+    const ta = (a && Number.isFinite(a.mtimeMs)) ? a.mtimeMs : 0;
+    const tb = (b && Number.isFinite(b.mtimeMs)) ? b.mtimeMs : 0;
+    const nameCmp = naturalCompare(na, nb);
     if (id === 'name-asc') return nameCmp;
     if (id === 'name-desc') return nameCmp === 0 ? 0 : -nameCmp;
     if (id === 'time-desc') return tb !== ta ? (tb > ta ? 1 : -1) : nameCmp;
     if (id === 'time-asc') return ta !== tb ? (ta > tb ? 1 : -1) : nameCmp;
     return nameCmp;
   }
-  function sortByMode(items, mode) {
-    return items.slice().sort(function (x, y) { return compareBySortMode(x, y, mode); });
-  }
+  function sortByMode(items, mode) { return items.slice().sort((x, y) => compareBySortMode(x, y, mode)); }
   function nameMatches(name, query) {
     if (!query) return true;
     return String(name == null ? '' : name).toLowerCase().indexOf(String(query).toLowerCase()) !== -1;
@@ -396,12 +317,7 @@
   function parseTimestamp(hms) {
     const m = String(hms || '').trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/);
     if (!m) return NaN;
-    const h = m[1] ? Number(m[1]) : 0;
-    const mm = Number(m[2]);
-    const ss = Number(m[3]);
-    let frac = 0;
-    if (m[4]) frac = Number(('0.' + m[4]));
-    return h * 3600 + mm * 60 + ss + frac;
+    return (m[1] ? Number(m[1]) : 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + (m[4] ? Number('0.' + m[4]) : 0);
   }
   function detectSubtitleFormat(text, hint) {
     const h = String(hint || '').toLowerCase();
@@ -413,16 +329,14 @@
     if (/\[Script Info\]|\[Events\]/i.test(t) || /^Dialogue:/m.test(t)) return 'ass';
     return 'srt';
   }
+  function normCuesText(text) { return String(text || '').replace(/\r\n?/g, '\n').replace(/^\uFEFF/, ''); }
+  function sortCues(cues) { cues.sort((a, b) => a.start - b.start); return cues; }
   function parseSrt(text) {
     const cues = [];
-    const norm = String(text || '').replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
-    const blocks = norm.split(/\n{2,}/);
-    for (const raw of blocks) {
+    const norm = normCuesText(text);
+    for (const raw of norm.split(/\n{2,}/)) {
       const lines = raw.split('\n').map((x) => x.trimEnd());
-      let ti = -1;
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].indexOf('-->') !== -1) { ti = i; break; }
-      }
+      const ti = lines.findIndex((l) => l.indexOf('-->') !== -1);
       if (ti < 0) continue;
       const tm = lines[ti].match(/^\s*(.+?)\s*-->\s*(.+?)(?:\s+.*)?$/);
       if (!tm) continue;
@@ -430,43 +344,28 @@
       const end = parseTimestamp(tm[2]);
       if (!isFinite(start) || !isFinite(end)) continue;
       const body = lines.slice(ti + 1).join('\n').replace(/\{\\[^}]*\}/g, '').replace(/<[^>]+>/g, '').trim();
-      if (!body) continue;
-      cues.push({ start: start, end: end, text: body });
+      if (body) cues.push({ start: start, end: end, text: body });
     }
-    cues.sort((a, b) => a.start - b.start);
-    return cues;
+    return sortCues(cues);
   }
   function parseAss(text) {
     const cues = [];
-    const norm = String(text || '').replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
-    const lines = norm.split('\n');
-    for (const line of lines) {
+    const norm = normCuesText(text);
+    for (const line of norm.split('\n')) {
       const m = line.match(/^\s*Dialogue:\s*([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),(.*)$/);
       if (!m) continue;
       const start = parseTimestamp(m[2].trim());
       const end = parseTimestamp(m[3].trim());
       if (!isFinite(start) || !isFinite(end)) continue;
-      let body = m[10]
-        .replace(/\{[^}]*\}/g, '')
-        .replace(/\\N/gi, '\n')
-        .replace(/\\n/gi, '\n')
-        .replace(/\\h/gi, ' ')
-        .trim();
-      if (!body) continue;
-      cues.push({ start: start, end: end, text: body });
+      const body = m[10].replace(/\{[^}]*\}/g, '').replace(/\\N/gi, '\n').replace(/\\n/gi, '\n').replace(/\\h/gi, ' ').trim();
+      if (body) cues.push({ start: start, end: end, text: body });
     }
-    cues.sort((a, b) => a.start - b.start);
-    return cues;
+    return sortCues(cues);
   }
-  function parseVtt(text) {
-    return parseSrt(String(text || '').replace(/^\s*WEBVTT[^\n]*\n/i, '\n'));
-  }
+  function parseVtt(text) { return parseSrt(String(text || '').replace(/^\s*WEBVTT[^\n]*\n/i, '\n')); }
   function parseSubtitles(text, hint) {
     const format = detectSubtitleFormat(text, hint);
-    let cues;
-    if (format === 'ass') cues = parseAss(text);
-    else if (format === 'vtt') cues = parseVtt(text);
-    else cues = parseSrt(text);
+    const cues = format === 'ass' ? parseAss(text) : (format === 'vtt' ? parseVtt(text) : parseSrt(text));
     return { format: format, cues: cues };
   }
   function cueAt(cues, time) {
@@ -481,69 +380,20 @@
     return time <= c.end ? c : null;
   }
   return {
-    IMAGE_EXTENSIONS: IMAGE_EXTENSIONS,
-    VIDEO_EXTENSIONS: VIDEO_EXTENSIONS,
-    DIRECT_VIDEO_EXTENSIONS: DIRECT_VIDEO_EXTENSIONS,
-    AUDIO_EXTENSIONS: AUDIO_EXTENSIONS,
-    DIRECT_AUDIO_EXTENSIONS: DIRECT_AUDIO_EXTENSIONS,
-    SUBTITLE_EXTENSIONS: SUBTITLE_EXTENSIONS,
-    VIDEO_SPEEDS: VIDEO_SPEEDS,
-    isVideoFile: isVideoFile,
-    isAudioFile: isAudioFile,
-    isDirectAudio: isDirectAudio,
-    isMediaFile: isMediaFile,
-    isDirectVideo: isDirectVideo,
-    videoCodecIsDirect: videoCodecIsDirect,
-    audioCodecIsDirect: audioCodecIsDirect,
-    formatTime: formatTime,
-    parseSubtitles: parseSubtitles,
-    cueAt: cueAt,
-    ZOOM_MIN: ZOOM_MIN,
-    ZOOM_MAX: ZOOM_MAX,
-    SLIDESHOW_MIN_MS: SLIDESHOW_MIN_MS,
-    SLIDESHOW_MAX_MS: SLIDESHOW_MAX_MS,
-    PREVIEW_PIXEL_THRESHOLD: PREVIEW_PIXEL_THRESHOLD,
-    PREVIEW_BYTE_THRESHOLD: PREVIEW_BYTE_THRESHOLD,
-    extOf: extOf,
-    isImageFile: isImageFile,
-    naturalCompare: naturalCompare,
-    sortByName: sortByName,
-    clamp: clamp,
-    formatBytes: formatBytes,
-    normalizeRotation: normalizeRotation,
-    rotate: rotate,
-    effectiveSize: effectiveSize,
-    fitScale: fitScale,
-    panLimit: panLimit,
-    clampPan: clampPan,
-    zoomAt: zoomAt,
-    nextIndex: nextIndex,
-    progressFraction: progressFraction,
-    indexFromProgress: indexFromProgress,
-    zoomPercent: zoomPercent,
-    validateRename: validateRename,
-    isValidSlideshowInterval: isValidSlideshowInterval,
-    needsProgressivePreview: needsProgressivePreview,
-    SORT_MODES: SORT_MODES,
-    normalizeSortMode: normalizeSortMode,
-    sortModeLabel: sortModeLabel,
-    nextSortMode: nextSortMode,
-    compareBySortMode: compareBySortMode,
-    sortByMode: sortByMode,
-    nameMatches: nameMatches,
-    virtualWindow: virtualWindow,
-    scrollTopToShow: scrollTopToShow,
-    stickyFolderRows: stickyFolderRows,
-    albumKey: albumKey,
-    albumMerge: albumMerge,
-    albumCollect: albumCollect,
-    albumFilter: albumFilter,
-    albumSort: albumSort,
-    albumRemove: albumRemove,
-    albumUpdatePath: albumUpdatePath,
-    albumTrim: albumTrim,
-    sideSearchShouldApply: sideSearchShouldApply,
-    thumbShouldRetry: thumbShouldRetry,
-    planTreeDataPrune: planTreeDataPrune,
+    IMAGE_EXTENSIONS: IMAGE_EXTENSIONS, VIDEO_EXTENSIONS: VIDEO_EXTENSIONS, DIRECT_VIDEO_EXTENSIONS: DIRECT_VIDEO_EXTENSIONS,
+    AUDIO_EXTENSIONS: AUDIO_EXTENSIONS, DIRECT_AUDIO_EXTENSIONS: DIRECT_AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS: SUBTITLE_EXTENSIONS,
+    VIDEO_SPEEDS: VIDEO_SPEEDS, isVideoFile: isVideoFile, isAudioFile: isAudioFile, isDirectAudio: isDirectAudio, isMediaFile: isMediaFile,
+    isDirectVideo: isDirectVideo, videoCodecIsDirect: videoCodecIsDirect, audioCodecIsDirect: audioCodecIsDirect, formatTime: formatTime,
+    parseSubtitles: parseSubtitles, cueAt: cueAt, ZOOM_MIN: ZOOM_MIN, ZOOM_MAX: ZOOM_MAX, SLIDESHOW_MIN_MS: SLIDESHOW_MIN_MS,
+    SLIDESHOW_MAX_MS: SLIDESHOW_MAX_MS, PREVIEW_PIXEL_THRESHOLD: PREVIEW_PIXEL_THRESHOLD, PREVIEW_BYTE_THRESHOLD: PREVIEW_BYTE_THRESHOLD,
+    extOf: extOf, isImageFile: isImageFile, naturalCompare: naturalCompare, sortByName: sortByName, clamp: clamp, formatBytes: formatBytes,
+    normalizeRotation: normalizeRotation, rotate: rotate, effectiveSize: effectiveSize, fitScale: fitScale, panLimit: panLimit, clampPan: clampPan,
+    zoomAt: zoomAt, nextIndex: nextIndex, progressFraction: progressFraction, indexFromProgress: indexFromProgress, zoomPercent: zoomPercent,
+    validateRename: validateRename, isValidSlideshowInterval: isValidSlideshowInterval, needsProgressivePreview: needsProgressivePreview,
+    SORT_MODES: SORT_MODES, normalizeSortMode: normalizeSortMode, sortModeLabel: sortModeLabel, nextSortMode: nextSortMode,
+    compareBySortMode: compareBySortMode, sortByMode: sortByMode, nameMatches: nameMatches, virtualWindow: virtualWindow,
+    scrollTopToShow: scrollTopToShow, stickyFolderRows: stickyFolderRows, albumKey: albumKey, albumMerge: albumMerge, albumCollect: albumCollect,
+    albumFilter: albumFilter, albumSort: albumSort, albumRemove: albumRemove, albumUpdatePath: albumUpdatePath, albumTrim: albumTrim,
+    sideSearchShouldApply: sideSearchShouldApply, thumbShouldRetry: thumbShouldRetry, planTreeDataPrune: planTreeDataPrune,
   };
 });

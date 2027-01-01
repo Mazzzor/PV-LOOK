@@ -4,6 +4,12 @@
   const core = window.PlayerCore;
   const api = window.potApi;
   const $ = (sel) => document.querySelector(sel);
+  function mk(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
   const els = {};
   [
     'menubar', 'stage-wrap', 'stage', 'preview', 'image', 'video-layer', 'video', 'video-subtitle', 'video-spinner',
@@ -505,9 +511,8 @@
   let menuDropdownEl = null;
   function ensureMenuDropdown() {
     if (menuDropdownEl && menuDropdownEl.isConnected) return menuDropdownEl;
-    const dd = document.createElement('div');
+    const dd = mk('div', 'dropdown');
     dd.id = 'menu-dropdown';
-    dd.className = 'dropdown';
     dd.hidden = true;
     dd.addEventListener('click', (e) => e.stopPropagation());
     dd.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -518,13 +523,10 @@
   function buildMenus() {
     els.menubar.innerHTML = '';
     Object.keys(MENUS).forEach((key) => {
-      const wrap = document.createElement('div');
-      wrap.className = 'menu';
+      const wrap = mk('div', 'menu');
       wrap.dataset.menu = key;
-      const btn = document.createElement('button');
+      const btn = mk('button', 'menu-btn', MENU_TITLES[key]);
       btn.type = 'button';
-      btn.className = 'menu-btn';
-      btn.textContent = MENU_TITLES[key];
       btn.addEventListener('click', (e) => { e.stopPropagation(); if (openMenuKey === key) closeMenus(); else openMenu(key); });
       btn.addEventListener('mouseenter', () => { if (openMenuKey && openMenuKey !== key) openMenu(key); });
       wrap.appendChild(btn);
@@ -556,9 +558,8 @@
     if (!MENUS[key]) return;
     openMenuKey = key;
     document.querySelectorAll('.menu').forEach((m) => {
-      const on = m.dataset.menu === key;
       const b = m.querySelector('.menu-btn');
-      if (b) b.classList.toggle('active', on);
+      if (b) b.classList.toggle('active', m.dataset.menu === key);
     });
     const dd = ensureMenuDropdown();
     fillDropdown(dd, MENUS[key]);
@@ -568,48 +569,22 @@
   }
   function closeMenus() {
     openMenuKey = null;
-    document.querySelectorAll('.menu').forEach((m) => {
-      const b = m.querySelector('.menu-btn');
-      if (b) b.classList.remove('active');
-    });
+    for (const b of document.querySelectorAll('.menu .menu-btn')) b.classList.remove('active');
     if (menuDropdownEl) menuDropdownEl.hidden = true;
   }
   function fillDropdown(dd, items) {
     dd.innerHTML = '';
     items.forEach((it) => {
-      if (it.sep) {
-        const s = document.createElement('div');
-        s.className = 'menu-sep';
-        dd.appendChild(s);
-        return;
-      }
-      if (it.section) {
-        const s = document.createElement('div');
-        s.className = 'menu-section';
-        s.textContent = it.section;
-        dd.appendChild(s);
-        return;
-      }
-      const row = document.createElement('button');
+      if (it.sep) { dd.appendChild(mk('div', 'menu-sep')); return; }
+      if (it.section) { dd.appendChild(mk('div', 'menu-section', it.section)); return; }
+      const row = mk('button', 'menu-item');
       row.type = 'button';
-      row.className = 'menu-item';
-      const enabled = it.enabled ? !!it.enabled() : true;
-      row.disabled = !enabled;
-      const check = document.createElement('span');
-      check.className = 'menu-check';
-      check.textContent = it.check && it.check() ? '✓' : '';
-      const label = document.createElement('span');
-      label.className = 'menu-label';
-      label.textContent = it.label;
-      const accel = document.createElement('span');
-      accel.className = 'menu-accel';
-      accel.textContent = it.accel || '';
+      row.disabled = it.enabled ? !it.enabled() : false;
+      const check = mk('span', 'menu-check', it.check && it.check() ? '✓' : '');
+      const label = mk('span', 'menu-label', it.label);
+      const accel = mk('span', 'menu-accel', it.accel || '');
       row.append(check, label, accel);
-      row.addEventListener('click', (e) => {
-        e.stopPropagation();
-        closeMenus();
-        runCommand(it.cmd);
-      });
+      row.addEventListener('click', (e) => { e.stopPropagation(); closeMenus(); runCommand(it.cmd); });
       dd.appendChild(row);
     });
   }
@@ -1936,9 +1911,6 @@
     if (!state.video.active) return;
     finishVideoEnded(currentItem());
   }
-  function setStyleWidth(el, w) {
-    if (el && el.style.width !== w) el.style.width = w;
-  }
   function updateVideoProgressBar() {
     const v = state.video;
     if (!v.active) return;
@@ -2065,16 +2037,12 @@
   }
   function openIndex(index) {
     if (index < 0 || index >= state.items.length) return;
-    if (state.view === 'grid') setView('single');
-    loadImage(index);
+    navTo(index);
   }
   function applyViewVisibility() {
     const grid = state.view === 'grid';
     els.gridView.hidden = !grid;
-    els.image.style.display = grid ? 'none' : '';
-    els.preview.style.display = grid ? 'none' : '';
-    els.emptyState.style.display = grid ? 'none' : '';
-    els.errorState.style.display = grid ? 'none' : '';
+    for (const el of [els.image, els.preview, els.emptyState, els.errorState]) el.style.display = grid ? 'none' : '';
     els.stage.classList.toggle('grid-mode', grid);
     document.body.classList.toggle('grid-mode', grid);
   }
@@ -2091,17 +2059,14 @@
     if (view === 'grid') {
       state.gridSelected = state.index;
       renderGrid();
-    } else if (prev !== view) {
-      relayout();
-    }
+    } else if (prev !== view) relayout();
     els.btnGrid.classList.toggle('active-toggle', view === 'grid');
     els.btnGrid.title = view === 'grid' ? '返回单图视图 (G)' : '缩略图网格 (G)';
     updateChrome();
   }
   function toggleSidebar() {
     const cls = document.body.classList;
-    const autoHidden = cls.contains('auto-narrow');
-    if (autoHidden && !state.sidebarOverride) {
+    if (cls.contains('auto-narrow') && !state.sidebarOverride) {
       state.sidebarOverride = true;
       state.sidebarVisible = true;
       cls.remove('auto-narrow');
@@ -2148,8 +2113,7 @@
     const c = normPath(child);
     const p = normPath(parent);
     if (!c || !p) return false;
-    if (c === p) return true;
-    return c.indexOf(p + '\\') === 0;
+    return c === p || c.indexOf(p + '\\') === 0;
   }
   const PL = { rowH: 28, padTop: 4, padBottom: 6, overscan: 6 };
   const plRows = new Map(); // flatIndex -> li
@@ -2169,14 +2133,7 @@
     const host = els.plSticky;
     if (!host) return;
     const scroller = els.playlistWrap;
-    const chain = core.stickyFolderRows({
-      flat: state.treeFlat,
-      nodes: state.tree.nodes,
-      scrollTop: scroller.scrollTop,
-      padTop: PL.padTop,
-      rowH: PL.rowH,
-      viewH: scroller.clientHeight || 420,
-    });
+    const chain = core.stickyFolderRows({ flat: state.treeFlat, nodes: state.tree.nodes, scrollTop: scroller.scrollTop, padTop: PL.padTop, rowH: PL.rowH, viewH: scroller.clientHeight || 420 });
     const key = chain.join(',');
     if (!force && key === plStickyKey) return;
     plStickyKey = key;
@@ -2226,12 +2183,8 @@
     const entries = [];
     for (const node of state.tree.nodes.values()) {
       entries.push({
-        key: node.key,
-        loaded: !!node.loaded,
-        expanded: !!node.expanded,
-        inCurrentChain: chain.has(node.key),
-        isRoot: !!node.isRoot || state.tree.roots.indexOf(node.key) >= 0,
-        lastAccessTick: node.lastAccessTick || 0,
+        key: node.key, loaded: !!node.loaded, expanded: !!node.expanded, inCurrentChain: chain.has(node.key),
+        isRoot: !!node.isRoot || state.tree.roots.indexOf(node.key) >= 0, lastAccessTick: node.lastAccessTick || 0,
       });
     }
     const purge = core.planTreeDataPrune(entries, treeDataMaxNodes);
@@ -2240,40 +2193,18 @@
     for (const key of purge) {
       if (chain.has(key)) continue;
       const node = state.tree.nodes.get(key);
-      if (!node) continue;
-      if (node.loaded) {
-        node.loaded = false;
-        node.loading = false;
-        node.error = null;
-        node.errorCode = null;
-        node._loadPromise = null;
-        node.images = [];
-        node.dirs = [];
-        node.mtimeMs = 0;
-        node.lastAccessTick = 0;
-        n++;
-      }
+      if (!node || !node.loaded) continue;
+      Object.assign(node, { loaded: false, loading: false, error: null, errorCode: null, _loadPromise: null, images: [], dirs: [], mtimeMs: 0, lastAccessTick: 0 });
+      n++;
     }
     if (n) perfStats.treeDataPurged = (perfStats.treeDataPurged || 0) + n;
     return n;
   }
   function createTreeNode(folderPath, name, isRoot, parentKey, mtimeMs) {
     return {
-      key: pathKey(folderPath),
-      path: folderPath,
-      name: name || baseName(folderPath),
-      isRoot: !!isRoot,
-      parentKey: parentKey || null,
-      expanded: false,
-      loaded: false,
-      loading: false,
-      error: null,
-      errorCode: null,
-      _loadPromise: null,
-      dirs: [],
-      images: [],
-      mtimeMs: mtimeMs || 0,
-      lastAccessTick: 0,
+      key: pathKey(folderPath), path: folderPath, name: name || baseName(folderPath), isRoot: !!isRoot, parentKey: parentKey || null,
+      expanded: false, loaded: false, loading: false, error: null, errorCode: null, _loadPromise: null, dirs: [], images: [],
+      mtimeMs: mtimeMs || 0, lastAccessTick: 0,
     };
   }
   function ensureChildNode(dirEntry, parentKey) {
@@ -2325,11 +2256,7 @@
     node.error = null;
     node._loadPromise = (async () => {
       let res = null;
-      try {
-        res = await api.listChildren(node.path);
-      } catch (err) {
-        res = { error: '无法读取文件夹：' + ((err && err.message) || String(err)) };
-      }
+      try { res = await api.listChildren(node.path); } catch (err) { res = { error: '无法读取文件夹：' + ((err && err.message) || String(err)) }; }
       node.loading = false;
       node._loadPromise = null;
       if (!res || res.error) {
@@ -2349,10 +2276,7 @@
   }
   function saveTreePrefs() {
     savePrefs({
-      treeRoots: state.tree.roots.map((k) => {
-        const n = state.tree.nodes.get(k);
-        return n ? n.path : null;
-      }).filter(Boolean),
+      treeRoots: state.tree.roots.map((k) => { const n = state.tree.nodes.get(k); return n ? n.path : null; }).filter(Boolean),
       hiddenFolders: Array.from(state.tree.hiddenFolders),
     });
   }
@@ -2376,8 +2300,7 @@
     }
     for (const rk of state.tree.roots) {
       const rootNode = state.tree.nodes.get(rk);
-      if (!rootNode) continue;
-      if (key !== rk && isPathInsideOrEqual(folder, rootNode.path)) {
+      if (rootNode && key !== rk && isPathInsideOrEqual(folder, rootNode.path)) {
         await revealPathUnderRoot(rootNode, folder, data);
         return { added: false, revealed: true };
       }
@@ -2403,8 +2326,7 @@
     sortTreeNodeChildren(rootNode);
     rootNode.expanded = true;
     const rootNorm = normPath(rootNode.path);
-    const targetNorm = normPath(folder);
-    const rel = targetNorm.slice(rootNorm.length).replace(/^\\+/, '');
+    const rel = normPath(folder).slice(rootNorm.length).replace(/^\\+/, '');
     if (!rel) return;
     const segs = rel.split('\\');
     let cur = rootNode;
@@ -2425,8 +2347,7 @@
   }
   function rebuildTreeFlat() {
     const flat = [];
-    const query = state.searchQuery;
-    const q = query ? query.toLowerCase() : '';
+    const q = state.searchQuery ? state.searchQuery.toLowerCase() : '';
     const visited = new Set();
     const currentKey = currentFolderKey();
     const selKey = state.treeSelected ? state.treeSelected.key : null;
@@ -2452,9 +2373,7 @@
           if (folderMatches(dk)) { hit = true; break; }
         }
         if (!hit) {
-          for (const im of node.images) {
-            if (core.nameMatches(im.name, q)) { hit = true; break; }
-          }
+          for (const im of node.images) { if (core.nameMatches(im.name, q)) { hit = true; break; } }
         }
       }
       matchMemo.set(key, hit);
@@ -2469,23 +2388,13 @@
       const isRoot = state.tree.roots.indexOf(key) >= 0;
       const expanded = searching ? true : !!node.expanded;
       flat.push({
-        kind: 'folder', key: key, path: node.path, name: node.name, depth: depth,
-        expanded: expanded, loading: !!node.loading && !node.loaded, error: node.error || null,
-        isRoot: isRoot, selected: selKey === key,
+        kind: 'folder', key: key, path: node.path, name: node.name, depth: depth, expanded: expanded,
+        loading: !!node.loading && !node.loaded, error: node.error || null, isRoot: isRoot, selected: selKey === key,
       });
       if (!expanded) return;
-      if (node.loading && !node.loaded) {
-        flat.push({ kind: 'note', key: key + '|loading', name: '正在加载…', depth: depth + 1 });
-        return;
-      }
-      if (!node.loaded) {
-        flat.push({ kind: 'note', key: key + '|unloaded', name: '正在加载…', depth: depth + 1 });
-        return;
-      }
-      if (node.error) {
-        flat.push({ kind: 'note', key: key + '|error', name: '无法读取：' + node.error, depth: depth + 1 });
-        return;
-      }
+      if (node.loading && !node.loaded) { flat.push({ kind: 'note', key: key + '|loading', name: '正在加载…', depth: depth + 1 }); return; }
+      if (!node.loaded) { flat.push({ kind: 'note', key: key + '|unloaded', name: '正在加载…', depth: depth + 1 }); return; }
+      if (node.error) { flat.push({ kind: 'note', key: key + '|error', name: '无法读取：' + node.error, depth: depth + 1 }); return; }
       const dirs = [];
       for (const d of node.dirs) {
         const dk = pathKey(d.path);
@@ -2494,12 +2403,10 @@
         if (searching && !folderMatches(dk)) continue;
         dirs.push(d);
       }
-      const dirsSorted = dirs;
-      const imgsSorted = node.images;
       const isCurrentFolder = !!currentKey && key === currentKey;
-      for (const d of dirsSorted) pushNode(pathKey(d.path), depth + 1);
+      for (const d of dirs) pushNode(pathKey(d.path), depth + 1);
       let imgRows = 0;
-      for (const im of imgsSorted) {
+      for (const im of node.images) {
         if (searching && !core.nameMatches(im.name, q)) continue;
         const ik = 'img:' + pathKey(im.path);
         let dataIndex = -1;
@@ -2511,15 +2418,13 @@
         if (isCurrentFolder && dataIndex >= 0) currentRowMap.set(dataIndex, flat.length);
         if (isCur) currentRowIndex = flat.length;
         flat.push({
-          kind: 'image', key: ik, path: im.path, name: im.name, depth: depth + 1,
-          folderKey: key, dataIndex: dataIndex, currentFolder: isCurrentFolder,
-          selected: selKey === ik, mtimeMs: im.mtimeMs, isVideo: core.isVideoFile(im.name), isAudio: core.isAudioFile(im.name),
+          kind: 'image', key: ik, path: im.path, name: im.name, depth: depth + 1, folderKey: key, dataIndex: dataIndex,
+          currentFolder: isCurrentFolder, selected: selKey === ik, mtimeMs: im.mtimeMs,
+          isVideo: core.isVideoFile(im.name), isAudio: core.isAudioFile(im.name),
         });
         imgRows++;
       }
-      if (!searching && dirsSorted.length === 0 && imgRows === 0) {
-        flat.push({ kind: 'note', key: key + '|empty', name: '（空文件夹）', depth: depth + 1 });
-      }
+      if (!searching && dirs.length === 0 && imgRows === 0) flat.push({ kind: 'note', key: key + '|empty', name: '（空文件夹）', depth: depth + 1 });
     }
     sortTreeRoots();
     for (const rk of state.tree.roots) {
@@ -2557,11 +2462,8 @@
   }
   function scrollWindow(total, scroller, rowH, padTop, overscan) {
     return core.virtualWindow({
-      total: total,
-      scrollTop: Math.max(0, scroller.scrollTop - padTop),
-      viewH: scroller.clientHeight || 420,
-      rowH: rowH,
-      overscan: overscan,
+      total: total, scrollTop: Math.max(0, scroller.scrollTop - padTop),
+      viewH: scroller.clientHeight || 420, rowH: rowH, overscan: overscan,
     });
   }
   function syncWindowRows(rowsMap, start, end, createRow, destroyRow) {
@@ -2597,8 +2499,7 @@
     return true;
   }
   function makeRowEl(cls, row, top, height, padLeft) {
-    const li = document.createElement('li');
-    li.className = cls;
+    const li = mk('li', cls);
     li.dataset.row = String(row);
     li.style.top = top + 'px';
     li.style.height = height + 'px';
@@ -2606,14 +2507,10 @@
     return li;
   }
   function appendLeaf(li, kind, name) {
-    const arrow = document.createElement('span');
-    arrow.className = 'pl-arrow leaf';
-    const nameEl = document.createElement('span');
-    nameEl.className = 'pl-name';
-    nameEl.textContent = name;
+    const arrow = mk('span', 'pl-arrow leaf');
+    const nameEl = mk('span', 'pl-name', name);
     if (!kind) { li.append(arrow, nameEl); return; }
-    const icon = document.createElement('span');
-    icon.className = 'pl-icon ' + kind;
+    const icon = mk('span', 'pl-icon ' + kind);
     icon.appendChild(cloneIcon(kind + 'Color'));
     li.append(arrow, icon, nameEl);
   }
@@ -2621,6 +2518,21 @@
     if (core.isVideoFile(item.name)) return 'video';
     if (core.isAudioFile(item.name)) return 'audio';
     return 'image';
+  }
+  function prefetchedForNode(node) {
+    return (node.loaded && !node.error)
+      ? { folder: node.path, name: node.name, items: node.images, dirs: node.dirs, mtimeMs: node.mtimeMs }
+      : undefined;
+  }
+  function refreshTreeUi() {
+    rebuildTreeFlat();
+    resetPlaylistWindow(true);
+    updateChrome();
+  }
+  function refreshAlbumUi() {
+    refreshAlbumView();
+    renderAlbumWindow();
+    updateAlbumHighlight(false);
   }
   function createPlaylistRow(i, opts) {
     const o = opts || {};
@@ -2633,17 +2545,12 @@
       li.dataset.path = row.path;
       li.dataset.key = row.key;
       li.title = row.path;
-      const arrow = document.createElement('span');
-      arrow.className = 'pl-arrow' + (row.expanded ? ' expanded' : '');
+      const arrow = mk('span', 'pl-arrow' + (row.expanded ? ' expanded' : ''));
       arrow.title = row.expanded ? '折叠' : '展开';
       arrow.appendChild(cloneIcon('treeArrow'));
-      const icon = document.createElement('span');
-      icon.className = 'pl-icon folder';
+      const icon = mk('span', 'pl-icon folder');
       icon.appendChild(cloneIcon('folderColor'));
-      const name = document.createElement('span');
-      name.className = 'pl-name';
-      name.textContent = row.name;
-      li.append(arrow, icon, name);
+      li.append(arrow, icon, mk('span', 'pl-name', row.name));
       if (row.selected) li.classList.add('selected');
     } else if (row.kind === 'image') {
       li.dataset.path = row.path;
@@ -2660,8 +2567,14 @@
     return li;
   }
   function ensurePlaylistHeight() {
-    const total = state.treeFlat.length;
-    els.playlist.style.height = (PL.padTop + total * PL.rowH + PL.padBottom) + 'px';
+    els.playlist.style.height = (PL.padTop + state.treeFlat.length * PL.rowH + PL.padBottom) + 'px';
+  }
+  function resetStickyHost() {
+    if (!els.plSticky) return;
+    els.plSticky.innerHTML = '';
+    els.plSticky.hidden = true;
+    els.plSticky.style.height = '0px';
+    els.plSticky.style.marginBottom = '0px';
   }
   function resetPlaylistWindow(keepScroll) {
     if (plScrollTimer) { clearTimeout(plScrollTimer); plScrollTimer = 0; }
@@ -2670,12 +2583,7 @@
     plRows.clear();
     plStickyKey = null;
     plStickyRows = [];
-    if (els.plSticky) {
-      els.plSticky.innerHTML = '';
-      els.plSticky.hidden = true;
-      els.plSticky.style.height = '0px';
-      els.plSticky.style.marginBottom = '0px';
-    }
+    resetStickyHost();
     ensurePlaylistHeight();
     if (!keepScroll) {
       els.playlistWrap.scrollTop = 0;
@@ -2690,9 +2598,8 @@
     updatePlaylistHighlight(false);
   }
   function renderTree(opts) {
-    const o = opts || {};
     rebuildTreeFlat();
-    resetPlaylistWindow(o.keepScroll !== false);
+    resetPlaylistWindow((opts || {}).keepScroll !== false);
   }
   function renderPlaylistWindow() {
     const total = state.treeFlat.length;
@@ -2714,8 +2621,7 @@
   }
   function scheduleRevealCurrentFolder() {
     if (revealPending || !state.folder) return;
-    const key = currentFolderKey();
-    const node = state.tree.nodes.get(key);
+    const node = state.tree.nodes.get(currentFolderKey());
     if (!node) return;
     const chain = [];
     let cur = node;
@@ -2725,9 +2631,7 @@
       if (state.tree.roots.indexOf(cur.key) >= 0) { attached = true; break; }
       cur = cur.parentKey ? state.tree.nodes.get(cur.parentKey) : null;
     }
-    if (!attached) return;
-    const needWork = chain.some((n) => !n.expanded || (!n.loaded && !n.loading));
-    if (!needWork) return;
+    if (!attached || !chain.some((n) => !n.expanded || (!n.loaded && !n.loading))) return;
     revealPending = true;
     (async () => {
       try {
@@ -2749,9 +2653,7 @@
   }
   function updatePlaylistHighlight(scrollIntoView) {
     const curRow = currentRowIndexNow();
-    if (scrollIntoView && state.view === 'single' && state.sidebarVisible && curRow >= 0) {
-      ensurePlaylistRowVisible(curRow);
-    }
+    if (scrollIntoView && state.view === 'single' && state.sidebarVisible && curRow >= 0) ensurePlaylistRowVisible(curRow);
     for (const entry of plRows) {
       const row = state.treeFlat[entry[0]];
       entry[1].classList.toggle('current', rowIsCurrent(row));
@@ -2773,12 +2675,8 @@
   let albumScrollTimer = 0;
   let albumView = [];
   let lastAlbumScrollKey = '';
-  function updateAlbumBadge() {
-    if (els.albumBadge) els.albumBadge.textContent = String(state.album.length);
-  }
-  function refreshAlbumView() {
-    albumView = core.albumFilter(state.album, state.albumSearchQuery);
-  }
+  function updateAlbumBadge() { if (els.albumBadge) els.albumBadge.textContent = String(state.album.length); }
+  function refreshAlbumView() { albumView = core.albumFilter(state.album, state.albumSearchQuery); }
   function albumCurrentKey() {
     const it = currentItem();
     return it ? core.albumKey(it.path) : '';
@@ -2872,17 +2770,12 @@
     const removeMissing = () => {
       state.album = core.albumRemove(state.album, item.path);
       if (state.albumSelectedKey === key) state.albumSelectedKey = '';
-      refreshAlbumView();
-      renderAlbumWindow();
-      updateAlbumHighlight(false);
+      refreshAlbumUi();
       showToast('文件不存在或已被移动：' + (item.name || baseName(item.path)));
     };
     let exists = true;
     try { if (api.exists) exists = await api.exists(item.path); } catch (e) { exists = true; }
-    if (!exists) {
-      removeMissing();
-      return false;
-    }
+    if (!exists) { removeMissing(); return false; }
     const existing = state.items.findIndex((it) => samePath(it.path, item.path));
     if (existing >= 0) {
       state.albumSelectedKey = key;
@@ -2892,8 +2785,7 @@
     }
     const ok = await openFolder(item.folder, { source: 'album', selectFile: item.path, collectAlbum: false, strictSelect: true });
     if (!ok) {
-      const fail = state.lastSelectFailure;
-      if (fail && fail.reason === 'truncated') {
+      if (state.lastSelectFailure && state.lastSelectFailure.reason === 'truncated') {
         updateAlbumHighlight(false);
         return false;
       }
@@ -2931,7 +2823,6 @@
     if (els.tabTree) { els.tabTree.classList.toggle('active', !isAlbum); els.tabTree.setAttribute('aria-selected', isAlbum ? 'false' : 'true'); }
     if (els.treePane) els.treePane.hidden = isAlbum;
     if (els.albumPane) els.albumPane.hidden = !isAlbum;
-    if (els.sideToolbar) els.sideToolbar.classList.toggle('album-tab', isAlbum);
     if (els.treeSearch) els.treeSearch.value = isAlbum ? state.albumSearchQuery : state.searchQuery;
     updateSideToolbar();
     if (isAlbum) {
@@ -2945,11 +2836,12 @@
     }
     return state.sideTab;
   }
+  async function pickFolderDialog() {
+    try { return (await api.openFolderDialog()) || null; } catch (e) { return null; }
+  }
   async function cmdAlbumAdd() {
-    let p = null;
-    try { p = await api.openFolderDialog(); } catch (e) { p = null; }
-    if (!p) return;
-    await openFolder(p, { source: 'external', collectAlbum: 'folder' });
+    const p = await pickFolderDialog();
+    if (p) await openFolder(p, { source: 'external', collectAlbum: 'folder' });
   }
   function cmdAlbumRemove() {
     let targetKey = state.albumSelectedKey;
@@ -2959,10 +2851,7 @@
       targetName = it ? it.name : '';
     } else {
       const cur = currentItem();
-      if (cur) {
-        targetKey = core.albumKey(cur.path);
-        targetName = cur.name;
-      }
+      if (cur) { targetKey = core.albumKey(cur.path); targetName = cur.name; }
     }
     if (!targetKey) { showToast('请先在默认专辑中选择要移除的条目'); return false; }
     const hit = state.album.find((x) => core.albumKey(x.path) === targetKey);
@@ -2970,9 +2859,7 @@
     if (removed.length === state.album.length) { showToast('该条目不在默认专辑中'); return false; }
     state.album = removed;
     if (state.albumSelectedKey === targetKey) state.albumSelectedKey = '';
-    refreshAlbumView();
-    renderAlbumWindow();
-    updateAlbumHighlight(false);
+    refreshAlbumUi();
     showToast('已从默认专辑移除：' + ((hit && hit.name) || targetName || '条目') + '（未删除磁盘文件）');
     return true;
   }
@@ -3030,27 +2917,20 @@
       resetPlaylistWindow(true);
       const ok = await loadTreeChildren(node);
       if (ok) sortTreeNodeChildren(node);
-      rebuildTreeFlat();
-      resetPlaylistWindow(true);
-      updateChrome();
+      refreshTreeUi();
     } else if (forceExpand) {
-      rebuildTreeFlat();
-      resetPlaylistWindow(true);
-      updateChrome();
+      refreshTreeUi();
     }
   }
   async function onTreeArrowClick(row) {
-    const key = row.key;
-    const node = state.tree.nodes.get(key);
+    const node = state.tree.nodes.get(row.key);
     if (!node) return;
     touchTreeNode(node);
     if (node.expanded) {
       node.expanded = false;
-      rebuildTreeFlat();
-      resetPlaylistWindow(true);
-      updateChrome();
+      refreshTreeUi();
     } else {
-      await expandTreeNodeKey(key, true);
+      await expandTreeNodeKey(row.key, true);
     }
   }
   async function enterTreeFolder(node) {
@@ -3058,9 +2938,7 @@
     node.expanded = true;
     state.treeSelected = { kind: 'folder', key: node.key, path: node.path };
     const needLoad = !node.loaded && !node.loading;
-    const prefetched = (node.loaded && !node.error)
-      ? { folder: node.path, name: node.name, items: node.images, dirs: node.dirs, mtimeMs: node.mtimeMs }
-      : undefined;
+    const prefetched = prefetchedForNode(node);
     const loadP = needLoad
       ? loadTreeChildren(node).then((ok) => { if (ok) sortTreeNodeChildren(node); renderTree(); updateChrome(); })
       : Promise.resolve();
@@ -3070,20 +2948,16 @@
     if (ok) updateChrome();
   }
   async function onTreeFolderClick(row) {
-    const key = row.key;
-    const node = state.tree.nodes.get(key);
+    const node = state.tree.nodes.get(row.key);
     if (!node) return;
     touchTreeNode(node);
-    state.treeSelected = { kind: 'folder', key: key, path: node.path };
-    const isCurrent = state.folder && samePath(state.folder, node.path);
-    if (isCurrent) {
+    state.treeSelected = { kind: 'folder', key: row.key, path: node.path };
+    if (state.folder && samePath(state.folder, node.path)) {
       if (node.expanded) {
         node.expanded = false;
-        rebuildTreeFlat();
-        resetPlaylistWindow(true);
-        updateChrome();
+        refreshTreeUi();
       } else {
-        await expandTreeNodeKey(key, true);
+        await expandTreeNodeKey(row.key, true);
         const ri0 = currentRowIndexNow();
         if (ri0 >= 0) ensurePlaylistRowVisible(ri0);
       }
@@ -3102,27 +2976,18 @@
     if (!fnode) return;
     touchTreeNode(fnode);
     fnode.expanded = true;
-    const prefetched = (fnode.loaded && !fnode.error)
-      ? { folder: fnode.path, name: fnode.name, items: fnode.images, dirs: fnode.dirs, mtimeMs: fnode.mtimeMs }
-      : undefined;
     state.treeSelected = { kind: 'image', key: row.key, path: row.path };
-    await openFolder(fnode.path, { source: 'tree', collectAlbum: false, prefetched: prefetched, selectFile: row.path });
+    await openFolder(fnode.path, { source: 'tree', collectAlbum: false, prefetched: prefetchedForNode(fnode), selectFile: row.path });
     renderTree();
     updateChrome();
   }
   async function cmdTreeAdd() {
-    let p = null;
-    try { p = await api.openFolderDialog(); } catch (e) { p = null; }
-    if (!p) return;
-    await addRootByPath(p);
+    const p = await pickFolderDialog();
+    if (p) await addRootByPath(p);
   }
   async function addRootByPath(folder) {
     let res;
-    try {
-      res = await api.listImages(folder);
-    } catch (err) {
-      res = { error: '无法读取文件夹：' + ((err && err.message) || String(err)) };
-    }
+    try { res = await api.listImages(folder); } catch (err) { res = { error: '无法读取文件夹：' + ((err && err.message) || String(err)) }; }
     if (!res || res.error) {
       showToast(res && res.error ? res.error : '无法读取文件夹');
       return false;
@@ -3190,17 +3055,13 @@
     if (!removed) { showToast('该目录不在播放列表中'); return false; }
     state.treeSelected = null;
     saveTreePrefs();
-    const name = baseName(target);
-    const toastMsg = '已从列表移除目录：' + name + '（未删除磁盘文件）';
+    const toastMsg = '已从列表移除目录：' + baseName(target) + '（未删除磁盘文件）';
     if (state.folder && isPathInsideOrEqual(state.folder, target)) {
       const nextNode = pickFallbackFolderAfterRemove(target);
       if (nextNode) {
         nextNode.expanded = true;
         state.treeSelected = { kind: 'folder', key: nextNode.key, path: nextNode.path };
-        const prefetched = (nextNode.loaded && !nextNode.error)
-          ? { folder: nextNode.path, name: nextNode.name, items: nextNode.images, dirs: nextNode.dirs, mtimeMs: nextNode.mtimeMs }
-          : undefined;
-        await openFolder(nextNode.path, { source: 'tree', collectAlbum: false, prefetched: prefetched });
+        await openFolder(nextNode.path, { source: 'tree', collectAlbum: false, prefetched: prefetchedForNode(nextNode) });
         renderTree();
         updateChrome();
         showToast(toastMsg);
@@ -3276,11 +3137,7 @@
     } finally {
       searchAutoLoading = false;
     }
-    if (state.searchQuery === q) {
-      rebuildTreeFlat();
-      resetPlaylistWindow(true);
-      updateChrome();
-    }
+    if (state.searchQuery === q) refreshTreeUi();
   }
   const GRID = { gap: 14, padX: 18, padTop: 16, padBottom: 22, minCellW: 164, cellH: 156, overscanRows: 2 };
   const gridRows = new Map(); // index -> cell
@@ -3308,9 +3165,8 @@
     const item = state.items[i];
     const col = i % gridLayoutState.cols;
     const row = Math.floor(i / gridLayoutState.cols);
-    const cell = document.createElement('button');
+    const cell = mk('button', 'grid-cell');
     cell.type = 'button';
-    cell.className = 'grid-cell';
     if (i === state.index) cell.classList.add('current');
     if (i === state.gridSelected) cell.classList.add('selected');
     cell.dataset.index = String(i);
@@ -3319,27 +3175,19 @@
     cell.style.top = (GRID.padTop + row * (GRID.cellH + GRID.gap)) + 'px';
     cell.style.width = gridLayoutState.cellW + 'px';
     cell.style.height = GRID.cellH + 'px';
-    const thumb = document.createElement('div');
-    thumb.className = 'grid-thumb';
+    const thumb = mk('div', 'grid-thumb');
     const kind = mediaKindOf(item);
-    const idx = document.createElement('span');
-    idx.className = 'grid-idx';
-    idx.textContent = String(i + 1);
-    const cap = document.createElement('div');
-    cap.className = 'grid-name';
-    cap.textContent = item.name;
+    const idx = mk('span', 'grid-idx', String(i + 1));
+    const cap = mk('div', 'grid-name', item.name);
     if (kind !== 'image') {
       thumb.classList.add(kind + '-thumb');
       thumb.appendChild(cloneIcon(kind + 'Color'));
-      const ext = document.createElement('span');
-      ext.className = 'video-ext';
-      ext.textContent = core.extOf(item.name).toUpperCase();
-      thumb.append(ext, idx);
+      thumb.append(mk('span', 'video-ext', core.extOf(item.name).toUpperCase()), idx);
       cell.append(thumb, cap);
       cell.addEventListener('click', () => { openIndex(i); });
       return cell;
     }
-    const img = document.createElement('img');
+    const img = mk('img');
     img.decoding = 'async';
     img.draggable = false;
     img.alt = item.name;
@@ -3375,11 +3223,9 @@
     els.gridEmpty.hidden = state.items.length > 0;
     gridLayout();
     if (state.items.length && state.index >= 0) {
-      const cols = gridLayoutState.cols;
-      const row = Math.floor(state.index / cols);
-      const rowStep = GRID.cellH + GRID.gap;
+      const row = Math.floor(state.index / gridLayoutState.cols);
       const vh = els.gridList.clientHeight || 600;
-      const top = GRID.padTop + row * rowStep;
+      const top = GRID.padTop + row * (GRID.cellH + GRID.gap);
       let st = els.gridList.scrollTop;
       if (top < st) st = top;
       else if (top + GRID.cellH > st + vh) st = top + GRID.cellH - vh;
@@ -3393,13 +3239,9 @@
     if (!total) return;
     const list = els.gridList;
     const cols = gridLayoutState.cols;
-    const rowStep = GRID.cellH + GRID.gap;
     const win = core.virtualWindow({
-      total: gridLayoutState.rows,
-      scrollTop: Math.max(0, list.scrollTop - GRID.padTop),
-      viewH: list.clientHeight || 600,
-      rowH: rowStep,
-      overscan: GRID.overscanRows,
+      total: gridLayoutState.rows, scrollTop: Math.max(0, list.scrollTop - GRID.padTop),
+      viewH: list.clientHeight || 600, rowH: GRID.cellH + GRID.gap, overscan: GRID.overscanRows,
     });
     const start = Math.min(total, win.start * cols);
     const end = Math.min(total, win.end * cols);
@@ -3416,9 +3258,8 @@
     if (i < 0 || i >= state.items.length) return;
     const list = els.gridList;
     const row = Math.floor(i / gridLayoutState.cols);
-    const rowStep = GRID.cellH + GRID.gap;
     const vh = list.clientHeight || 600;
-    const top = GRID.padTop + row * rowStep;
+    const top = GRID.padTop + row * (GRID.cellH + GRID.gap);
     let st = list.scrollTop;
     if (top < st) st = top;
     else if (top + GRID.cellH > st + vh) st = top + GRID.cellH - vh;
@@ -3428,9 +3269,7 @@
     renderGridWindow(true);
   }
   function updateGridHighlight(scroll) {
-    if (scroll && state.view === 'grid' && state.gridSelected >= 0) {
-      ensureGridCellVisible(state.gridSelected);
-    }
+    if (scroll && state.view === 'grid' && state.gridSelected >= 0) ensureGridCellVisible(state.gridSelected);
     for (const entry of gridRows) {
       entry[1].classList.toggle('current', entry[0] === state.index);
       entry[1].classList.toggle('selected', entry[0] === state.gridSelected);
@@ -3444,8 +3283,7 @@
     renderGridWindow(true);
   }
   function onGridScroll() {
-    if (state.view !== 'grid') return;
-    if (gridScrollTimer) return;
+    if (state.view !== 'grid' || gridScrollTimer) return;
     gridScrollTimer = setTimeout(() => {
       gridScrollTimer = 0;
       if (state.view === 'grid') renderGridWindow(false);
@@ -3458,8 +3296,7 @@
     updateGridHighlight(true);
   }
   function setSlideshowInterval(ms) {
-    const allowed = [2000, 3000, 4000, 5000];
-    if (allowed.indexOf(ms) === -1 || !core.isValidSlideshowInterval(ms)) return;
+    if ([2000, 3000, 4000, 5000].indexOf(ms) === -1 || !core.isValidSlideshowInterval(ms)) return;
     state.slideshow.intervalMs = ms;
     els.intervalSelect.value = String(ms);
     savePrefs({ slideshowIntervalMs: ms });
@@ -3477,13 +3314,12 @@
     if (!ss.active) return;
     const remaining = Math.max(30, ss.intervalMs - ss.elapsedMs);
     ss.deadline = performance.now() + remaining;
-    if (state.video.active) { ss.timerId = 0; return; }
+    if (state.video.active) return;
     ss.timerId = setTimeout(onSlideshowFire, remaining);
   }
   function onSlideshowFire() {
     const ss = state.slideshow;
-    if (!ss.active) return;
-    if (state.video.active) return;
+    if (!ss.active || state.video.active) return;
     ss.elapsedMs = 0;
     if (state.items.length > 1) {
       loadImage(core.nextIndex(state.index, state.items.length, 1, true));
@@ -3495,19 +3331,16 @@
   function startProgressRaf() {
     const ss = state.slideshow;
     stopProgressRaf();
-    const tick = () => {
+    ss.rafId = setInterval(() => {
       if (!ss.active) return;
-      const now = performance.now();
-      ss.elapsedMs = core.clamp(ss.intervalMs - Math.max(0, ss.deadline - now), 0, ss.intervalMs);
+      ss.elapsedMs = core.clamp(ss.intervalMs - Math.max(0, ss.deadline - performance.now()), 0, ss.intervalMs);
       updateProgress();
-    };
-    ss.rafId = setInterval(tick, 50);
+    }, 50);
   }
   function stopProgressRaf() {
-    if (state.slideshow.rafId) {
-      clearInterval(state.slideshow.rafId);
-      state.slideshow.rafId = 0;
-    }
+    if (!state.slideshow.rafId) return;
+    clearInterval(state.slideshow.rafId);
+    state.slideshow.rafId = 0;
   }
   function startSlideshow() {
     if (!state.items.length) { showToast('没有可播放的内容'); return; }
@@ -3569,28 +3402,26 @@
     if (state.slideshow.active) pauseSlideshow();
     else startSlideshow();
   }
-  function setText(el, text) {
-    if (el && el.textContent !== text) el.textContent = text;
-  }
+  function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; }
+  function setTitle(el, title) { if (el && el.title !== title) el.title = title; }
+  function setStyleWidth(el, w) { if (el && el.style.width !== w) el.style.width = w; }
+  function setAria(el, attr, val) { if (el && el.getAttribute(attr) !== val) el.setAttribute(attr, val); }
+  function setPlaying(el, on) { if (el.classList.contains('playing') !== on) el.classList.toggle('playing', on); }
   function updateProgress() {
     if (state.video.active) {
       updateVideoProgressBar();
-      const playing = state.video.ready && (mpvActive() ? !state.video.paused : !videoEl.paused) && !state.video.converting;
-      if (els.progressFill.classList.contains('playing') !== playing) els.progressFill.classList.toggle('playing', playing);
       const v = state.video;
-      const aria = String(v.error ? 0 : Math.round((v.currentTime || 0) * 100));
-      if (els.progressWrap.getAttribute('aria-valuenow') !== aria) els.progressWrap.setAttribute('aria-valuenow', aria);
+      const playing = v.ready && (mpvActive() ? !v.paused : !videoEl.paused) && !v.converting;
+      setPlaying(els.progressFill, playing);
+      setAria(els.progressWrap, 'aria-valuenow', String(v.error ? 0 : Math.round((v.currentTime || 0) * 100)));
       return;
     }
     const total = state.items.length;
     const frac = core.progressFraction({ index: state.index, total: total, slideshow: state.slideshow });
-    const w = (frac * 100).toFixed(2) + '%';
-    if (els.progressFill.style.width !== w) els.progressFill.style.width = w;
-    const playing = !!state.slideshow.active;
-    if (els.progressFill.classList.contains('playing') !== playing) els.progressFill.classList.toggle('playing', playing);
+    setStyleWidth(els.progressFill, (frac * 100).toFixed(2) + '%');
+    setPlaying(els.progressFill, !!state.slideshow.active);
     setText(els.progressText, total && state.index >= 0 ? (state.index + 1) + ' / ' + total : '0 / 0');
-    const now = String(total && state.index >= 0 ? state.index + 1 : 0);
-    if (els.progressWrap.getAttribute('aria-valuenow') !== now) els.progressWrap.setAttribute('aria-valuenow', now);
+    setAria(els.progressWrap, 'aria-valuenow', String(total && state.index >= 0 ? state.index + 1 : 0));
   }
   let seeking = false;
   function seekFromEvent(e) {
@@ -3600,8 +3431,7 @@
       if (!d || !v.ready) return;
       const rect = els.progressTrack.getBoundingClientRect();
       if (!rect.width) return;
-      const frac = core.clamp((e.clientX - rect.left) / rect.width, 0, 1);
-      videoSeek(frac * d);
+      videoSeek(core.clamp((e.clientX - rect.left) / rect.width, 0, 1) * d);
       return;
     }
     const total = state.items.length;
@@ -3630,25 +3460,13 @@
     setText(els.stZoom, zoomLabelText());
     layoutTopInfo();
   }
-  function setTitle(el, title) {
-    if (el && el.title !== title) el.title = title;
-  }
   const TB_INFO_IDS = ['st-name', 'st-dims', 'st-index', 'st-zoom', 'st-video'];
   const TB_INFO_HIDE_ORDER = ['st-name', 'st-index', 'st-zoom', 'st-dims', 'st-video'];
   function layoutTopInfo() {
     const info = document.getElementById('tb-info');
     if (!info || !els.stName) return;
-    const map = {
-      'st-name': els.stName,
-      'st-dims': els.stDims,
-      'st-index': els.stIndex,
-      'st-zoom': els.stZoom,
-      'st-video': els.stVideo,
-    };
-    TB_INFO_IDS.forEach((id) => {
-      const el = map[id];
-      if (el) el.hidden = !String(el.textContent || '').trim();
-    });
+    const map = { 'st-name': els.stName, 'st-dims': els.stDims, 'st-index': els.stIndex, 'st-zoom': els.stZoom, 'st-video': els.stVideo };
+    TB_INFO_IDS.forEach((id) => { const el = map[id]; if (el) el.hidden = !String(el.textContent || '').trim(); });
     for (let k = 0; k < TB_INFO_HIDE_ORDER.length; k++) {
       if (info.scrollWidth <= info.clientWidth + 1) break;
       const el = map[TB_INFO_HIDE_ORDER[k]];
@@ -3659,6 +3477,8 @@
     renderStatusText();
     layoutTopInfo();
   }
+  function kHzText(v) { return (v % 1000 ? (v / 1000).toFixed(1) : String(v / 1000)) + 'kHz'; }
+  function channelsText(c) { return c === 1 ? '单声道' : (c === 2 ? '立体声' : c + '声道'); }
   function renderStatusText() {
     const item = currentItem();
     if (!item) {
@@ -3679,11 +3499,10 @@
       setText(els.stDims, m.cover ? '封面' : '');
       setText(els.stIndex, (state.index + 1) + '/' + state.items.length);
       setText(els.stZoom, '');
-      const fmtA = (m.format || core.extOf(item.name).toUpperCase());
-      const parts = [fmtA];
+      const parts = [m.format || core.extOf(item.name).toUpperCase()];
       if (m.bitrateKbps) parts.push(m.bitrateKbps + 'kbps');
-      if (m.sampleRate) parts.push((m.sampleRate % 1000 ? (m.sampleRate / 1000).toFixed(1) : String(m.sampleRate / 1000)) + 'kHz');
-      if (m.channels) parts.push(m.channels === 1 ? '单声道' : (m.channels === 2 ? '立体声' : m.channels + '声道'));
+      if (m.sampleRate) parts.push(kHzText(m.sampleRate));
+      if (m.channels) parts.push(channelsText(m.channels));
       parts.push(core.formatTime(v.duration));
       if (v.mode) parts.push(v.mode === 'audio' ? '转码' : (v.mode === 'direct' ? '直连' : v.mode));
       setText(els.stVideo, parts.join(' · '));
@@ -3692,19 +3511,15 @@
     }
     if (state.video.active) {
       const v = state.video;
-      const dims = (v.width && v.height) ? v.width + '×' + v.height : (v.ready ? '—' : '读取中…');
-      setText(els.stDims, dims);
+      setText(els.stDims, (v.width && v.height) ? v.width + '×' + v.height : (v.ready ? '—' : '读取中…'));
       setText(els.stIndex, (state.index + 1) + '/' + state.items.length);
       setText(els.stZoom, '');
-      const ext = core.extOf(item.name).toUpperCase();
-      const fmt = (v.probe && v.probe.format) ? String(v.probe.format).toUpperCase() : ext;
+      const fmt = (v.probe && v.probe.format) ? String(v.probe.format).toUpperCase() : core.extOf(item.name).toUpperCase();
       const vc = v.probe && v.probe.videoCodec ? String(v.probe.videoCodec).toUpperCase() : '';
       const ac = v.probe && v.probe.audioCodec ? String(v.probe.audioCodec).toUpperCase() : '';
       const codecs = vc ? vc + (ac ? '/' + ac : '') : ac;
       let modeTxt = v.engine === 'mpv' ? '' : (v.mode === 'transcode' ? '转码' : (v.mode === 'remux' ? '转封装' : (v.mode === 'direct' ? '直连' : '')));
-      const pctNow = Math.round((v.streaming ? (v.streamProgress || 0) : (v.convertProgress || 0)) * 100);
-      if (v.streaming) modeTxt = ((v.mode === 'remux' || v.convertMode === 'remux') ? '转封装中 ' : '转码中 ') + pctNow + '%';
-      else if (v.converting) modeTxt = (v.convertMode === 'remux' ? '转封装中 ' : '转码中 ') + pctNow + '%';
+      if (v.converting) modeTxt = (v.convertMode === 'remux' ? '转封装中 ' : '转码中 ') + Math.round((v.convertProgress || 0) * 100) + '%';
       const hwOn = !!(v.hwdec && v.hwdec !== 'software' && v.hwdec !== 'pending' && v.hwdec !== 'auto');
       const parts = [];
       if (fmt) parts.push(fmt);
@@ -3741,18 +3556,9 @@
   function updateChrome() {
     const has = state.items.length > 0 && state.index >= 0;
     const ready = state.imageState === 'ready';
-    els.btnPrev.disabled = !has;
-    els.btnNext.disabled = !has;
-    els.btnSlideshow.disabled = !has;
-    els.btnDelete.disabled = !has;
-    els.btnRename.disabled = !has;
-    els.btnZoomIn.disabled = !ready;
-    els.btnZoomOut.disabled = !ready;
-    els.btnFit.disabled = !ready;
-    els.btnActual.disabled = !ready;
-    els.btnRotateLeft.disabled = !ready;
-    els.btnRotateRight.disabled = !ready;
+    for (const el of [els.btnPrev, els.btnNext, els.btnSlideshow, els.btnDelete, els.btnRename]) el.disabled = !has;
     els.btnGrid.disabled = !state.items.length;
+    for (const el of [els.btnZoomIn, els.btnZoomOut, els.btnFit, els.btnActual, els.btnRotateLeft, els.btnRotateRight]) el.disabled = !ready;
     updatePlaylistHighlight(true);
     updateAlbumHighlight(true);
     updateGridHighlight(false);
@@ -3768,10 +3574,7 @@
     els.image.style.display = '';
     hidePreview(true);
     releaseDisplayUrl();
-    state.imageState = 'empty';
-    state.contentState = 'idle';
-    state.naturalW = 0;
-    state.naturalH = 0;
+    Object.assign(state, { imageState: 'empty', contentState: 'idle', naturalW: 0, naturalH: 0 });
     els.errorState.hidden = true;
     els.emptyState.hidden = false;
     els.emptyTitle.textContent = title || '打开图片或文件夹开始浏览';
@@ -3782,24 +3585,16 @@
     return new Promise((resolve) => {
       const root = els.modalRoot;
       root.innerHTML = '';
-      const backdrop = document.createElement('div');
-      backdrop.className = 'modal-backdrop';
-      const card = document.createElement('div');
-      card.className = 'modal-card';
+      const backdrop = mk('div', 'modal-backdrop');
+      const card = mk('div', 'modal-card');
       card.setAttribute('role', 'dialog');
       card.setAttribute('aria-modal', 'true');
-      const maxW = Math.max(240, (window.innerWidth || 1200) - 20);
-      card.style.width = Math.min(opts.width || 430, maxW) + 'px';
-      const head = document.createElement('div');
-      head.className = 'modal-head';
-      const h3 = document.createElement('h3');
-      h3.textContent = opts.title || '';
-      head.appendChild(h3);
-      const body = document.createElement('div');
-      body.className = 'modal-body';
+      card.style.width = Math.min(opts.width || 430, Math.max(240, (window.innerWidth || 1200) - 20)) + 'px';
+      const head = mk('div', 'modal-head');
+      head.appendChild(mk('h3', null, opts.title || ''));
+      const body = mk('div', 'modal-body');
       if (opts.content instanceof Node) body.appendChild(opts.content);
-      const foot = document.createElement('div');
-      foot.className = 'modal-foot';
+      const foot = mk('div', 'modal-foot');
       let done = false;
       let primaryBtn = null;
       const close = (val) => {
@@ -3811,24 +3606,19 @@
         resolve(val);
       };
       (opts.buttons || []).forEach((b) => {
-        const btn = document.createElement('button');
+        const btn = mk('button', 'btn' + (b.kind ? ' btn-' + b.kind : ''), b.label);
         btn.type = 'button';
-        btn.className = 'btn' + (b.kind ? ' btn-' + b.kind : '');
         if (b.id) btn.id = b.id;
-        btn.textContent = b.label;
         if (b.kind === 'primary' || b.kind === 'danger') primaryBtn = btn;
         btn.addEventListener('click', () => {
-          if (b.onClick) {
-            let r;
-            try { r = b.onClick(); } catch (e) { r = undefined; }
-            if (r && typeof r.then === 'function') {
-              btn.disabled = true;
-              r.then((v) => { btn.disabled = false; if (v !== undefined) close(v); }, () => { btn.disabled = false; });
-            } else if (r !== undefined) {
-              close(r);
-            }
-          } else {
-            close(b.value);
+          if (!b.onClick) { close(b.value); return; }
+          let r;
+          try { r = b.onClick(); } catch (e) { r = undefined; }
+          if (r && typeof r.then === 'function') {
+            btn.disabled = true;
+            r.then((v) => { btn.disabled = false; if (v !== undefined) close(v); }, () => { btn.disabled = false; });
+          } else if (r !== undefined) {
+            close(r);
           }
         });
         foot.appendChild(btn);
@@ -3851,27 +3641,16 @@
       };
       document.addEventListener('keydown', onRootKey, true);
       if (opts.onMount) opts.onMount({ card: card, body: body, foot: foot, close: close, primaryBtn: primaryBtn });
-      const autoFocus = opts.autoFocus || 'input, .btn-primary, .btn-danger, button';
-      const focusTarget = card.querySelector(autoFocus);
+      const focusTarget = card.querySelector(opts.autoFocus || 'input, .btn-primary, .btn-danger, button');
       if (focusTarget) setTimeout(() => { try { focusTarget.focus(); } catch (e) { /* ignore */ } }, 0);
     });
   }
   function openConfirm(opts) {
-    const content = document.createElement('div');
-    const p = document.createElement('p');
-    p.className = 'modal-message';
-    p.textContent = opts.message;
-    content.appendChild(p);
-    if (opts.sub) {
-      const s = document.createElement('p');
-      s.className = 'modal-sub';
-      s.textContent = opts.sub;
-      content.appendChild(s);
-    }
+    const content = mk('div');
+    content.appendChild(mk('p', 'modal-message', opts.message));
+    if (opts.sub) content.appendChild(mk('p', 'modal-sub', opts.sub));
     return openModal({
-      title: opts.title,
-      content: content,
-      autoFocus: '.btn-primary, .btn-danger',
+      title: opts.title, content: content, autoFocus: '.btn-primary, .btn-danger',
       buttons: [
         { label: opts.cancelText || '取消', value: false, id: 'modal-cancel' },
         { label: opts.confirmText || '确定', value: true, kind: opts.danger ? 'danger' : 'primary', id: 'modal-ok' },
@@ -3882,20 +3661,13 @@
     const item = currentItem();
     if (!item) return;
     const ok = await openConfirm({
-      title: '删除图片',
-      message: '确定要将「' + item.name + '」移到回收站吗？',
-      sub: '文件将从当前文件夹移除，可从 Windows 回收站还原。',
-      confirmText: '移到回收站',
-      cancelText: '取消',
-      danger: true,
+      title: '删除图片', message: '确定要将「' + item.name + '」移到回收站吗？',
+      sub: '文件将从当前文件夹移除，可从 Windows 回收站还原。', confirmText: '移到回收站', cancelText: '取消', danger: true,
     });
     if (!ok) return;
     const res = await api.trashImage(item.path);
     if (!res || !res.ok) {
-      if (res && res.code === 'ENOENT') {
-        handleDeleted(item.path, item.name, '文件已不存在，已从列表移除');
-        return;
-      }
+      if (res && res.code === 'ENOENT') { handleDeleted(item.path, item.name, '文件已不存在，已从列表移除'); return; }
       showToast((res && res.error) || '删除失败');
       return;
     }
@@ -3927,9 +3699,7 @@
     if (state.album.some((it) => core.albumKey(it.path) === delAlbumKey)) {
       state.album = core.albumRemove(state.album, deletedPath);
       if (state.albumSelectedKey === delAlbumKey) state.albumSelectedKey = '';
-      refreshAlbumView();
-      renderAlbumWindow();
-      updateAlbumHighlight(false);
+      refreshAlbumUi();
     }
     const i = state.items.findIndex((it) => samePath(it.path, deletedPath));
     if (i < 0) return;
@@ -3973,9 +3743,7 @@
     if (state.album.some((it) => core.albumKey(it.path) === oldAlbumKey)) {
       state.album = core.albumUpdatePath(state.album, oldPath, newItem);
       if (state.albumSelectedKey === oldAlbumKey) state.albumSelectedKey = core.albumKey(newItem.path);
-      refreshAlbumView();
-      renderAlbumWindow();
-      updateAlbumHighlight(false);
+      refreshAlbumUi();
     }
     state.items[i] = newItem;
     state.items = core.sortByMode(state.items, state.sortMode);
@@ -3997,19 +3765,11 @@
     const item = currentItem();
     if (!item) return;
     const oldName = item.name;
-    const content = document.createElement('div');
-    const input = document.createElement('input');
-    input.className = 'modal-input';
-    input.id = 'rename-input';
-    input.type = 'text';
-    input.value = oldName;
-    input.spellcheck = false;
-    input.autocomplete = 'off';
-    const hint = document.createElement('div');
-    hint.className = 'modal-hint';
-    hint.textContent = '输入新文件名（需保留扩展名，如 .png / .jpg / .mp4）';
-    const err = document.createElement('div');
-    err.className = 'modal-error';
+    const content = mk('div');
+    const input = mk('input', 'modal-input');
+    Object.assign(input, { id: 'rename-input', type: 'text', value: oldName, spellcheck: false, autocomplete: 'off' });
+    const hint = mk('div', 'modal-hint', '输入新文件名（需保留扩展名，如 .png / .jpg / .mp4）');
+    const err = mk('div', 'modal-error');
     err.id = 'rename-error';
     content.append(input, hint, err);
     openModal({
@@ -4018,24 +3778,15 @@
       buttons: [
         { label: '取消', value: undefined, id: 'rename-cancel' },
         {
-          label: '确定',
-          kind: 'primary',
-          id: 'rename-ok',
+          label: '确定', kind: 'primary', id: 'rename-ok',
           onClick: async () => {
             const nextName = input.value.trim();
             if (nextName === oldName) return undefined;
             const v = core.validateRename(oldName, nextName);
             if (!v.ok) { err.textContent = v.error; return undefined; }
             const res = await api.renameImage(item.path, nextName);
-            if (!res || !res.ok) {
-              err.textContent = (res && res.error) || '重命名失败';
-              return undefined;
-            }
-            const applied = applyRenameResult(item.path, res.item);
-            if (!applied) {
-              err.textContent = '重命名成功，但刷新列表失败';
-              return undefined;
-            }
+            if (!res || !res.ok) { err.textContent = (res && res.error) || '重命名失败'; return undefined; }
+            if (!applyRenameResult(item.path, res.item)) { err.textContent = '重命名成功，但刷新列表失败'; return undefined; }
             showToast('已重命名为：' + res.item.name);
             return true;
           },
@@ -4077,108 +3828,64 @@
       showToast(state.alwaysOnTop ? '窗口置顶：开' : '窗口置顶：关');
     } catch (e) { /* ignore */ }
   }
+  const SHORTCUT_ROWS = [
+    ['浏览', [
+      ['← / →', '上一张 / 下一张（视频中为快退 / 快进 5 秒）'], ['↑ / ↓、PgUp / PgDn', '上一张 / 下一张（视频同样可用）'],
+      ['Home / End', '第一张 / 最后一张（视频中为开头 / 结尾）'], ['空格', '幻灯片 / 视频 播放 / 暂停'],
+      ['Shift + ← / →（视频）', '快退 / 快进 30 秒'], ['M（视频）', '静音开关'], ['[ / ]（视频）', '减速 / 加速（0.5x–2x）'],
+      ['V（视频）', '字幕开关 / 选择字幕'], ['滚轮（视频/音频）', '调节音量（每次 ±2%）'],
+      ['滚轮', '缩放图片（可在「视图」菜单切换为滚轮翻页）'], ['Shift + 滚轮', '翻页（滚轮模式为翻页时则为缩放）'],
+      ['点击进度条 / 拖动', '跳转到对应图片'],
+    ]],
+    ['音频播放', [
+      ['空格 / 点击封面', '播放 / 暂停'], ['← / →', '快退 / 快进 5 秒；Shift 为 30 秒'],
+      ['↑ / ↓、PgUp / PgDn', '上一首 / 下一首（与图片、视频混排切换）'], ['M / [ / ]', '静音 / 减速 / 加速'],
+      ['滚轮', '调节音量（每次 ±2%）'],
+    ]],
+    ['缩放与旋转', [
+      ['滚轮 / + / -', '以光标为中心放大 / 缩小'], ['0', '适应窗口'], ['1', '实际大小 100%'],
+      ['放大后按住左键拖动', '平移图片'], ['R / Shift+R', '向右 / 向左旋转 90°'], ['F11 或 双击画面', '进入 / 退出全屏'],
+    ]],
+    ['视图与文件', [
+      ['G', '切换缩略图网格 / 单图视图'], ['Enter（网格中）', '打开选中的缩略图'], ['Esc', '退出网格 / 退出全屏 / 关闭菜单'],
+      ['Ctrl+B', '显示 / 隐藏播放列表'], ['Ctrl+F', '搜索播放列表（目录 / 图片 / 视频）'], ['Ctrl+T', '窗口置顶'],
+      ['Ctrl+O / Ctrl+Shift+O', '打开图片 / 打开文件夹'], ['F2', '重命名当前图片'], ['Delete', '将当前图片移到回收站'],
+      ['Ctrl+E', '在资源管理器中显示'], ['F1', '显示本快捷键说明'],
+    ]],
+  ];
   function showShortcuts() {
-    const rows = [
-      ['浏览', [
-        ['← / →', '上一张 / 下一张（视频中为快退 / 快进 5 秒）'],
-        ['↑ / ↓、PgUp / PgDn', '上一张 / 下一张（视频同样可用）'],
-        ['Home / End', '第一张 / 最后一张（视频中为开头 / 结尾）'],
-        ['空格', '幻灯片 / 视频 播放 / 暂停'],
-        ['Shift + ← / →（视频）', '快退 / 快进 30 秒'],
-        ['M（视频）', '静音开关'],
-        ['[ / ]（视频）', '减速 / 加速（0.5x–2x）'],
-        ['V（视频）', '字幕开关 / 选择字幕'],
-        ['滚轮（视频/音频）', '调节音量（每次 ±2%）'],
-        ['滚轮', '缩放图片（可在「视图」菜单切换为滚轮翻页）'],
-        ['Shift + 滚轮', '翻页（滚轮模式为翻页时则为缩放）'],
-        ['点击进度条 / 拖动', '跳转到对应图片'],
-      ]],
-      ['音频播放', [
-        ['空格 / 点击封面', '播放 / 暂停'],
-        ['← / →', '快退 / 快进 5 秒；Shift 为 30 秒'],
-        ['↑ / ↓、PgUp / PgDn', '上一首 / 下一首（与图片、视频混排切换）'],
-        ['M / [ / ]', '静音 / 减速 / 加速'],
-        ['滚轮', '调节音量（每次 ±2%）'],
-      ]],
-      ['缩放与旋转', [
-        ['滚轮 / + / -', '以光标为中心放大 / 缩小'],
-        ['0', '适应窗口'],
-        ['1', '实际大小 100%'],
-        ['放大后按住左键拖动', '平移图片'],
-        ['R / Shift+R', '向右 / 向左旋转 90°'],
-        ['F11 或 双击画面', '进入 / 退出全屏'],
-      ]],
-      ['视图与文件', [
-        ['G', '切换缩略图网格 / 单图视图'],
-        ['Enter（网格中）', '打开选中的缩略图'],
-        ['Esc', '退出网格 / 退出全屏 / 关闭菜单'],
-        ['Ctrl+B', '显示 / 隐藏播放列表'],
-        ['Ctrl+F', '搜索播放列表（目录 / 图片 / 视频）'],
-        ['Ctrl+T', '窗口置顶'],
-        ['Ctrl+O / Ctrl+Shift+O', '打开图片 / 打开文件夹'],
-        ['F2', '重命名当前图片'],
-        ['Delete', '将当前图片移到回收站'],
-        ['Ctrl+E', '在资源管理器中显示'],
-        ['F1', '显示本快捷键说明'],
-      ]],
-    ];
-    const table = document.createElement('table');
-    table.className = 'kbd-table';
-    rows.forEach(([section, items]) => {
-      const trS = document.createElement('tr');
-      const tdS = document.createElement('td');
+    const table = mk('table', 'kbd-table');
+    SHORTCUT_ROWS.forEach(([section, items]) => {
+      const trS = mk('tr');
+      const tdS = mk('td', 'kbd-section', section);
       tdS.colSpan = 2;
-      tdS.className = 'kbd-section';
-      tdS.textContent = section;
       trS.appendChild(tdS);
       table.appendChild(trS);
       items.forEach(([keys, desc]) => {
-        const tr = document.createElement('tr');
-        const td1 = document.createElement('td');
+        const tr = mk('tr');
+        const td1 = mk('td');
         keys.split(' / ').forEach((k, idx) => {
           if (idx > 0) td1.append(document.createTextNode(' / '));
-          const span = document.createElement('span');
-          span.className = 'kbd';
-          span.textContent = k;
-          td1.appendChild(span);
+          td1.appendChild(mk('span', 'kbd', k));
         });
-        const td2 = document.createElement('td');
-        td2.textContent = desc;
-        tr.append(td1, td2);
+        tr.append(td1, mk('td', null, desc));
         table.appendChild(tr);
       });
     });
-    openModal({
-      title: '快捷键说明',
-      width: 600,
-      content: table,
-      buttons: [{ label: '关闭', kind: 'primary', value: true }],
-    });
+    openModal({ title: '快捷键说明', width: 600, content: table, buttons: [{ label: '关闭', kind: 'primary', value: true }] });
   }
   function showAbout() {
     const info = appInfo || {};
-    const dl = document.createElement('dl');
-    dl.className = 'about-grid';
-    const rows = [
+    const dl = mk('dl', 'about-grid');
+    [
       ['名称', 'PV LOOK（PotPlayer 风格图片 / 视频 / 音频查看器）'],
       ['版本', info.version || '1.0.0'],
       ['运行环境', 'Tauri 2 · WebView2 ' + (info.chrome || '-')],
       ['平台', info.platform || '-'],
       ['支持格式', '图片：' + core.IMAGE_EXTENSIONS.join(' / ')],
       ['视频 / 音频', '视频：' + core.VIDEO_EXTENSIONS.join(' / ') + '\n音频：' + core.AUDIO_EXTENSIONS.join(' / ')],
-    ];
-    rows.forEach(([k, v]) => {
-      const dt = document.createElement('dt');
-      dt.textContent = k;
-      const dd = document.createElement('dd');
-      dd.textContent = v;
-      dl.append(dt, dd);
-    });
-    openModal({
-      title: '关于 PV LOOK',
-      content: dl,
-      buttons: [{ label: '关闭', kind: 'primary', value: true }],
-    });
+    ].forEach(([k, v]) => { dl.append(mk('dt', null, k), mk('dd', null, v)); });
+    openModal({ title: '关于 PV LOOK', content: dl, buttons: [{ label: '关闭', kind: 'primary', value: true }] });
   }
   function currentVersion() { return (appInfo && appInfo.version) || '0.0.0'; }
   function proxyPref() {
@@ -4205,10 +3912,9 @@
     if (!u.latest) return;
     let el = document.getElementById('update-toast');
     if (!el) {
-      el = document.createElement('button');
+      el = mk('button', 'update-toast');
       el.id = 'update-toast';
       el.type = 'button';
-      el.className = 'update-toast';
       el.addEventListener('click', () => { hideUpdateToast(); openUpdateModal('offer'); });
       document.body.appendChild(el);
     }
@@ -4233,87 +3939,61 @@
       if (o.manual) { updateBadge(false); openUpdateErrorDialog(u.error); }
       return r;
     }
-    u.current = r.current || currentVersion();
-    u.latest = r.latest || '';
-    u.release = r.release || null;
-    u.asset = r.asset || null;
-    u.route = r.route || '';
-    u.error = null;
-    u.status = r.status;
+    Object.assign(u, { current: r.current || currentVersion(), latest: r.latest || '', release: r.release || null, asset: r.asset || null, route: r.route || '', error: null, status: r.status });
     if (r.status === 'update') {
       updateBadge(true);
-      if (o.manual) openUpdateModal('offer'); else showUpdateToast();
+      if (o.manual) openUpdateModal('offer');
+      else showUpdateToast();
     } else {
-      updateBadge(false); hideUpdateToast();
+      updateBadge(false);
+      hideUpdateToast();
       if (o.manual) openUpdateLatestDialog();
     }
     return r;
   }
   function openUpdateLatestDialog() {
     const u = state.update;
-    const content = document.createElement('div');
-    content.className = 'update-body';
-    const p = document.createElement('p');
-    p.className = 'modal-message';
-    p.id = 'upd-latest-text';
-    p.textContent = '当前已是最新版本（v' + (u.current || currentVersion()) + '）。';
-    const sub = document.createElement('p');
-    sub.className = 'modal-sub';
-    sub.textContent = '最新正式版：v' + (u.latest || u.current) + (u.status === 'ahead' ? '（当前为较新的开发版本）' : '') + ' · 检查时间 ' + formatDateTime(new Date(u.checkedAt).toISOString());
-    content.append(p, sub);
+    const content = mk('div', 'update-body');
+    content.appendChild(mk('p', 'modal-message', '当前已是最新版本（v' + (u.current || currentVersion()) + '）。')).id = 'upd-latest-text';
+    const subText = '最新正式版：v' + (u.latest || u.current) + (u.status === 'ahead' ? '（当前为较新的开发版本）' : '') + ' · 检查时间 ' + formatDateTime(new Date(u.checkedAt).toISOString());
+    content.appendChild(mk('p', 'modal-sub', subText));
     u.modalPhase = 'latest';
     openModal({ title: '检查更新', width: 460, content: content, buttons: [{ label: '关闭', kind: 'primary', value: true, id: 'upd-close' }] });
   }
   function openUpdateErrorDialog(msg) {
-    const content = document.createElement('div');
-    content.className = 'update-body';
-    const p = document.createElement('p');
-    p.className = 'modal-message';
-    p.textContent = '检查更新失败';
-    const e = document.createElement('pre');
-    e.className = 'update-error';
+    const content = mk('div', 'update-body');
+    content.appendChild(mk('p', 'modal-message', '检查更新失败'));
+    const e = mk('pre', 'update-error', msg || '未知错误');
     e.id = 'upd-error-text';
-    e.textContent = msg || '未知错误';
-    content.append(p, e);
+    content.appendChild(e);
     state.update.modalPhase = 'error';
     openModal({
-      title: '检查更新',
-      width: 540,
-      content: content,
+      title: '检查更新', width: 540, content: content,
       buttons: [
         { label: '关闭', value: true, id: 'upd-close' },
         { label: '重试', kind: 'primary', id: 'upd-retry', onClick: () => { setTimeout(() => checkForUpdates({ manual: true }), 40); return true; } },
       ],
     });
   }
+  function openRelease() {
+    const u = state.update;
+    const url = (u.release && u.release.htmlUrl) || 'https://github.com/Mazzzor/PV-LOOK/releases/latest';
+    try { api.openExternal(url); } catch (e) { /* ignore */ }
+  }
   function updateButtonsForPhase(phase) {
     const u = state.update;
     const asset = u.asset;
-    const openRelease = () => {
-      const url = (u.release && u.release.htmlUrl) || ('https://github.com/Mazzzor/PV-LOOK/releases/latest');
-      try { api.openExternal(url); } catch (e) { /* ignore */ }
-      return undefined;
-    };
     if (phase === 'offer') {
       return [
         { label: '稍后', id: 'upd-later', value: undefined },
-        { label: '前往 Release 页', id: 'upd-release', onClick: () => { if (asset && asset.url) { openRelease(); return undefined; } return undefined; } },
+        { label: '前往 Release 页', id: 'upd-release', onClick: () => { if (asset && asset.url) openRelease(); return undefined; } },
         {
-          label: asset && asset.url ? '下载更新' : '前往下载',
-          kind: 'primary',
-          id: 'upd-download',
-          onClick: () => {
-            if (asset && asset.url) { startUpdateDownload(); return undefined; }
-            const url = (u.release && u.release.htmlUrl) || 'https://github.com/Mazzzor/PV-LOOK/releases/latest';
-            try { api.openExternal(url); } catch (e) { /* ignore */ }
-            return true;
-          },
+          label: asset && asset.url ? '下载更新' : '前往下载', kind: 'primary', id: 'upd-download',
+          onClick: () => { if (asset && asset.url) { startUpdateDownload(); return undefined; } openRelease(); return true; },
         },
       ];
     }
-    if (phase === 'downloading') {
-      return [{ label: '取消下载', id: 'upd-cancel', onClick: () => { cancelUpdateDownload(); return undefined; } }];
-    }
+    if (phase === 'downloading') return [{ label: '取消下载', id: 'upd-cancel', onClick: () => { cancelUpdateDownload(); return undefined; } }];
     if (phase === 'downloaded') {
       return [
         { label: '稍后', id: 'upd-later', value: undefined },
@@ -4336,59 +4016,37 @@
     }
     return [{ label: '关闭', id: 'upd-close', value: undefined }];
   }
-  function openRelease() {
-    const u = state.update;
-    const url = (u.release && u.release.htmlUrl) || 'https://github.com/Mazzzor/PV-LOOK/releases/latest';
-    try { api.openExternal(url); } catch (e) { /* ignore */ }
-  }
   function openUpdateModal(phase) {
     const u = state.update;
     if (u.closeModal) { try { u.closeModal(undefined); } catch (e) { /* ignore */ } u.closeModal = null; }
     const rel = u.release || {};
     const asset = u.asset;
-    const content = document.createElement('div');
-    content.className = 'update-body';
-    const head = document.createElement('div');
-    const h = document.createElement('div');
-    h.className = 'update-ver';
+    const content = mk('div', 'update-body');
+    const head = mk('div');
+    const h = mk('div', 'update-ver', '发现新版本 v' + (u.latest || rel.version || ''));
     h.id = 'upd-version';
-    h.textContent = '发现新版本 v' + (u.latest || rel.version || '');
-    const cur = document.createElement('div');
-    cur.className = 'update-cur';
-    cur.textContent = '当前版本 v' + (u.current || currentVersion()) + (rel.publishedAt ? ' · 发布于 ' + formatDateTime(rel.publishedAt) : '');
+    const cur = mk('div', 'update-cur', '当前版本 v' + (u.current || currentVersion()) + (rel.publishedAt ? ' · 发布于 ' + formatDateTime(rel.publishedAt) : ''));
     head.append(h, cur);
-    const meta = document.createElement('div');
-    meta.className = 'update-meta';
+    const meta = mk('div', 'update-meta');
     meta.id = 'upd-meta';
     meta.textContent = asset
       ? ('更新包：' + asset.name + '（' + core.formatBytes(asset.size || 0) + '）' + (asset.digest ? ' · SHA256 校验' : ' · 仅校验大小'))
       : '该版本未提供 exe 附件，请前往 Release 页面下载';
-    const notesTitle = document.createElement('div');
-    notesTitle.className = 'update-notes-title';
-    notesTitle.textContent = '更新说明';
-    const notes = document.createElement('pre');
-    notes.className = 'update-notes';
+    const notes = mk('pre', 'update-notes', rel.body || '（无更新说明）');
     notes.id = 'upd-notes';
-    notes.textContent = rel.body || '（无更新说明）';
-    content.append(head, meta, notesTitle, notes);
-    const progWrap = document.createElement('div');
-    progWrap.className = 'update-progress';
+    content.append(head, meta, mk('div', 'update-notes-title', '更新说明'), notes);
+    const progWrap = mk('div', 'update-progress');
     progWrap.id = 'upd-progress';
     progWrap.hidden = phase !== 'downloading';
-    const bar = document.createElement('div');
-    bar.className = 'update-bar';
-    const fill = document.createElement('div');
+    const bar = mk('div', 'update-bar');
+    const fill = mk('div', 'update-fill');
     fill.id = 'upd-fill';
-    fill.className = 'update-fill';
     bar.appendChild(fill);
-    const ptext = document.createElement('div');
+    const ptext = mk('div', 'update-progress-text', '准备下载…');
     ptext.id = 'upd-progress-text';
-    ptext.className = 'update-progress-text';
-    ptext.textContent = '准备下载…';
     progWrap.append(bar, ptext);
     content.appendChild(progWrap);
-    const msg = document.createElement('div');
-    msg.className = 'update-msg';
+    const msg = mk('div', 'update-msg');
     msg.id = 'upd-msg';
     msg.hidden = true;
     if (phase === 'downloaded') {
@@ -4410,25 +4068,19 @@
     content.appendChild(msg);
     u.modalPhase = phase;
     openModal({
-      title: '发现新版本 v' + (u.latest || ''),
-      width: 560,
-      content: content,
-      buttons: updateButtonsForPhase(phase),
+      title: '发现新版本 v' + (u.latest || ''), width: 560, content: content, buttons: updateButtonsForPhase(phase),
       onMount: (m) => { u.closeModal = m.close; if (phase === 'downloading') updateDownloadProgressDom(); },
     });
   }
   function updateDownloadProgressDom() {
-    const u = state.update;
-    const d = u.download;
+    const d = state.update.download;
     const fill = document.getElementById('upd-fill');
     const text = document.getElementById('upd-progress-text');
     if (!fill || !text) return;
     const total = d.total || 0;
     const frac = total > 0 ? core.clamp((d.bytes || 0) / total, 0, 1) : 0;
     fill.style.width = (frac * 100).toFixed(1) + '%';
-    if (d.state === 'running') {
-      text.textContent = '已下载 ' + core.formatBytes(d.bytes || 0) + ' / ' + core.formatBytes(total) + '（' + Math.round(frac * 100) + '%）';
-    }
+    if (d.state === 'running') text.textContent = '已下载 ' + core.formatBytes(d.bytes || 0) + ' / ' + core.formatBytes(total) + '（' + Math.round(frac * 100) + '%）';
   }
   async function startUpdateDownload() {
     const u = state.update;
@@ -4457,22 +4109,19 @@
       let st = null;
       try { st = await api.updateDownloadStatus(jobId); } catch (e) { st = null; }
       if (!st || !st.ok || u.download.jobId !== jobId) return;
-      u.download.bytes = st.bytes || 0;
-      u.download.total = st.total || u.download.total;
-      u.download.state = st.state;
-      u.download.error = st.error || '';
-      u.download.file = st.file || '';
-      u.download.route = st.route || '';
-      u.download.sha256 = st.sha256 || '';
+      Object.assign(u.download, { bytes: st.bytes || 0, total: st.total || u.download.total, state: st.state, error: st.error || '', file: st.file || '', route: st.route || '', sha256: st.sha256 || '' });
       updateDownloadProgressDom();
       if (st.state === 'done') {
-        clearInterval(u.pollTimer); u.pollTimer = 0;
+        clearInterval(u.pollTimer);
+        u.pollTimer = 0;
         openUpdateModal('downloaded');
       } else if (st.state === 'error') {
-        clearInterval(u.pollTimer); u.pollTimer = 0;
+        clearInterval(u.pollTimer);
+        u.pollTimer = 0;
         openUpdateModal('dl-error');
       } else if (st.state === 'cancelled') {
-        clearInterval(u.pollTimer); u.pollTimer = 0;
+        clearInterval(u.pollTimer);
+        u.pollTimer = 0;
       }
     };
     u.pollTimer = setInterval(tick, 150);
@@ -4481,7 +4130,8 @@
   async function cancelUpdateDownload() {
     const u = state.update;
     const id = u.download.jobId;
-    clearInterval(u.pollTimer); u.pollTimer = 0;
+    clearInterval(u.pollTimer);
+    u.pollTimer = 0;
     if (id) { try { await api.updateCancelDownload(id); } catch (e) { /* ignore */ } }
     u.download = { jobId: 0, state: 'cancelled', bytes: u.download.bytes || 0, total: u.download.total || 0, error: '', file: '', route: '' };
     if (u.modalPhase === 'downloading') openUpdateModal('offer');
@@ -4491,7 +4141,12 @@
     if (u.applying) return;
     u.applying = true;
     u.applyError = '';
-    if (!u.download.file) { u.applying = false; u.applyError = '下载文件不存在，请重新下载'; openUpdateModal('apply-error'); return; }
+    if (!u.download.file) {
+      u.applying = false;
+      u.applyError = '下载文件不存在，请重新下载';
+      openUpdateModal('apply-error');
+      return;
+    }
     let r = null;
     try { r = await api.updateApply(u.download.file, null); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
     if (!r || !r.ok) {
@@ -4508,46 +4163,34 @@
   function openUpdateProxyDialog() {
     const cur = proxyPref();
     const isPreset = cur === 'auto' || cur === 'direct';
-    const content = document.createElement('div');
-    content.className = 'update-body';
-    const form = document.createElement('div');
-    form.className = 'proxy-form';
-    const sel = document.createElement('select');
+    const content = mk('div', 'update-body');
+    const form = mk('div', 'proxy-form');
+    const sel = mk('select', 'modal-input');
     sel.id = 'upd-proxy-mode';
-    sel.className = 'modal-input';
     [['auto', '自动（环境变量/系统代理 → 直连 → 本地常见代理）'], ['direct', '直连（不使用代理）'], ['custom', '自定义代理地址']].forEach(([v, l]) => {
-      const o = document.createElement('option');
+      const o = mk('option', null, l);
       o.value = v;
-      o.textContent = l;
       sel.appendChild(o);
     });
     sel.value = isPreset ? cur : 'custom';
-    const inp = document.createElement('input');
-    inp.id = 'upd-proxy-url';
-    inp.className = 'modal-input';
-    inp.type = 'text';
-    inp.placeholder = 'socks5h://127.0.0.1:10808 或 http://127.0.0.1:7890';
-    inp.value = isPreset ? '' : cur;
-    const hint = document.createElement('div');
-    hint.className = 'modal-hint';
-    hint.textContent = '自动模式依次尝试：环境变量 HTTPS_PROXY/ALL_PROXY → Windows 系统代理 → 直连 → 本地常见代理（10808 / 7890 / 1080 / 7897 / 10809 / 1087）。';
-    const err = document.createElement('div');
-    err.className = 'modal-error';
+    const inp = mk('input', 'modal-input');
+    Object.assign(inp, { id: 'upd-proxy-url', type: 'text', placeholder: 'socks5h://127.0.0.1:10808 或 http://127.0.0.1:7890', value: isPreset ? '' : cur });
+    const hint = mk('div', 'modal-hint', '自动模式依次尝试：环境变量 HTTPS_PROXY/ALL_PROXY → Windows 系统代理 → 直连 → 本地常见代理（10808 / 7890 / 1080 / 7897 / 10809 / 1087）。');
+    const err = mk('div', 'modal-error');
     err.id = 'upd-proxy-error';
-    const sync = () => { inp.disabled = sel.value !== 'custom'; if (inp.disabled) err.textContent = ''; };
+    const sync = () => {
+      inp.disabled = sel.value !== 'custom';
+      if (inp.disabled) err.textContent = '';
+    };
     sel.addEventListener('change', sync);
     form.append(sel, inp, hint, err);
     content.appendChild(form);
     openModal({
-      title: '更新代理设置',
-      width: 520,
-      content: content,
+      title: '更新代理设置', width: 520, content: content,
       buttons: [
         { label: '取消', value: undefined, id: 'upd-proxy-cancel' },
         {
-          label: '保存',
-          kind: 'primary',
-          id: 'upd-proxy-save',
+          label: '保存', kind: 'primary', id: 'upd-proxy-save',
           onClick: () => {
             let val = sel.value;
             if (val === 'custom') {
@@ -4579,7 +4222,6 @@
     const delay = (ut && ut.startupDelayMs) ? Number(ut.startupDelayMs) : 2500;
     setTimeout(() => { checkForUpdates({ manual: false }); }, delay);
   }
-
   let ctxMenuEl = null;
   let ctxTarget = null;
   function closeContextMenu() {
@@ -4593,20 +4235,12 @@
   function openContextMenu(x, y, items, target) {
     closeContextMenu();
     ctxTarget = target || null;
-    const menu = document.createElement('div');
+    const menu = mk('div', 'ctx-menu');
     menu.id = 'ctx-menu';
-    menu.className = 'ctx-menu';
     items.forEach((it) => {
-      if (it.sep) {
-        const sp = document.createElement('div');
-        sp.className = 'ctx-sep';
-        menu.appendChild(sp);
-        return;
-      }
-      const b = document.createElement('button');
+      if (it.sep) { menu.appendChild(mk('div', 'ctx-sep')); return; }
+      const b = mk('button', 'ctx-item', it.label);
       b.type = 'button';
-      b.className = 'ctx-item';
-      b.textContent = it.label;
       if (it.action) b.dataset.ctxAction = it.action;
       if (it.disabled) b.disabled = true;
       b.addEventListener('click', (e) => {
@@ -4638,13 +4272,9 @@
       }
       const row = t.closest('.pl-item');
       if (row) {
-        const ri = Number(row.dataset.row);
-        const r = state.treeFlat[ri];
+        const r = state.treeFlat[Number(row.dataset.row)];
         if (r && r.kind === 'folder') return { kind: 'folder', path: r.path, name: r.name, index: -1 };
-        if (r && r.kind === 'image') {
-          const idx = state.items.findIndex((x) => samePath(x.path, r.path));
-          return { kind: 'media', path: r.path, name: r.name, index: idx };
-        }
+        if (r && r.kind === 'image') return { kind: 'media', path: r.path, name: r.name, index: state.items.findIndex((x) => samePath(x.path, r.path)) };
       }
     }
     const cur = currentItem();
@@ -4694,21 +4324,19 @@
     if (!target) { openContextMenu(e.clientX, e.clientY, emptyAreaMenuItems(), null); return; }
     openContextMenu(e.clientX, e.clientY, mediaMenuItems(target), target);
   }
+  function kHzSpace(v) { return (v % 1000 ? (v / 1000).toFixed(1) : String(v / 1000)) + ' kHz'; }
+  function channelsSpace(c) { return c === 1 ? '单声道' : (c === 2 ? '立体声' : c + ' 声道'); }
   async function openPropertiesDialog(target) {
-    if (!target || !target.path) { return; }
+    if (!target || !target.path) return;
     vdbg('props open ' + target.path);
     let info = null;
     try { info = await api.fileInfo(target.path); } catch (e) { info = { ok: false, error: String((e && e.message) || e) }; }
     vdbg('props info ok=' + (info && info.ok) + ' kind=' + (info && info.kind) + ' err=' + (info && info.error));
-    const dl = document.createElement('dl');
-    dl.className = 'about-grid props-grid';
+    const dl = mk('dl', 'about-grid props-grid');
     const addRow = (k, v) => {
-      const dt = document.createElement('dt');
-      dt.textContent = k;
-      const dd = document.createElement('dd');
-      dd.textContent = (v == null || v === '') ? '—' : String(v);
+      const dd = mk('dd', null, (v == null || v === '') ? '—' : String(v));
       dd.dataset.propKey = k;
-      dl.append(dt, dd);
+      dl.append(mk('dt', null, k), dd);
       return dd;
     };
     if (!info || !info.ok) {
@@ -4726,9 +4354,7 @@
     addRow('大小', core.formatBytes(info.size || 0) + '（' + (info.size || 0) + ' 字节）');
     addRow('修改时间', formatDateTime(new Date(info.mtimeMs || 0).toISOString()));
     if (info.readonly) addRow('属性', '只读');
-    if (info.kind === 'image') {
-      addRow('像素尺寸', info.width ? (info.width + ' × ' + info.height) : '未知');
-    }
+    if (info.kind === 'image') addRow('像素尺寸', info.width ? (info.width + ' × ' + info.height) : '未知');
     if (info.kind === 'audio') {
       const dd = addRow('音频信息', '读取中…');
       api.audioMeta(target.path).then((m) => {
@@ -4737,8 +4363,8 @@
         if (m.format) parts.push(String(m.format).toUpperCase());
         if (m.durationMs) parts.push(core.formatTime(m.durationMs / 1000));
         if (m.bitrateKbps) parts.push(m.bitrateKbps + ' kbps');
-        if (m.sampleRate) parts.push((m.sampleRate % 1000 ? (m.sampleRate / 1000).toFixed(1) : String(m.sampleRate / 1000)) + ' kHz');
-        if (m.channels) parts.push(m.channels === 1 ? '单声道' : (m.channels === 2 ? '立体声' : m.channels + ' 声道'));
+        if (m.sampleRate) parts.push(kHzSpace(m.sampleRate));
+        if (m.channels) parts.push(channelsSpace(m.channels));
         if (m.title) parts.push('标题：' + m.title);
         if (m.artist) parts.push('歌手：' + m.artist);
         if (m.album) parts.push('专辑：' + m.album);
@@ -4759,8 +4385,8 @@
         if (pr.videoCodec) parts.push('视频 ' + pr.videoCodec.toUpperCase());
         if (pr.fps) parts.push(pr.fps + ' fps');
         if (pr.audioCodec) parts.push('音频 ' + pr.audioCodec.toUpperCase());
-        if (pr.sampleRate) parts.push((pr.sampleRate % 1000 ? (pr.sampleRate / 1000).toFixed(1) : String(pr.sampleRate / 1000)) + ' kHz');
-        if (pr.channels) parts.push(pr.channels === 1 ? '单声道' : (pr.channels === 2 ? '立体声' : pr.channels + ' 声道'));
+        if (pr.sampleRate) parts.push(kHzSpace(pr.sampleRate));
+        if (pr.channels) parts.push(channelsSpace(pr.channels));
         if (pr.bitrateKbps) parts.push(pr.bitrateKbps + ' kbps');
         if (pr.startSeconds) parts.push('起始 PTS ' + pr.startSeconds.toFixed(2) + 's');
         if (pr.subs && pr.subs.length) parts.push('字幕轨 ' + pr.subs.length);
@@ -4780,9 +4406,7 @@
       addRow('已加载媒体项', n ? String(n) + ' 项' : '未加载');
     }
     openModal({
-      title: '属性信息 · ' + (info.name || target.name || ''),
-      width: 600,
-      content: dl,
+      title: '属性信息 · ' + (info.name || target.name || ''), width: 600, content: dl,
       buttons: [
         { label: '打开目标文件夹', id: 'props-reveal', onClick: () => { state.lastRevealPath = target.path; try { api.reveal(target.path); } catch (e) { /* ignore */ } return undefined; } },
         { label: '关闭', kind: 'primary', value: true, id: 'props-close' },
@@ -4819,8 +4443,9 @@
         vdbg('ev ' + evName + ' mode=' + state.video.mode + ' rs=' + videoEl.readyState + ' w=' + videoEl.videoWidth + ' h=' + videoEl.videoHeight + ' t=' + (videoEl.currentTime || 0).toFixed(2) + ' err=' + (videoEl.error ? videoEl.error.code : 0) + ' fb=' + (state.video.fallbackTried ? 1 : 0));
       });
     });
-    els.video.addEventListener('click', (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); });
-    if (els.audioLayer) els.audioLayer.addEventListener('click', (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); });
+    const togglePlayClick = (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); };
+    els.video.addEventListener('click', togglePlayClick);
+    if (els.audioLayer) els.audioLayer.addEventListener('click', togglePlayClick);
     bindClick(document.getElementById('btn-win-min'), () => { if (api.minimize) api.minimize(); });
     bindClick(document.getElementById('btn-win-max'), () => { if (api.toggleMaximize) api.toggleMaximize(); });
     bindClick(document.getElementById('btn-win-close'), () => { if (api.quit) api.quit(); });
@@ -4933,8 +4558,9 @@
     }
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('contextmenu', onContextMenuGlobal, true);
-    document.addEventListener('click', () => { if (ctxMenuEl) closeContextMenu(); if (openMenuKey) closeMenus(); });
-    window.addEventListener('blur', () => { if (ctxMenuEl) closeContextMenu(); if (openMenuKey) closeMenus(); });
+    const closePopups = () => { if (ctxMenuEl) closeContextMenu(); if (openMenuKey) closeMenus(); };
+    document.addEventListener('click', closePopups);
+    window.addEventListener('blur', closePopups);
     const scrollInMenu = (e) => {
       const t = e && e.target;
       return !!(menuDropdownEl && t && t.nodeType === 1 && (t === menuDropdownEl || menuDropdownEl.contains(t)));
@@ -4957,14 +4583,17 @@
   let wheelAccum = 0;
   let lastPageAt = 0;
   let lastPageDir = 0;
+  function wheelDelta(e) {
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 32;
+    else if (e.deltaMode === 2) dy *= 300;
+    return dy;
+  }
   function onWheel(e) {
-    if (state.view === 'grid') return;
-    if (!state.items.length) return;
+    if (state.view === 'grid' || !state.items.length) return;
     if (state.video.active) {
       e.preventDefault();
-      let dy = e.deltaY;
-      if (e.deltaMode === 1) dy *= 32;
-      else if (e.deltaMode === 2) dy *= 300;
+      const dy = wheelDelta(e);
       if (!dy) return;
       wheelAccum += dy;
       const now = performance.now();
@@ -4977,12 +4606,9 @@
       }
       return;
     }
-    const wantPage = (state.wheelMode === 'page') !== !!e.shiftKey;
-    if (wantPage) {
+    if ((state.wheelMode === 'page') !== !!e.shiftKey) {
       e.preventDefault();
-      let dy = e.deltaY;
-      if (e.deltaMode === 1) dy *= 32;
-      else if (e.deltaMode === 2) dy *= 300;
+      const dy = wheelDelta(e);
       if (!dy) return;
       wheelAccum += dy;
       const now = performance.now();
@@ -4997,18 +4623,15 @@
     }
     e.preventDefault();
     if (state.imageState !== 'ready') return;
-    let dy = e.deltaY;
-    if (e.deltaMode === 1) dy *= 32;
-    else if (e.deltaMode === 2) dy *= 300;
+    const dy = wheelDelta(e);
     if (!dy) return;
     const rect = els.stage.getBoundingClientRect();
     const cx = e.clientX - rect.left - rect.width / 2;
     const cy = e.clientY - rect.top - rect.height / 2;
-    const factor = Math.exp(-dy * 0.0015);
     const eff = effSize();
     const next = core.zoomAt(
       { scale: state.scale, panX: state.panX, panY: state.panY },
-      state.scale * factor, cx, cy, eff.width, eff.height, rect.width, rect.height
+      state.scale * Math.exp(-dy * 0.0015), cx, cy, eff.width, eff.height, rect.width, rect.height
     );
     if (Math.abs(next.scale - state.scale) < 1e-9) return;
     state.zoomMode = 'manual';
@@ -5019,16 +4642,8 @@
     updateZoomLabel();
   }
   function onStagePointerDown(e) {
-    if (state.view !== 'single' || state.imageState !== 'ready') return;
-    if (e.button !== 0) return;
-    state.drag = {
-      id: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      panX: state.panX,
-      panY: state.panY,
-      moved: false,
-    };
+    if (state.view !== 'single' || state.imageState !== 'ready' || e.button !== 0) return;
+    state.drag = { id: e.pointerId, startX: e.clientX, startY: e.clientY, panX: state.panX, panY: state.panY, moved: false };
     try { els.stage.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
   }
   function onStagePointerMove(e) {
@@ -5041,10 +4656,8 @@
       els.stage.classList.add('dragging');
     }
     if (!d.moved) return;
-    const vw = els.stage.clientWidth;
-    const vh = els.stage.clientHeight;
     const eff = effSize();
-    const p = core.clampPan(d.panX + dx, d.panY + dy, eff.width, eff.height, state.scale, vw, vh);
+    const p = core.clampPan(d.panX + dx, d.panY + dy, eff.width, eff.height, state.scale, els.stage.clientWidth, els.stage.clientHeight);
     state.panX = p.x;
     state.panY = p.y;
     renderTransform();
@@ -5136,11 +4749,11 @@
       const cols = gridLayoutState.cols || 1;
       const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols };
       if (moves[key] != null) { e.preventDefault(); moveGridSelection(moves[key]); return; }
+      const pageH = els.gridList.clientHeight * 0.85;
       const gk = {
         g: () => setView('single'), G: () => setView('single'),
-        ' ': () => els.gridList.scrollBy({ top: els.gridList.clientHeight * 0.85 }),
-        PageDown: () => els.gridList.scrollBy({ top: els.gridList.clientHeight * 0.85 }),
-        PageUp: () => els.gridList.scrollBy({ top: -els.gridList.clientHeight * 0.85 }),
+        ' ': () => els.gridList.scrollBy({ top: pageH }), PageDown: () => els.gridList.scrollBy({ top: pageH }),
+        PageUp: () => els.gridList.scrollBy({ top: -pageH }),
         Home: () => { state.gridSelected = 0; updateGridHighlight(true); },
         End: () => { state.gridSelected = Math.max(0, state.items.length - 1); updateGridHighlight(true); },
         Enter: () => { if (state.gridSelected >= 0) openIndex(state.gridSelected); },
@@ -5268,50 +4881,17 @@
     scheduleBackgroundUpdateCheck();
   }
   function getStats() {
-    return {
-      fullLoads: perfStats.fullLoads,
-      fullFromCache: perfStats.fullFromCache,
-      blobFetches: perfStats.blobFetches,
-      blobFetchBytes: perfStats.blobFetchBytes,
-      blobCacheHits: perfStats.blobCacheHits,
-      blobCacheMisses: perfStats.blobCacheMisses,
-      blobEvictions: perfStats.blobEvictions,
-      blobCacheEntries: blobCache.size,
-      blobCacheBytes: blobCacheBytes,
-      blobCacheLimitBytes: LIMITS.blobMaxBytes,
-      blobCacheLimitEntries: LIMITS.blobMaxEntries,
-      previewShown: perfStats.previewShown,
-      previewFromThumb: perfStats.previewFromThumb,
-      previewFromBlob: perfStats.previewFromBlob,
-      previewCancelled: perfStats.previewCancelled,
-      previewFailed: perfStats.previewFailed,
-      thumbsRequested: perfStats.thumbsRequested,
-      thumbsDecoded: perfStats.thumbsDecoded,
-      thumbsFailed: perfStats.thumbsFailed,
-      thumbsCanceled: perfStats.thumbsCanceled,
-      thumbsCacheHits: perfStats.thumbsCacheHits,
-      thumbEvictions: perfStats.thumbEvictions,
-      thumbCacheEntries: thumbCache.size,
-      thumbCacheBytes: thumbCacheBytes,
-      thumbCacheLimitBytes: LIMITS.thumbMaxBytes,
-      thumbCacheLimitEntries: LIMITS.thumbMaxEntries,
-      thumbQueueLength: thumbQueue.length,
-      thumbActive: thumbActiveJobs.size,
-      prefetches: perfStats.prefetches,
-      prefetchSkips: perfStats.prefetchSkips,
-      playlistWindows: perfStats.playlistWindows,
-      gridWindows: perfStats.gridWindows,
-      playlistDomRows: plRows.size,
-      playlistRowsTotal: perfStats.playlistRowsTotal,
-      treeRowCount: state.treeFlat.length,
-      gridDomCells: gridRows.size,
-      lastFullLoadMs: perfStats.lastFullLoadMs,
-      lastFirstContentMs: perfStats.lastFirstContentMs,
-      lastBlobWaitMs: perfStats.lastBlobWaitMs,
-      lastDecodeMs: perfStats.lastDecodeMs,
-      displayUrlActive: !!state.displayUrl,
-      previewVisible: !!state.previewVisible,
-    };
+    const out = {};
+    PERF_KEYS.forEach((k) => { out[k] = perfStats[k]; });
+    return Object.assign(out, {
+      blobCacheEntries: blobCache.size, blobCacheBytes: blobCacheBytes, blobCacheLimitBytes: LIMITS.blobMaxBytes, blobCacheLimitEntries: LIMITS.blobMaxEntries,
+      thumbCacheEntries: thumbCache.size, thumbCacheBytes: thumbCacheBytes, thumbCacheLimitBytes: LIMITS.thumbMaxBytes, thumbCacheLimitEntries: LIMITS.thumbMaxEntries,
+      thumbQueueLength: thumbQueue.length, thumbActive: thumbActiveJobs.size, playlistDomRows: plRows.size,
+      treeRowCount: state.treeFlat.length, gridDomCells: gridRows.size,
+      lastFullLoadMs: perfStats.lastFullLoadMs, lastFirstContentMs: perfStats.lastFirstContentMs,
+      lastBlobWaitMs: perfStats.lastBlobWaitMs, lastDecodeMs: perfStats.lastDecodeMs,
+      displayUrlActive: !!state.displayUrl, previewVisible: !!state.previewVisible,
+    });
   }
   function updateStateInfo() {
     const u = state.update;
@@ -5320,33 +4900,21 @@
     const toastEl = document.getElementById('update-toast');
     const helpBtn = els.menubar.querySelector('.menu[data-menu="help"] .menu-btn');
     return {
-      status: u.status,
-      checking: u.checking,
-      checkedAt: u.checkedAt,
-      current: u.current,
-      latest: u.latest,
-      error: u.error,
-      route: u.route,
+      status: u.status, checking: u.checking, checkedAt: u.checkedAt, current: u.current, latest: u.latest, error: u.error, route: u.route,
       release: u.release ? { tag: u.release.tag, version: u.release.version, name: u.release.name, body: u.release.body, publishedAt: u.release.publishedAt, htmlUrl: u.release.htmlUrl } : null,
-      asset: u.asset,
-      modalPhase: u.modalPhase || '',
-      modalOpen: !!(els.modalRoot && !els.modalRoot.hidden),
-      modalTitle: modalTitle ? modalTitle.textContent : '',
-      modalText: modalBody ? modalBody.textContent : '',
+      asset: u.asset, modalPhase: u.modalPhase || '', modalOpen: !!(els.modalRoot && !els.modalRoot.hidden),
+      modalTitle: modalTitle ? modalTitle.textContent : '', modalText: modalBody ? modalBody.textContent : '',
       buttons: Array.prototype.map.call(els.modalRoot.querySelectorAll('.modal-foot .btn'), (b) => ({ id: b.id, text: b.textContent, disabled: b.disabled })),
       download: { jobId: u.download.jobId, state: u.download.state, bytes: u.download.bytes, total: u.download.total, error: u.download.error, file: u.download.file, route: u.download.route || '' },
-      applyError: u.applyError || '',
-      applyDir: u.applyDir || '',
-      applying: !!u.applying,
-      proxy: proxyPref(),
-      toastVisible: !!(toastEl && !toastEl.hidden),
-      toastText: toastEl ? toastEl.textContent : '',
+      applyError: u.applyError || '', applyDir: u.applyDir || '', applying: !!u.applying, proxy: proxyPref(),
+      toastVisible: !!(toastEl && !toastEl.hidden), toastText: toastEl ? toastEl.textContent : '',
       menuBadge: !!(helpBtn && helpBtn.classList.contains('has-update')),
     };
   }
   function lumaFromDraw(draw, w, h) {
     const c = document.createElement('canvas');
-    c.width = w; c.height = h;
+    c.width = w;
+    c.height = h;
     const ctx = c.getContext('2d');
     draw(ctx, w, h);
     const d = ctx.getImageData(0, 0, w, h).data;
@@ -5370,6 +4938,18 @@
     if (!dd) return null;
     return Array.prototype.find.call(dd.querySelectorAll('.menu-item'), (x) => x.querySelector('.menu-label').textContent === label) || null;
   }
+  function menuItemInfo(b, r) {
+    const br = b.getBoundingClientRect();
+    const out = { label: b.querySelector('.menu-label').textContent, disabled: b.disabled, checked: b.querySelector('.menu-check').textContent };
+    if (!r) return out;
+    const vw = window.innerWidth || 0;
+    const vh = window.innerHeight || 0;
+    return Object.assign(out, {
+      rect: { x: Math.round(br.left), y: Math.round(br.top), w: Math.round(br.width), h: Math.round(br.height) },
+      inPanel: br.top >= r.top - 1 && br.bottom <= r.bottom + 1 && br.left >= r.left - 1 && br.right <= r.right + 1,
+      inViewport: br.left >= -0.5 && br.top >= -0.5 && br.right <= vw + 0.5 && br.bottom <= vh + 0.5,
+    });
+  }
   window.__pot = {
     snapshot() {
       const item = currentItem();
@@ -5392,8 +4972,8 @@
       }
       return {
         folder: state.folder, folderName: state.folderName, count: state.items.length, index: state.index,
-        name: item ? item.name : null, path: item ? item.path : null, size: item ? item.size : 0,
-        items: state.items.map((it) => it.name), imageState: state.imageState, contentState: state.contentState, lastContent: state.lastContent,
+        name: item ? item.name : null, path: item ? item.path : null, size: item ? item.size : 0, items: state.items.map((it) => it.name),
+        imageState: state.imageState, contentState: state.contentState, lastContent: state.lastContent,
         naturalW: state.naturalW, naturalH: state.naturalH, scale: state.scale, zoomMode: state.zoomMode, rotation: state.rotation, panX: state.panX, panY: state.panY,
         view: state.view, gridVisible: !els.gridView.hidden, gridCells: gridRows.size, gridCurrent: gridCur, gridSelected: state.gridSelected,
         previewVisible: !!state.previewVisible, previewSource: state.previewSource, sidebarVisible: state.sidebarVisible,
@@ -5409,16 +4989,14 @@
         progressWidth: els.progressFill.style.width, progressText: els.progressText.textContent,
         playlistCount: plRows.size, playlistCurrent: plCur ? Number(plCur.dataset.index) : -1,
         playlistCurrentName: plCur ? plCur.querySelector('.pl-name').textContent : null, panelTitle: els.sideTitle ? els.sideTitle.textContent : '',
-        treeRootCount: state.tree.roots.length,
-        treeRoots: state.tree.roots.map((k) => { const n = state.tree.nodes.get(k); return n ? n.path : k; }),
+        treeRootCount: state.tree.roots.length, treeRoots: state.tree.roots.map((k) => { const n = state.tree.nodes.get(k); return n ? n.path : k; }),
         treeNodes: Array.from(state.tree.nodes.values()).map((n) => ({ path: n.path, expanded: !!n.expanded, loaded: !!n.loaded, isRoot: !!n.isRoot })),
         treeRowCount: state.treeFlat.length, searchQuery: state.searchQuery, sortMode: state.sortMode,
         statusName: els.stName ? els.stName.textContent : '', statusNameTitle: els.stName ? els.stName.title : '',
         statusDims: els.stDims ? els.stDims.textContent : '', statusFileSize: item ? core.formatBytes(item.size) : '',
         statusIndex: els.stIndex ? els.stIndex.textContent : '', statusZoom: els.stZoom ? els.stZoom.textContent : '', zoomLabel: els.zoomLabel.textContent,
         emptyVisible: !els.emptyState.hidden, emptyTitle: els.emptyTitle.textContent, errorVisible: !els.errorState.hidden, dropVisible: !els.dropOverlay.hidden,
-        fullscreen: state.fullscreen, alwaysOnTop: state.alwaysOnTop, wheelMode: state.wheelMode,
-        stageW: els.stage.clientWidth, stageH: els.stage.clientHeight,
+        fullscreen: state.fullscreen, alwaysOnTop: state.alwaysOnTop, wheelMode: state.wheelMode, stageW: els.stage.clientWidth, stageH: els.stage.clientHeight,
         modalVisible: !els.modalRoot.hidden, modalTitle: modalTitle ? modalTitle.textContent : null, modalInput: modalInput ? modalInput.value : null,
         modalError: modalErr ? modalErr.textContent : null, modalText: modalBody ? modalBody.textContent : '',
         modalButtons: Array.prototype.map.call(els.modalRoot.querySelectorAll('.modal-foot .btn'), (b) => ({ id: b.id, text: b.textContent, disabled: b.disabled })),
@@ -5430,7 +5008,7 @@
         audioBitrateKbps: m.bitrateKbps || 0, audioSampleRate: m.sampleRate || 0, audioCover: !!m.cover,
         audioLayerVisible: els.audioLayer ? !els.audioLayer.hidden : false, videoReady: v.ready,
         videoPaused: v.active ? (isMpv ? !!v.paused : !!videoEl.paused) : true,
-        videoCurrentTime: v.active ? (isMpv ? +(v.currentTime || 0).toFixed(2) : +(((v.baseTime || 0) + (videoEl.currentTime || 0))).toFixed(2)) : 0,
+        videoCurrentTime: v.active ? (isMpv ? +(v.currentTime || 0).toFixed(2) : +((videoEl.currentTime || 0)).toFixed(2)) : 0,
         videoDuration: v.active ? +((v.duration || (isMpv ? 0 : (isFinite(videoEl.duration) ? videoEl.duration : 0))) || 0).toFixed(2) : 0,
         videoWidth: v.width, videoHeight: v.height, videoMode: v.mode, videoConverting: v.converting, videoConvertProgress: v.convertProgress,
         videoStreaming: v.streaming, videoStreamProgress: v.streamProgress, videoChunked: !!v.chunked, videoHwdec: v.hwdec || '',
@@ -5446,8 +5024,7 @@
         videoBuffered: v.buffered || 0, subtitleEnabled: !!state.sub.enabled, subtitleLabel: state.sub.label || '',
         subtitleCueCount: state.sub.cues.length, subtitleText: state.sub.lastText || '',
         subtitleVisible: isMpv ? !!(state.sub.enabled && v.subVisible && state.sub.lastText) : (els.videoSubtitle ? !els.videoSubtitle.hidden : false),
-        subtitleItems: (state.sub.items || []).map((s) => s.name),
-        embeddedSubs: (v.probe && v.probe.subs) ? v.probe.subs.length : 0,
+        subtitleItems: (state.sub.items || []).map((s) => s.name), embeddedSubs: (v.probe && v.probe.subs) ? v.probe.subs.length : 0,
         statusVideo: els.stVideo ? els.stVideo.textContent : '',
         tbInfoVisible: !!(document.getElementById('tb-info') && document.getElementById('tb-info').getBoundingClientRect().width > 0),
       };
@@ -5469,28 +5046,30 @@
     },
     clickModalButton(id) {
       const b = document.getElementById(id);
-      if (b) { b.click(); return true; }
-      return false;
+      if (!b) return false;
+      b.click();
+      return true;
     },
     clickGrid(i) {
-      let cell = null;
-      for (const entry of gridRows) { if (entry[0] === i) { cell = entry[1]; break; } }
+      const find = () => { for (const entry of gridRows) { if (entry[0] === i) return entry[1]; } return null; };
+      let cell = find();
       if (!cell) {
         ensureGridCellVisible(i);
-        for (const entry of gridRows) { if (entry[0] === i) { cell = entry[1]; break; } }
+        cell = find();
       }
-      if (cell) { cell.click(); return true; }
-      return false;
+      if (!cell) return false;
+      cell.click();
+      return true;
     },
     clickPlaylist(i) {
       for (let j = 0; j < state.treeFlat.length; j++) {
         const r = state.treeFlat[j];
-        if (r.kind === 'image' && r.currentFolder && r.dataIndex === i) {
-          ensurePlaylistRowVisible(j);
-          const li = plRows.get(j);
-          if (li) { li.click(); return true; }
-          return false;
-        }
+        if (r.kind !== 'image' || !r.currentFolder || r.dataIndex !== i) continue;
+        ensurePlaylistRowVisible(j);
+        const li = plRows.get(j);
+        if (!li) return false;
+        li.click();
+        return true;
       }
       return false;
     },
@@ -5524,11 +5103,9 @@
     flushSearch() { flushSideSearchInput(); return true; },
     albumProbe() {
       const rows = Array.prototype.map.call(document.querySelectorAll('#album-list .pl-item'), (li) => ({
-        row: Number(li.dataset.row),
-        name: li.querySelector('.pl-name') ? li.querySelector('.pl-name').textContent : '',
+        row: Number(li.dataset.row), name: li.querySelector('.pl-name') ? li.querySelector('.pl-name').textContent : '',
         title: li.title, current: li.classList.contains('current'), selected: li.classList.contains('selected'),
-        top: Math.round(li.getBoundingClientRect().top),
-        icon: li.querySelector('.pl-icon') ? li.querySelector('.pl-icon').className : '',
+        top: Math.round(li.getBoundingClientRect().top), icon: li.querySelector('.pl-icon') ? li.querySelector('.pl-icon').className : '',
       }));
       const wrap = els.albumWrap;
       return {
@@ -5623,7 +5200,7 @@
     },
     openMenu(key) { openMenu(key); },
     menuItems() {
-      return Array.prototype.map.call(document.querySelectorAll('.dropdown:not([hidden]) .menu-item'), (b) => ({ label: b.querySelector('.menu-label').textContent, disabled: b.disabled, checked: b.querySelector('.menu-check').textContent }));
+      return Array.prototype.map.call(document.querySelectorAll('.dropdown:not([hidden]) .menu-item'), (b) => menuItemInfo(b, null));
     },
     menuProbe() {
       const dd = activeDropdown();
@@ -5632,18 +5209,8 @@
       const vw = window.innerWidth || 0;
       const vh = window.innerHeight || 0;
       const cs = getComputedStyle(dd);
-      const items = Array.prototype.map.call(dd.querySelectorAll('.menu-item'), (b) => {
-        const br = b.getBoundingClientRect();
-        return {
-          label: b.querySelector('.menu-label').textContent, disabled: b.disabled, checked: b.querySelector('.menu-check').textContent,
-          rect: { x: Math.round(br.left), y: Math.round(br.top), w: Math.round(br.width), h: Math.round(br.height) },
-          inPanel: br.top >= r.top - 1 && br.bottom <= r.bottom + 1 && br.left >= r.left - 1 && br.right <= r.right + 1,
-          inViewport: br.left >= -0.5 && br.top >= -0.5 && br.right <= vw + 0.5 && br.bottom <= vh + 0.5,
-        };
-      });
-      const cx = Math.max(0, Math.min(vw - 1, r.left + r.width / 2));
-      const cy = Math.max(0, Math.min(vh - 1, r.top + Math.min(r.height / 2, 12)));
-      const hit = document.elementFromPoint(cx, cy);
+      const items = Array.prototype.map.call(dd.querySelectorAll('.menu-item'), (b) => menuItemInfo(b, r));
+      const hit = document.elementFromPoint(Math.max(0, Math.min(vw - 1, r.left + r.width / 2)), Math.max(0, Math.min(vh - 1, r.top + Math.min(r.height / 2, 12))));
       const center = document.elementFromPoint(Math.max(0, Math.min(vw - 1, r.left + r.width / 2)), Math.max(0, Math.min(vh - 1, r.top + r.height / 2)));
       const stage = document.getElementById('stage');
       return {
@@ -5668,9 +5235,7 @@
       const dr = dd.getBoundingClientRect();
       const vw = window.innerWidth || 0;
       const vh = window.innerHeight || 0;
-      const x = Math.max(0, Math.min(vw - 1, br.left + br.width / 2));
-      const y = Math.max(0, Math.min(vh - 1, br.top + br.height / 2));
-      const hit = document.elementFromPoint(x, y);
+      const hit = document.elementFromPoint(Math.max(0, Math.min(vw - 1, br.left + br.width / 2)), Math.max(0, Math.min(vh - 1, br.top + br.height / 2)));
       const stage = document.getElementById('stage');
       return {
         label: label, rect: { x: br.left, y: br.top, w: br.width, h: br.height }, panel: { x: dr.left, y: dr.top, w: dr.width, h: dr.height },
@@ -5700,8 +5265,7 @@
       return { ok: true, x: x, y: y, hit: hit.className || hit.tagName, disabled: b.disabled };
     },
     key(key, opts) {
-      const init = Object.assign({ key: key, bubbles: true, cancelable: true }, opts || {});
-      document.dispatchEvent(new KeyboardEvent('keydown', init));
+      document.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: key, bubbles: true, cancelable: true }, opts || {})));
       return true;
     },
     wheel(deltaY, opts) {
@@ -5718,17 +5282,17 @@
       const r = els.stage.getBoundingClientRect();
       const x = r.left + r.width / 2;
       const y = r.top + r.height / 2;
-      const mk = (type, cx, cy) => new PointerEvent(type, {
+      const mkEv = (type, cx, cy) => new PointerEvent(type, {
         bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', isPrimary: true,
         button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: cx, clientY: cy,
       });
-      els.stage.dispatchEvent(mk('pointerdown', x, y));
+      els.stage.dispatchEvent(mkEv('pointerdown', x, y));
       await new Promise((res) => setTimeout(res, 25));
-      els.stage.dispatchEvent(mk('pointermove', x + dx * 0.5, y + dy * 0.5));
+      els.stage.dispatchEvent(mkEv('pointermove', x + dx * 0.5, y + dy * 0.5));
       await new Promise((res) => setTimeout(res, 25));
-      els.stage.dispatchEvent(mk('pointermove', x + dx, y + dy));
+      els.stage.dispatchEvent(mkEv('pointermove', x + dx, y + dy));
       await new Promise((res) => setTimeout(res, 25));
-      els.stage.dispatchEvent(mk('pointerup', x + dx, y + dy));
+      els.stage.dispatchEvent(mkEv('pointerup', x + dx, y + dy));
       return true;
     },
     waitVideo: waitVideo,
@@ -5746,8 +5310,7 @@
         vw: window.innerWidth, vh: window.innerHeight, bodyClasses: document.body.className,
         overflowX: Math.max(0, (document.documentElement.scrollWidth || 0) - (window.innerWidth || 0)),
         overflowY: Math.max(0, (document.documentElement.scrollHeight || 0) - (window.innerHeight || 0)),
-        controlOverflowX: cb ? Math.max(0, cb.scrollWidth - cb.clientWidth) : 0,
-        items: items,
+        controlOverflowX: cb ? Math.max(0, cb.scrollWidth - cb.clientWidth) : 0, items: items,
         clickable: ['titlebar', 'menubar', 'btnPrev', 'btnNext', 'btnSlideshow', 'progress', 'stage'].filter((k) => inView(items[k])),
         sidebarShown: !!(items.sidebar && items.sidebar.visible),
       };
@@ -5808,6 +5371,5 @@
     savePrefsNow() { return api.flushPrefs ? api.flushPrefs() : api.savePrefs({}); },
     core: core,
   };
-
   boot();
 })();
