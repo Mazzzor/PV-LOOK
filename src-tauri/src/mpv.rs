@@ -102,6 +102,16 @@ fn child_stats(ctx: &Ctx) -> (Option<f64>, Option<f64>) {
 #[cfg(windows)] mod win {
     use std::ffi::c_void;
     pub type HWND = *mut c_void;
+    pub type WNDPROC = unsafe extern "system" fn(HWND, u32, usize, isize) -> isize;
+    pub type ENUMPROC = unsafe extern "system" fn(HWND, isize) -> i32;
+    #[repr(C)]
+    pub struct POINT { pub x: i32, pub y: i32 }
+    #[repr(C)]
+    pub struct WNDCLASSEXW {
+        pub cb_size: u32, pub style: u32, pub lpfn_wnd_proc: WNDPROC, pub cb_cls_extra: i32, pub cb_wnd_extra: i32,
+        pub h_instance: *mut c_void, pub h_icon: *mut c_void, pub h_cursor: *mut c_void, pub hbr_background: *mut c_void,
+        pub lpsz_menu_name: *const u16, pub lpsz_class_name: *const u16, pub h_icon_sm: *mut c_void,
+    }
     #[link(name = "user32")]
     extern "system" {
         pub fn CreateWindowExW(ex_style: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: HWND, menu: *mut c_void, inst: *mut c_void, param: *mut c_void) -> HWND;
@@ -111,18 +121,108 @@ fn child_stats(ctx: &Ctx) -> (Option<f64>, Option<f64>) {
         pub fn GetMessageW(msg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> i32;
         pub fn TranslateMessage(msg: *const MSG) -> i32;
         pub fn DispatchMessageW(msg: *const MSG) -> isize;
+        pub fn RegisterClassExW(wc: *const WNDCLASSEXW) -> u16;
+        pub fn DefWindowProcW(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> isize;
+        pub fn PostMessageW(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> i32;
+        pub fn EnumChildWindows(parent: HWND, cb: ENUMPROC, lparam: isize) -> i32;
+        pub fn GetClassNameW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
+        pub fn GetWindowThreadProcessId(hwnd: HWND, pid: *mut u32) -> u32;
+        pub fn ClientToScreen(hwnd: HWND, pt: *mut POINT) -> i32;
+        pub fn ScreenToClient(hwnd: HWND, pt: *mut POINT) -> i32;
     }
     #[repr(C)]
     pub struct MSG { pub hwnd: HWND, pub message: u32, pub wparam: usize, pub lparam: isize, pub time: u32, pub pt_x: i32, pub pt_y: i32, pub lprivate: u32 }
 }
+/* mpv 子窗口类名（带 WndProc 转发鼠标消息）与 WebView2 目标窗口 */
+#[cfg(windows)]
+const CHILD_CLASS: &str = "PVLookMpvChild";
+static WV_TARGET: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static PARENT_MAIN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static CLASS_REG: OnceLock<()> = OnceLock::new();
+#[cfg(windows)]
+fn target_wv() -> isize {
+    let wv = WV_TARGET.load(Ordering::SeqCst);
+    if wv != 0 { return wv; }
+    let found = find_webview_hwnd(PARENT_MAIN.load(Ordering::SeqCst));
+    if found != 0 { WV_TARGET.store(found, Ordering::SeqCst); }
+    found
+}
+#[cfg(windows)]
+unsafe extern "system" fn child_wnd_proc(hwnd: win::HWND, msg: u32, wparam: usize, lparam: isize) -> isize {
+    use win::*;
+    match msg {
+        0x0200 | 0x0201 | 0x0202 | 0x0203 | 0x0204 | 0x0205 | 0x0206 | 0x0207 | 0x0208 | 0x0209
+        | 0x020B | 0x020C | 0x020D => {
+            /* 鼠标移动/按键：子窗口客户区坐标 → 屏幕 → WebView2 客户区；WS_EX_TRANSPARENT 跨进程不生效，需显式转发 */
+            let wv = target_wv();
+            if wv != 0 && wv != hwnd as isize {
+                let x = (lparam & 0xFFFF) as u16 as i16 as i32; let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
+                let mut pt = POINT { x, y };
+                if ClientToScreen(hwnd, &mut pt) != 0 && ScreenToClient(wv as HWND, &mut pt) != 0 {
+                    let lp = (((pt.y as u16 as usize) << 16) | (pt.x as u16 as usize)) as isize;
+                    PostMessageW(wv as HWND, msg, wparam, lp);
+                }
+            }
+            0
+        }
+        0x020A | 0x020E => {
+            /* 滚轮：lParam 本身是屏幕坐标，原样转发 */
+            let wv = target_wv();
+            if wv != 0 && wv != hwnd as isize { PostMessageW(wv as HWND, msg, wparam, lparam); }
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+#[cfg(windows)]
+fn register_child_class() -> bool {
+    CLASS_REG.get_or_init(|| unsafe {
+        let cls: Vec<u16> = CHILD_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
+        let wc = win::WNDCLASSEXW {
+            cb_size: std::mem::size_of::<win::WNDCLASSEXW>() as u32, style: 0, lpfn_wnd_proc: child_wnd_proc,
+            cb_cls_extra: 0, cb_wnd_extra: 0, h_instance: win::GetModuleHandleW(std::ptr::null()),
+            h_icon: std::ptr::null_mut(), h_cursor: std::ptr::null_mut(), hbr_background: std::ptr::null_mut(),
+            lpsz_menu_name: std::ptr::null(), lpsz_class_name: cls.as_ptr(), h_icon_sm: std::ptr::null_mut(),
+        };
+        win::RegisterClassExW(&wc);
+    });
+    true
+}
+#[cfg(windows)]
+extern "system" fn enum_webview_cb(hwnd: win::HWND, lparam: isize) -> i32 {
+    use win::*;
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if n <= 0 { return 1; }
+    let name = String::from_utf16_lossy(&buf[..n as usize]);
+    if !name.starts_with("Chrome_WidgetWin") { return 1; }
+    let mut pid: u32 = 0; unsafe { GetWindowThreadProcessId(hwnd, &mut pid); }
+    if pid == std::process::id() { return 1; }
+    let out = lparam as *mut (isize, bool);
+    let (best, exact) = unsafe { &mut *out };
+    if name == "Chrome_WidgetWin_1" { *best = hwnd as isize; *exact = true; return 0; }
+    if *best == 0 { *best = hwnd as isize; }
+    1
+}
+#[cfg(windows)]
+fn find_webview_hwnd(parent: isize) -> isize {
+    use win::*;
+    if parent == 0 { return 0; }
+    let mut res: (isize, bool) = (0, false);
+    unsafe { EnumChildWindows(parent as HWND, enum_webview_cb, &mut res as *mut _ as isize); }
+    if res.0 != 0 { res.0 } else { WV_TARGET.load(Ordering::SeqCst) }
+}
+#[cfg(not(windows))]
+fn find_webview_hwnd(_parent: isize) -> isize { 0 }
 fn create_child_window(parent: isize) -> Result<isize, String> {
     #[cfg(windows)]
     {
         /* 子窗口由独立消息泵线程创建并持有：异步命令在线程池执行，跨线程 SetWindowPos/ShowWindow 的同步消息需要窗口线程持续抽消息 */
+        register_child_class();
         let (tx, rx) = mpsc::channel::<Result<isize, String>>();
         std::thread::spawn(move || {
             use win::*;
-            let cls: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let cls: Vec<u16> = CHILD_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
             let ex = 0x0000_0020u32 | 0x0800_0000u32; // WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
             let style = 0x4000_0000u32 | 0x0200_0000u32 | 0x0400_0000u32; // WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS
             let h = unsafe { CreateWindowExW(ex, cls.as_ptr(), std::ptr::null(), style, 0, 0, 16, 16, parent as HWND, std::ptr::null_mut(), GetModuleHandleW(std::ptr::null()), std::ptr::null_mut()) };
@@ -371,6 +471,11 @@ pub fn init(app: &tauri::AppHandle) -> Value {
         }
     }
     let hwnd = *hw; drop(hw);
+    #[cfg(windows)]
+    {
+        PARENT_MAIN.store(parent, Ordering::SeqCst);
+        let wv = find_webview_hwnd(parent); if wv != 0 { WV_TARGET.store(wv, Ordering::SeqCst); }
+    }
     match ensure_mpv(ctx, hwnd) {
         Ok(()) => {
             let pid = lk(&ctx.child).as_ref().map(|c| c.id()).unwrap_or(0);
@@ -383,6 +488,8 @@ pub fn set_rect(scale: f64, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Va
     let _op = lk(&OP_LOCK);
     let ctx = ctx(); let hwnd = *lk(&ctx.hwnd);
     if hwnd == 0 { return json!({ "ok": false, "error": "子窗口未创建" }); }
+    #[cfg(windows)]
+    if WV_TARGET.load(Ordering::SeqCst) == 0 { let wv = find_webview_hwnd(PARENT_MAIN.load(Ordering::SeqCst)); if wv != 0 { WV_TARGET.store(wv, Ordering::SeqCst); } }
     let s = if scale > 0.1 { scale } else { 1.0 }; let (px, py, pw, ph) = ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (h * s).round() as i32);
     if visible { move_child(hwnd, px, py, pw, ph); }
     if ctx.last_visible.swap(visible, Ordering::SeqCst) != visible { show_child(hwnd, visible); }

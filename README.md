@@ -9,11 +9,13 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 > **桥接发布说明**：当前版本 **0.0.2**（`PVLOOK-Portable-0.0.2.exe`）。0.0.1 曾作为桥接版本发布在 Release tag **v3.0.1**（tag 与附件应用版本不同），用于保留旧版 v3.0.0 的更新通道；0.0.1 起的新版更新检查按 release 列表里的 `PVLOOK-Portable-<ver>.exe` 附件解析应用版本、只认 0.x 候选（忽略旧的 2.x/3.x release）。0.0.2 发布为 Release tag **v0.0.2**，附件 `PVLOOK-Portable-0.0.2.exe`；0.0.1 用户检查更新会看到 0.0.2 并可升级。**仍在使用 v3.0.0 的用户请尽快通过应用内更新提示升级，或手动下载新版 exe 替换。**
 
-**v0.0.2 更新（修复视频播放中拖动窗口缩放非常卡顿）**：
+**v0.0.2 更新（修复视频播放中拖动窗口缩放非常卡顿；修复视频区滚轮音量/鼠标点击被 mpv 子窗口吞掉）**：
 - **根因**：播放视频时拖动窗口缩放，前端每个 `resize` 事件 + `ResizeObserver` 回调都同步 `relayout → getBoundingClientRect → mpv_set_rect` IPC（每秒几十次、无合并、无去重）；Rust `mpv::set_rect` 对同一矩形连续 `MoveWindow + SetWindowPos`（两次 WM_SIZE），且每次都 `ShowWindow`；mpv 命令为同步 `#[tauri::command]`（主线程执行），`SetWindowPos` 跨进程等待 mpv 窗口线程，mpv `gpu-next` 每次 WM_SIZE 重建 D3D11 swapchain 时堆积事件卡住主线程；每 80ms 的 `mpv_get_state` 内还同步查询 `time-pos`（阻塞主线程最多 4s）。
 - **修复**：`frontend/app.js`：`syncMpvRect` 改为 rAF 合并（保存期望可见性与已发送的圆整矩形 `[x,y,w,h,vis]`，未变化不发送、每帧最多一次），新增 `syncMpvRectNow` 供停止/切换/开始播放时立即隐藏或同步；`resize` 监听与 `ResizeObserver` 改为 rAF 合并后再 `relayout()`。`src-tauri/src/mpv.rs`：`move_child` 去掉 `MoveWindow`，仅一次 `SetWindowPos(SWP_NOACTIVATE|SWP_NOZORDER)`；`Ctx` 记录 `last_visible`，仅可见性变化时才 `ShowWindow`（`stop`/`shutdown`/重建子窗口同步复位）；`get_state` 删除每次都同步查询 `time-pos` 的调用，改用 observe 缓存的播放位置（`hwdec-current` 仅在尚未获得时一次性补查）；`src-tauri/src/lib.rs`：全部 `mpv_*` 命令改为 `async fn`，在异步运行时线程池执行，不再占用主线程；Rust 侧用全局操作锁串行化 mpv 命令并为 IPC 写入加锁，确保 `stop`/`load`/`seek` 等不并发乱序；mpv 子窗口改由独立消息泵线程创建并持有，避免异步线程跨线程 `SetWindowPos`/`ShowWindow` 同步消息卡死。
 - **验证**：Rust 69/69；前端 36/36；隐藏 e2e 55/55（打包 `PVLOOK-Portable-0.0.2.exe`，consoleErrors=0）；update 9/9；缩放压力实测（播放中连续 40 次 `mpvSetRect`）：总耗时 159.6ms、平均 4.0ms/次、最大 14.8ms，rAF 最大帧间隔 8.9ms，播放位置持续推进（0.36s → 1.04s）；连续派发 40 次 `resize` 事件主线程仅 0.2ms。
-- **体积**：`PVLOOK-Portable-0.0.2.exe` 88,023,040 字节（83.95 MB），sha256 `21258def20c05e00ce3338428f63518e72764658af8c40b2a0da891b9e0130d5`。
+- **修复视频区滚轮音量/鼠标点击被 mpv 子窗口吞掉**：根因为 mpv 子窗口（`WS_EX_TRANSPARENT`）覆盖整个视频区，但该样式只在同线程兄弟窗口间被 hit-test 跳过，WebView2 在另一进程，真实鼠标滚轮/单击/双击/右键全被 mpv 子窗口吞掉（e2e 合成事件走 DOM 所以测不出）。修复：`src-tauri/src/mpv.rs` 用 `RegisterClassExW` 自注册窗口类 `PVLookMpvChild`（带 WndProc）创建 mpv 子窗口；`EnumChildWindows` 查找 WebView2 窗口（类名 `Chrome_WidgetWin` 且非本进程，优先 `Chrome_WidgetWin_1`）并缓存；WndProc 将 `WM_MOUSEMOVE`/左中右/X 键按下抬起双击/`WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` 用 `PostMessageW` 转发给 WebView2（按键/移动消息 lParam 由子窗口客户区经 `ClientToScreen → ScreenToClient` 换算，滚轮 lParam 屏幕坐标原样转发，wParam 原样），返回 0，其它消息交 `DefWindowProcW`。
+- **验证（鼠标转发，真窗口消息）**：外部脚本 `PostMessageW` 到 mpv 子窗口（`PVLookMpvChild`）——播放中 `WM_MOUSEWHEEL`（-120）→ WebView2 收到 wheel（`deltaY=100`、target=VIDEO、defaultPrevented）、`videoVolume` 100→98、toast「音量 98%」；`WM_LBUTTONDOWN/UP` → 收到 mousedown/mouseup/click 且播放暂停切换。隐藏窗口下点击可转发、Chromium 不处理隐藏窗口的滚轮消息，故滚轮验证在可见窗口（不获焦）下完成；验证后已还原隐藏与清理进程。
+- **体积**：`PVLOOK-Portable-0.0.2.exe` 88,024,576 字节（83.95 MB），sha256 `80a17c1ab234c979fe0660bb4c5ebe85230e826de79c8e7481d89f9cd4707156`。
 
 **v3.0.0 更新（原生 mpv 视频播放内核：4K HEVC 10bit 直接硬解渲染，无转码/无缓存）**：
 - **视频播放层改为原生 mpv 子进程**：`src-tauri/src/mpv.rs` 新增 Win32 子窗口（`WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS`，`WS_EX_TRANSPARENT|WS_EX_NOACTIVATE` 鼠标穿透，位于 WebView 之上）与 mpv `--wid` 嵌入；`--vo=gpu-next --gpu-api=d3d11 --hwdec=d3d11va`（`POT_MPV_HWDEC` 覆盖 hwdec，如 `no`），named-pipe JSON IPC（`\.\pipe\pvlook-mpv-<pid>-<seq>`）实现 loadfile/seek/pause/volume/mute/speed/subtitle/screenshot/get_state/stop/quit；视频全程 **不转码、不写 `media-cache`**，按需解压内嵌 mpv 资源到 `%LOCALAPPDATA%\PVLOOK\bin\mpv-v0.42.0-269-gafd386480-<hash>\`（mpv.exe + `d3dcompiler_43.dll` + `mpv/fonts.conf`）；`POT_MPV_PATH` 可指定外置 mpv.exe。视频层在窗口/全屏/侧栏/控制条变化时由前端发送 rect（CSS→物理像素），停止/切图/切网格/音频模式隐藏子窗口。
@@ -220,7 +222,7 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-0.0.2.exe`（单文件，**88,023,040 字节 = 83.95 MB**，sha256 `21258def20c05e00ce3338428f63518e72764658af8c40b2a0da891b9e0130d5`；旧版 `PVLOOK-Portable-0.0.1.exe` 仍保留在 `dist/`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-0.0.2.exe`（单文件，**88,024,576 字节 = 83.95 MB**，sha256 `80a17c1ab234c979fe0660bb4c5ebe85230e826de79c8e7481d89f9cd4707156`；旧版 `PVLOOK-Portable-0.0.1.exe` 仍保留在 `dist/`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
