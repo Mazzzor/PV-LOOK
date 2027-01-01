@@ -4,91 +4,22 @@
   const core = window.PlayerCore;
   const api = window.potApi;
   const $ = (sel) => document.querySelector(sel);
-  const els = {
-    menubar: $('#menubar'),
-    stageWrap: $('#stage-wrap'),
-    stage: $('#stage'),
-    preview: $('#preview'),
-    image: $('#image'),
-    videoLayer: $('#video-layer'),
-    video: $('#video'),
-    videoSubtitle: $('#video-subtitle'),
-    videoSpinner: $('#video-spinner'),
-    videoSpinnerText: $('#video-spinner-text'),
-    videoMsg: $('#video-msg'),
-    videoBigPlay: $('#video-bigplay'),
-    audioLayer: $('#audio-layer'),
-    audioCoverImg: $('#audio-cover-img'),
-    audioTitle: $('#audio-title'),
-    audioArtist: $('#audio-artist'),
-    audioAlbum: $('#audio-album'),
-    audioFile: $('#audio-file'),
-    audioBigPlay: $('#audio-bigplay'),
-    emptyState: $('#empty-state'),
-    emptyTitle: $('#empty-title'),
-    emptySub: $('#empty-sub'),
-    emptyOpenFile: $('#empty-open-file'),
-    emptyOpenFolder: $('#empty-open-folder'),
-    errorState: $('#error-state'),
-    errorName: $('#error-name'),
-    dropOverlay: $('#drop-overlay'),
-    gridView: $('#grid-view'),
-    gridInfo: $('#grid-info'),
-    gridList: $('#grid-list'),
-    gridInner: $('#grid-inner'),
-    gridEmpty: $('#grid-empty'),
-    sidebar: $('#sidebar'),
-    sideTitle: $('#side-title'),
-    playlistWrap: $('#playlist-wrap'),
-    playlist: $('#playlist'),
-    plSticky: $('#pl-sticky'),
-    sideEmpty: $('#side-empty'),
-    tabAlbum: $('#tab-album'),
-    tabTree: $('#tab-tree'),
-    albumBadge: $('#album-badge'),
-    treePane: $('#side-tree-pane'),
-    albumPane: $('#side-album-pane'),
-    albumWrap: $('#album-wrap'),
-    albumList: $('#album-list'),
-    albumEmpty: $('#album-empty'),
-    btnSidebarClose: $('#btn-sidebar-close'),
-    btnTreeAdd: $('#btn-tree-add'),
-    btnTreeRemove: $('#btn-tree-remove'),
-    btnTreeSort: $('#btn-tree-sort'),
-    treeSearch: $('#tree-search'),
-    btnPrev: $('#btn-prev'),
-    btnSlideshow: $('#btn-slideshow'),
-    btnNext: $('#btn-next'),
-    intervalSelect: $('#interval-select'),
-    ctlVideo: $('#ctl-video'),
-    btnVMute: $('#btn-v-mute'),
-    videoVolume: $('#video-volume'),
-    videoSpeed: $('#video-speed'),
-    btnVSub: $('#btn-v-sub'),
-    progressBuffered: $('#progress-buffered'),
-    progressWrap: $('#progress-wrap'),
-    progressTrack: $('#progress-track'),
-    progressFill: $('#progress-fill'),
-    progressText: $('#progress-text'),
-    btnZoomOut: $('#btn-zoom-out'),
-    zoomLabel: $('#zoom-label'),
-    btnZoomIn: $('#btn-zoom-in'),
-    btnFit: $('#btn-fit'),
-    btnActual: $('#btn-actual'),
-    btnRotateLeft: $('#btn-rotate-left'),
-    btnRotateRight: $('#btn-rotate-right'),
-    btnGrid: $('#btn-grid'),
-    btnRename: $('#btn-rename'),
-    btnDelete: $('#btn-delete'),
-    btnFullscreen: $('#btn-fullscreen'),
-    stName: $('#st-name'),
-    stDims: $('#st-dims'),
-    stIndex: $('#st-index'),
-    stZoom: $('#st-zoom'),
-    stVideo: $('#st-video'),
-    modalRoot: $('#modal-root'),
-    toast: $('#toast'),
-  };
+  const els = {};
+  [
+    'menubar', 'stage-wrap', 'stage', 'preview', 'image', 'video-layer', 'video', 'video-subtitle', 'video-spinner',
+    'video-spinner-text', 'video-msg', 'video-bigplay', 'audio-layer', 'audio-cover-img', 'audio-title', 'audio-artist',
+    'audio-album', 'audio-file', 'audio-bigplay', 'empty-state', 'empty-title', 'empty-sub', 'empty-open-file',
+    'empty-open-folder', 'error-state', 'error-name', 'drop-overlay', 'grid-view', 'grid-info', 'grid-list', 'grid-inner',
+    'grid-empty', 'sidebar', 'side-title', 'playlist-wrap', 'playlist', 'pl-sticky', 'side-empty', 'tab-album', 'tab-tree',
+    'album-badge', 'album-wrap', 'album-list', 'album-empty', 'btn-sidebar-close', 'btn-tree-add', 'btn-tree-remove',
+    'btn-tree-sort', 'tree-search', 'btn-prev', 'btn-slideshow', 'btn-next', 'interval-select', 'ctl-video', 'btn-v-mute',
+    'video-volume', 'video-speed', 'btn-v-sub', 'progress-buffered', 'progress-wrap', 'progress-track', 'progress-fill',
+    'progress-text', 'btn-zoom-out', 'zoom-label', 'btn-zoom-in', 'btn-fit', 'btn-actual', 'btn-rotate-left',
+    'btn-rotate-right', 'btn-grid', 'btn-rename', 'btn-delete', 'btn-fullscreen', 'st-name', 'st-dims', 'st-index',
+    'st-zoom', 'st-video', 'modal-root', 'toast',
+  ].forEach((id) => { els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = document.getElementById(id); });
+  els.treePane = document.getElementById('side-tree-pane');
+  els.albumPane = document.getElementById('side-album-pane');
   const LIMITS = {
     blobMaxBytes: 160 * 1024 * 1024,     // 原图 Blob LRU 字节上限
     blobMaxEntries: 16,                  // 原图 Blob LRU 条数上限
@@ -816,48 +747,29 @@
       dd.appendChild(row);
     });
   }
+  const COMMANDS = {
+    openFile: () => cmdOpenFile(), openFolder: () => cmdOpenFolder(), prev: () => navStep(-1), next: () => navStep(1),
+    first: () => navTo(0), last: () => navTo(state.items.length - 1),
+    toggleSlideshow: () => toggleSlideshow(), togglePlay: () => toggleSlideshow(), toggleMute: () => toggleMute(),
+    toggleSubtitle: () => toggleSubtitle(), pickSubtitle: () => openSubtitleMenu(),
+    speedDown: () => stepSpeed(-1), speedUp: () => stepSpeed(1), zoomIn: () => zoomBy(1.25), zoomOut: () => zoomBy(0.8),
+    fit: () => { if (state.imageState === 'ready') applyFit(); }, actual: () => setActualSize(),
+    rotateLeft: () => rotateBy(-90), rotateRight: () => rotateBy(90),
+    toggleGrid: () => setView(state.view === 'grid' ? 'single' : 'grid'), toggleSidebar: () => toggleSidebar(),
+    toggleFullscreen: () => toggleFullscreen(), toggleAlwaysOnTop: () => toggleAlwaysOnTop(),
+    toggleWheelMode: () => toggleWheelMode(), rename: () => cmdRename(), delete: () => cmdDelete(),
+    reveal: () => { const it = currentItem(); if (it) api.reveal(it.path); },
+    clearMediaCache: () => cmdClearMediaCache(), checkUpdate: () => checkForUpdates({ manual: true }),
+    updateProxySettings: () => openUpdateProxyDialog(), shortcuts: () => showShortcuts(), about: () => showAbout(), quit: () => api.quit(),
+  };
   function runCommand(cmd) {
     if (!cmd) return;
     if (cmd.indexOf('setInterval:') === 0) {
       setSlideshowInterval(Number(cmd.slice('setInterval:'.length)));
       return;
     }
-    switch (cmd) {
-      case 'openFile': cmdOpenFile(); break;
-      case 'openFolder': cmdOpenFolder(); break;
-      case 'prev': navStep(-1); break;
-      case 'next': navStep(1); break;
-      case 'first': navTo(0); break;
-      case 'last': navTo(state.items.length - 1); break;
-      case 'toggleSlideshow': toggleSlideshow(); break;
-      case 'togglePlay': toggleSlideshow(); break;
-      case 'toggleMute': toggleMute(); break;
-      case 'toggleSubtitle': toggleSubtitle(); break;
-      case 'pickSubtitle': openSubtitleMenu(); break;
-      case 'speedDown': stepSpeed(-1); break;
-      case 'speedUp': stepSpeed(1); break;
-      case 'zoomIn': zoomBy(1.25); break;
-      case 'zoomOut': zoomBy(0.8); break;
-      case 'fit': if (state.imageState === 'ready') applyFit(); break;
-      case 'actual': setActualSize(); break;
-      case 'rotateLeft': rotateBy(-90); break;
-      case 'rotateRight': rotateBy(90); break;
-      case 'toggleGrid': setView(state.view === 'grid' ? 'single' : 'grid'); break;
-      case 'toggleSidebar': toggleSidebar(); break;
-      case 'toggleFullscreen': toggleFullscreen(); break;
-      case 'toggleAlwaysOnTop': toggleAlwaysOnTop(); break;
-      case 'toggleWheelMode': toggleWheelMode(); break;
-      case 'rename': cmdRename(); break;
-      case 'delete': cmdDelete(); break;
-      case 'reveal': { const it = currentItem(); if (it) api.reveal(it.path); break; }
-      case 'clearMediaCache': cmdClearMediaCache(); break;
-      case 'checkUpdate': checkForUpdates({ manual: true }); break;
-      case 'updateProxySettings': openUpdateProxyDialog(); break;
-      case 'shortcuts': showShortcuts(); break;
-      case 'about': showAbout(); break;
-      case 'quit': api.quit(); break;
-      default: break;
-    }
+    const fn = COMMANDS[cmd];
+    if (fn) fn();
   }
   async function cmdClearMediaCache() {
     try {
@@ -2843,18 +2755,80 @@
     state.currentRowIndex = r;
     return r;
   }
+  function scrollWindow(total, scroller, rowH, padTop, overscan) {
+    return core.virtualWindow({
+      total: total,
+      scrollTop: Math.max(0, scroller.scrollTop - padTop),
+      viewH: scroller.clientHeight || 420,
+      rowH: rowH,
+      overscan: overscan,
+    });
+  }
+  function syncWindowRows(rowsMap, start, end, createRow, destroyRow) {
+    const drop = destroyRow || ((x) => x.remove());
+    for (const entry of Array.from(rowsMap)) {
+      if (entry[0] < start || entry[0] >= end) {
+        drop(entry[1]);
+        rowsMap.delete(entry[0]);
+      }
+    }
+    const frag = document.createDocumentFragment();
+    let added = 0;
+    for (let i = start; i < end; i++) {
+      if (rowsMap.has(i)) continue;
+      const el = createRow(i);
+      rowsMap.set(i, el);
+      frag.appendChild(el);
+      added++;
+    }
+    return { frag: frag, added: added };
+  }
+  function ensureRowVisible(rowIndex, total, scroller, rowH, padTop, padBottom) {
+    if (rowIndex == null || rowIndex < 0 || rowIndex >= total) return false;
+    const vh = scroller.clientHeight || 420;
+    const maxSt = Math.max(0, total * rowH + padTop + padBottom - vh);
+    const cur = Math.max(0, Math.min(maxSt, scroller.scrollTop));
+    const rowTop = padTop + rowIndex * rowH;
+    let st = cur;
+    if (rowTop < cur + 2) st = rowTop - 2;
+    else if (rowTop + rowH > cur + vh - 2) st = rowTop + rowH - vh + 2;
+    st = Math.max(0, Math.min(maxSt, st));
+    if (Math.abs(st - scroller.scrollTop) > 1) scroller.scrollTop = st;
+    return true;
+  }
+  function makeRowEl(cls, row, top, height, padLeft) {
+    const li = document.createElement('li');
+    li.className = cls;
+    li.dataset.row = String(row);
+    li.style.top = top + 'px';
+    li.style.height = height + 'px';
+    li.style.paddingLeft = padLeft + 'px';
+    return li;
+  }
+  function appendLeaf(li, kind, name) {
+    const arrow = document.createElement('span');
+    arrow.className = 'pl-arrow leaf';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'pl-name';
+    nameEl.textContent = name;
+    if (!kind) { li.append(arrow, nameEl); return; }
+    const icon = document.createElement('span');
+    icon.className = 'pl-icon ' + kind;
+    icon.appendChild(cloneIcon(kind + 'Color'));
+    li.append(arrow, icon, nameEl);
+  }
+  function mediaKindOf(item) {
+    if (core.isVideoFile(item.name)) return 'video';
+    if (core.isAudioFile(item.name)) return 'audio';
+    return 'image';
+  }
   function createPlaylistRow(i, opts) {
     const o = opts || {};
     const sticky = !!o.sticky;
     const row = state.treeFlat[i];
-    const li = document.createElement('li');
-    li.className = 'pl-item pl-' + row.kind + (sticky ? ' pl-sticky-row' : '');
-    li.dataset.row = String(i);
+    const li = makeRowEl('pl-item pl-' + row.kind + (sticky ? ' pl-sticky-row' : ''), i, sticky ? (o.stickyTop || 0) : (PL.padTop + i * PL.rowH), PL.rowH, 4 + (row.depth || 0) * 14);
     li.dataset.kind = row.kind;
     if (sticky) li.dataset.stickyRow = String(i);
-    li.style.top = (sticky ? (o.stickyTop || 0) : (PL.padTop + i * PL.rowH)) + 'px';
-    li.style.height = PL.rowH + 'px';
-    li.style.paddingLeft = (4 + (row.depth || 0) * 14) + 'px';
     if (row.kind === 'folder') {
       li.dataset.path = row.path;
       li.dataset.key = row.key;
@@ -2876,25 +2850,12 @@
       li.dataset.key = row.key;
       li.title = row.path;
       if (row.currentFolder && row.dataIndex >= 0) li.dataset.index = String(row.dataIndex);
-      const arrow = document.createElement('span');
-      arrow.className = 'pl-arrow leaf';
-      const icon = document.createElement('span');
-      icon.className = 'pl-icon ' + (row.isVideo ? 'video' : (row.isAudio ? 'audio' : 'image'));
-      icon.appendChild(cloneIcon(row.isVideo ? 'videoColor' : (row.isAudio ? 'audioColor' : 'imageColor')));
-      const name = document.createElement('span');
-      name.className = 'pl-name';
-      name.textContent = row.name;
-      li.append(arrow, icon, name);
+      appendLeaf(li, row.isVideo ? 'video' : (row.isAudio ? 'audio' : 'image'), row.name);
       if (rowIsCurrent(row)) li.classList.add('current');
       if (row.selected) li.classList.add('selected');
     } else {
       li.dataset.key = row.key || '';
-      const arrow = document.createElement('span');
-      arrow.className = 'pl-arrow leaf';
-      const name = document.createElement('span');
-      name.className = 'pl-name';
-      name.textContent = row.name;
-      li.append(arrow, name);
+      appendLeaf(li, null, row.name);
     }
     return li;
   }
@@ -2940,44 +2901,15 @@
       updateStickyRows(true);
       return;
     }
-    const scroller = els.playlistWrap;
-    const scrollTop = Math.max(0, scroller.scrollTop - PL.padTop);
-    const viewH = scroller.clientHeight || 420;
-    const win = core.virtualWindow({ total: total, scrollTop: scrollTop, viewH: viewH, rowH: PL.rowH, overscan: PL.overscan });
-    const start = win.start;
-    const end = win.end;
-    for (const entry of Array.from(plRows)) {
-      if (entry[0] < start || entry[0] >= end) {
-        entry[1].remove();
-        plRows.delete(entry[0]);
-      }
-    }
-    const frag = document.createDocumentFragment();
-    let added = 0;
-    for (let i = start; i < end; i++) {
-      if (plRows.has(i)) continue;
-      const li = createPlaylistRow(i);
-      plRows.set(i, li);
-      frag.appendChild(li);
-      added++;
-    }
-    if (added) els.playlist.appendChild(frag);
+    const win = scrollWindow(total, els.playlistWrap, PL.rowH, PL.padTop, PL.overscan);
+    const res = syncWindowRows(plRows, win.start, win.end, (i) => createPlaylistRow(i));
+    if (res.added) els.playlist.appendChild(res.frag);
     perfStats.playlistRowsRendered = plRows.size;
     perfStats.playlistWindows++;
     updateStickyRows(false);
   }
   function ensurePlaylistRowVisible(rowIndex) {
-    if (rowIndex == null || rowIndex < 0 || rowIndex >= state.treeFlat.length) return;
-    const scroller = els.playlistWrap;
-    const vh = scroller.clientHeight || 420;
-    const maxSt = Math.max(0, state.treeFlat.length * PL.rowH + PL.padTop + PL.padBottom - vh);
-    const cur = Math.max(0, Math.min(maxSt, scroller.scrollTop));
-    const rowTop = PL.padTop + rowIndex * PL.rowH;
-    let st = cur;
-    if (rowTop < cur + 2) st = rowTop - 2;
-    else if (rowTop + PL.rowH > cur + vh - 2) st = rowTop + PL.rowH - vh + 2;
-    st = Math.max(0, Math.min(maxSt, st));
-    if (Math.abs(st - scroller.scrollTop) > 1) scroller.scrollTop = st;
+    if (!ensureRowVisible(rowIndex, state.treeFlat.length, els.playlistWrap, PL.rowH, PL.padTop, PL.padBottom)) return;
     renderPlaylistWindow();
   }
   function scheduleRevealCurrentFolder() {
@@ -3056,26 +2988,12 @@
   }
   function createAlbumRow(i) {
     const item = albumView[i];
-    const li = document.createElement('li');
-    const isVideo = core.isVideoFile(item.name);
-    const isAudio = core.isAudioFile(item.name);
-    li.className = 'pl-item pl-album-item' + (isVideo ? ' pl-album-video' : (isAudio ? ' pl-album-audio' : ' pl-album-image'));
-    li.dataset.row = String(i);
+    const kind = mediaKindOf(item);
+    const li = makeRowEl('pl-item pl-album-item pl-album-' + kind, i, ALBUM.padTop + i * ALBUM.rowH, ALBUM.rowH, 4);
     li.dataset.path = item.path || '';
     li.dataset.key = 'album:' + core.albumKey(item.path);
     li.title = item.path || item.name || '';
-    li.style.top = (ALBUM.padTop + i * ALBUM.rowH) + 'px';
-    li.style.height = ALBUM.rowH + 'px';
-    li.style.paddingLeft = '4px';
-    const arrow = document.createElement('span');
-    arrow.className = 'pl-arrow leaf';
-    const icon = document.createElement('span');
-    icon.className = 'pl-icon ' + (isVideo ? 'video' : (isAudio ? 'audio' : 'image'));
-    icon.appendChild(cloneIcon(isVideo ? 'videoColor' : (isAudio ? 'audioColor' : 'imageColor')));
-    const name = document.createElement('span');
-    name.className = 'pl-name';
-    name.textContent = item.name;
-    li.append(arrow, icon, name);
+    appendLeaf(li, kind, item.name);
     const curKey = albumCurrentKey();
     if (curKey && core.albumKey(item.path) === curKey) li.classList.add('current');
     if (state.albumSelectedKey && core.albumKey(item.path) === state.albumSelectedKey) li.classList.add('selected');
@@ -3095,42 +3013,13 @@
       if (albumRows.size) { els.albumList.innerHTML = ''; albumRows.clear(); }
       return;
     }
-    const scroller = els.albumWrap;
-    const viewH = scroller.clientHeight || 420;
-    const scrollTop = Math.max(0, scroller.scrollTop - ALBUM.padTop);
-    const win = core.virtualWindow({ total: total, scrollTop: scrollTop, viewH: viewH, rowH: ALBUM.rowH, overscan: ALBUM.overscan });
-    const start = win.start;
-    const end = win.end;
-    for (const entry of Array.from(albumRows)) {
-      if (entry[0] < start || entry[0] >= end) {
-        entry[1].remove();
-        albumRows.delete(entry[0]);
-      }
-    }
-    const frag = document.createDocumentFragment();
-    let added = 0;
-    for (let i = start; i < end; i++) {
-      if (albumRows.has(i)) continue;
-      const li = createAlbumRow(i);
-      albumRows.set(i, li);
-      frag.appendChild(li);
-      added++;
-    }
-    if (added) els.albumList.appendChild(frag);
+    const win = scrollWindow(total, els.albumWrap, ALBUM.rowH, ALBUM.padTop, ALBUM.overscan);
+    const res = syncWindowRows(albumRows, win.start, win.end, (i) => createAlbumRow(i));
+    if (res.added) els.albumList.appendChild(res.frag);
   }
   function ensureAlbumRowVisible(rowIndex) {
-    if (rowIndex == null || rowIndex < 0 || rowIndex >= albumView.length) return;
-    const scroller = els.albumWrap;
-    if (!scroller) return;
-    const vh = scroller.clientHeight || 420;
-    const maxSt = Math.max(0, albumView.length * ALBUM.rowH + ALBUM.padTop + ALBUM.padBottom - vh);
-    const cur = Math.max(0, Math.min(maxSt, scroller.scrollTop));
-    const rowTop = ALBUM.padTop + rowIndex * ALBUM.rowH;
-    let st = cur;
-    if (rowTop < cur + 2) st = rowTop - 2;
-    else if (rowTop + ALBUM.rowH > cur + vh - 2) st = rowTop + ALBUM.rowH - vh + 2;
-    st = Math.max(0, Math.min(maxSt, st));
-    if (Math.abs(st - scroller.scrollTop) > 1) scroller.scrollTop = st;
+    if (!els.albumWrap) return;
+    if (!ensureRowVisible(rowIndex, albumView.length, els.albumWrap, ALBUM.rowH, ALBUM.padTop, ALBUM.padBottom)) return;
     renderAlbumWindow();
   }
   function updateAlbumHighlight(scrollIntoView) {
@@ -3617,9 +3506,8 @@
   }
   function createGridCell(i) {
     const item = state.items[i];
-    const cols = gridLayoutState.cols;
-    const col = i % cols;
-    const row = Math.floor(i / cols);
+    const col = i % gridLayoutState.cols;
+    const row = Math.floor(i / gridLayoutState.cols);
     const cell = document.createElement('button');
     cell.type = 'button';
     cell.className = 'grid-cell';
@@ -3633,37 +3521,21 @@
     cell.style.height = GRID.cellH + 'px';
     const thumb = document.createElement('div');
     thumb.className = 'grid-thumb';
-    if (core.isAudioFile(item.name)) {
-      thumb.classList.add('audio-thumb');
-      thumb.appendChild(cloneIcon('audioColor'));
-      const aext = document.createElement('span');
-      aext.className = 'video-ext';
-      aext.textContent = core.extOf(item.name).toUpperCase();
-      const aidx = document.createElement('span');
-      aidx.className = 'grid-idx';
-      aidx.textContent = String(i + 1);
-      thumb.append(aext, aidx);
-      const acap = document.createElement('div');
-      acap.className = 'grid-name';
-      acap.textContent = item.name;
-      cell.append(thumb, acap);
-      cell.addEventListener('click', () => { openIndex(i); });
-      return cell;
-    }
-    if (core.isVideoFile(item.name)) {
-      thumb.classList.add('video-thumb');
-      thumb.appendChild(cloneIcon('videoColor'));
-      const vext = document.createElement('span');
-      vext.className = 'video-ext';
-      vext.textContent = core.extOf(item.name).toUpperCase();
-      const vidx = document.createElement('span');
-      vidx.className = 'grid-idx';
-      vidx.textContent = String(i + 1);
-      thumb.append(vext, vidx);
-      const vcap = document.createElement('div');
-      vcap.className = 'grid-name';
-      vcap.textContent = item.name;
-      cell.append(thumb, vcap);
+    const kind = mediaKindOf(item);
+    const idx = document.createElement('span');
+    idx.className = 'grid-idx';
+    idx.textContent = String(i + 1);
+    const cap = document.createElement('div');
+    cap.className = 'grid-name';
+    cap.textContent = item.name;
+    if (kind !== 'image') {
+      thumb.classList.add(kind + '-thumb');
+      thumb.appendChild(cloneIcon(kind + 'Color'));
+      const ext = document.createElement('span');
+      ext.className = 'video-ext';
+      ext.textContent = core.extOf(item.name).toUpperCase();
+      thumb.append(ext, idx);
+      cell.append(thumb, cap);
       cell.addEventListener('click', () => { openIndex(i); });
       return cell;
     }
@@ -3675,20 +3547,9 @@
       if (!thumb.classList.contains('broken') && img.naturalWidth > 0) img.classList.add('thumb-ready');
     });
     img.addEventListener('error', () => { thumb.classList.add('broken'); });
-    const idx = document.createElement('span');
-    idx.className = 'grid-idx';
-    idx.textContent = String(i + 1);
     thumb.append(img, idx);
-    const cap = document.createElement('div');
-    cap.className = 'grid-name';
-    cap.textContent = item.name;
     cell.append(thumb, cap);
-    const slot = {
-      img: img,
-      key: '',
-      thumbJob: null,
-      onBroken: function () { thumb.classList.add('broken'); },
-    };
+    const slot = { img: img, key: '', thumbJob: null, onBroken: function () { thumb.classList.add('broken'); } };
     cell._slot = slot;
     cell.addEventListener('click', () => { openIndex(i); });
     requestThumb(item, slot);
@@ -3733,34 +3594,18 @@
     const list = els.gridList;
     const cols = gridLayoutState.cols;
     const rowStep = GRID.cellH + GRID.gap;
-    const scrollTop = list.scrollTop;
-    const vh = list.clientHeight || 600;
     const win = core.virtualWindow({
       total: gridLayoutState.rows,
-      scrollTop: Math.max(0, scrollTop - GRID.padTop),
-      viewH: vh,
+      scrollTop: Math.max(0, list.scrollTop - GRID.padTop),
+      viewH: list.clientHeight || 600,
       rowH: rowStep,
       overscan: GRID.overscanRows,
     });
     const start = Math.min(total, win.start * cols);
     const end = Math.min(total, win.end * cols);
     if (!force && start === gridLayoutState.winStart && end === gridLayoutState.winEnd) return;
-    for (const entry of Array.from(gridRows)) {
-      if (entry[0] < start || entry[0] >= end) {
-        destroyGridCell(entry[1]);
-        gridRows.delete(entry[0]);
-      }
-    }
-    const frag = document.createDocumentFragment();
-    let added = 0;
-    for (let i = start; i < end; i++) {
-      if (gridRows.has(i)) continue;
-      const cell = createGridCell(i);
-      gridRows.set(i, cell);
-      frag.appendChild(cell);
-      added++;
-    }
-    if (added) els.gridInner.appendChild(frag);
+    const res = syncWindowRows(gridRows, start, end, (i) => createGridCell(i), destroyGridCell);
+    if (res.added) els.gridInner.appendChild(res.frag);
     gridLayoutState.winStart = start;
     gridLayoutState.winEnd = end;
     perfStats.gridCellsRendered = gridRows.size;
@@ -3770,8 +3615,7 @@
   function ensureGridCellVisible(i) {
     if (i < 0 || i >= state.items.length) return;
     const list = els.gridList;
-    const cols = gridLayoutState.cols;
-    const row = Math.floor(i / cols);
+    const row = Math.floor(i / gridLayoutState.cols);
     const rowStep = GRID.cellH + GRID.gap;
     const vh = list.clientHeight || 600;
     const top = GRID.padTop + row * rowStep;
@@ -5153,34 +4997,22 @@
     });
   }
   function bindEvents() {
-    bindClick(els.btnPrev, () => runCommand('prev'));
-    bindClick(els.btnNext, () => runCommand('next'));
-    bindClick(els.btnSlideshow, () => runCommand('toggleSlideshow'));
-    bindClick(els.btnZoomIn, () => runCommand('zoomIn'));
-    bindClick(els.btnZoomOut, () => runCommand('zoomOut'));
-    bindClick(els.zoomLabel, () => runCommand('fit'));
-    bindClick(els.btnFit, () => runCommand('fit'));
-    bindClick(els.btnActual, () => runCommand('actual'));
-    bindClick(els.btnRotateLeft, () => runCommand('rotateLeft'));
-    bindClick(els.btnRotateRight, () => runCommand('rotateRight'));
-    bindClick(els.btnGrid, () => runCommand('toggleGrid'));
-    bindClick(els.btnRename, () => runCommand('rename'));
-    bindClick(els.btnDelete, () => runCommand('delete'));
-    bindClick(els.btnFullscreen, () => runCommand('toggleFullscreen'));
-    bindClick(els.btnSidebarClose, () => runCommand('toggleSidebar'));
-    if (els.btnVMute) bindClick(els.btnVMute, () => toggleMute());
+    const clickCmds = {
+      btnPrev: 'prev', btnNext: 'next', btnSlideshow: 'toggleSlideshow', btnZoomIn: 'zoomIn', btnZoomOut: 'zoomOut',
+      zoomLabel: 'fit', btnFit: 'fit', btnActual: 'actual', btnRotateLeft: 'rotateLeft', btnRotateRight: 'rotateRight',
+      btnGrid: 'toggleGrid', btnRename: 'rename', btnDelete: 'delete', btnFullscreen: 'toggleFullscreen',
+      btnSidebarClose: 'toggleSidebar', emptyOpenFile: 'openFile', emptyOpenFolder: 'openFolder',
+    };
+    Object.keys(clickCmds).forEach((k) => bindClick(els[k], () => runCommand(clickCmds[k])));
+    bindClick(els.btnVMute, () => toggleMute());
     if (els.videoVolume) els.videoVolume.addEventListener('input', () => setVideoVolume(Number(els.videoVolume.value)));
     if (els.videoSpeed) els.videoSpeed.addEventListener('change', () => { setVideoSpeed(Number(els.videoSpeed.value)); try { els.videoSpeed.blur(); } catch (e) { /* ignore */ } });
     if (els.btnVSub) bindClick(els.btnVSub, () => { if (state.sub.cues.length) toggleSubtitle(); else openSubtitleMenu(); });
-    videoEl.addEventListener('loadedmetadata', onVideoLoadedMetadata);
-    videoEl.addEventListener('loadeddata', onVideoLoadedData);
-    videoEl.addEventListener('timeupdate', onVideoTimeUpdate);
-    videoEl.addEventListener('progress', onVideoProgress);
-    videoEl.addEventListener('play', onVideoPlayPause);
-    videoEl.addEventListener('pause', onVideoPlayPause);
-    videoEl.addEventListener('ended', onVideoEnded);
-    videoEl.addEventListener('error', onVideoError);
-    videoEl.addEventListener('playing', onVideoPlayPause);
+    const videoEvents = {
+      loadedmetadata: onVideoLoadedMetadata, loadeddata: onVideoLoadedData, timeupdate: onVideoTimeUpdate, progress: onVideoProgress,
+      play: onVideoPlayPause, pause: onVideoPlayPause, ended: onVideoEnded, error: onVideoError, playing: onVideoPlayPause,
+    };
+    Object.keys(videoEvents).forEach((ev) => videoEl.addEventListener(ev, videoEvents[ev]));
     ['loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough', 'stalled', 'suspend', 'waiting', 'emptied', 'abort', 'error'].forEach((evName) => {
       videoEl.addEventListener(evName, () => {
         if (!state.video.active) return;
@@ -5189,8 +5021,6 @@
     });
     els.video.addEventListener('click', (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); });
     if (els.audioLayer) els.audioLayer.addEventListener('click', (e) => { e.stopPropagation(); if (state.video.active) toggleSlideshow(); });
-    bindClick(els.emptyOpenFile, () => runCommand('openFile'));
-    bindClick(els.emptyOpenFolder, () => runCommand('openFolder'));
     bindClick(document.getElementById('btn-win-min'), () => { if (api.minimize) api.minimize(); });
     bindClick(document.getElementById('btn-win-max'), () => { if (api.toggleMaximize) api.toggleMaximize(); });
     bindClick(document.getElementById('btn-win-close'), () => { if (api.quit) api.quit(); });
@@ -5200,8 +5030,7 @@
       if (!t || !t.closest) return;
       const li = t.closest('.pl-item');
       if (!li) return;
-      const rowIdx = Number(li.dataset.row);
-      const row = state.treeFlat[rowIdx];
+      const row = state.treeFlat[Number(li.dataset.row)];
       if (!row) return;
       if (row.kind === 'folder') {
         if (t.closest('.pl-arrow')) { e.stopPropagation(); onTreeArrowClick(row); return; }
@@ -5220,8 +5049,7 @@
       if (!t || !t.closest) return;
       const li = t.closest('.pl-item');
       if (!li) return;
-      const idx = Number(li.dataset.row);
-      const item = albumView[idx];
+      const item = albumView[Number(li.dataset.row)];
       if (item) await openAlbumItem(item);
     });
     bindClick(els.btnTreeAdd, () => { if (state.sideTab === 'album') cmdAlbumAdd(); else cmdTreeAdd(); });
@@ -5247,12 +5075,13 @@
         }
       }
     });
+    const bumpError = () => { perfStats.errors = (perfStats.errors || 0) + 1; };
     window.addEventListener('error', (ev) => {
-      perfStats.errors = (perfStats.errors || 0) + 1;
+      bumpError();
       try { console.error('[window error] ' + ((ev && ev.message) || String(ev))); } catch (e) { /* ignore */ }
     });
     window.addEventListener('unhandledrejection', (ev) => {
-      perfStats.errors = (perfStats.errors || 0) + 1;
+      bumpError();
       const r = ev && ev.reason;
       try { console.error('[unhandledrejection] ' + ((r && (r.stack || r.message)) || String(r))); } catch (e) { /* ignore */ }
     });
@@ -5267,9 +5096,7 @@
       try { els.progressWrap.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       seekFromEvent(e);
     });
-    els.progressWrap.addEventListener('pointermove', (e) => {
-      if (seeking) seekFromEvent(e);
-    });
+    els.progressWrap.addEventListener('pointermove', (e) => { if (seeking) seekFromEvent(e); });
     const endSeek = (e) => {
       if (!seeking) return;
       seeking = false;
@@ -5289,7 +5116,7 @@
       if (e.target && e.target.closest && e.target.closest('.grid-cell')) return;
       runCommand('toggleFullscreen');
     });
-    const usesTauriDrop = api.onFileDrop ? api.onFileDrop(function (paths, kind) {
+    const usesTauriDrop = api.onFileDrop ? api.onFileDrop((paths, kind) => {
       if (kind === 'enter') { dragDepth = 1; els.dropOverlay.hidden = false; }
       else if (kind === 'leave') { dragDepth = 0; els.dropOverlay.hidden = true; }
       else if (kind === 'drop') {
@@ -5306,7 +5133,7 @@
     }
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('contextmenu', onContextMenuGlobal, true);
-    document.addEventListener('click', () => { if (ctxMenuEl) closeContextMenu(); });
+    document.addEventListener('click', () => { if (ctxMenuEl) closeContextMenu(); if (openMenuKey) closeMenus(); });
     window.addEventListener('blur', () => { if (ctxMenuEl) closeContextMenu(); if (openMenuKey) closeMenus(); });
     const scrollInMenu = (e) => {
       const t = e && e.target;
@@ -5316,10 +5143,7 @@
       if (ctxMenuEl) closeContextMenu();
       if (openMenuKey && !scrollInMenu(e)) closeMenus();
     }, true);
-    window.addEventListener('wheel', (e) => {
-      if (openMenuKey && !scrollInMenu(e)) closeMenus();
-    }, { capture: true, passive: true });
-    document.addEventListener('click', () => { if (openMenuKey) closeMenus(); });
+    window.addEventListener('wheel', (e) => { if (openMenuKey && !scrollInMenu(e)) closeMenus(); }, { capture: true, passive: true });
     window.addEventListener('resize', () => { if (openMenuKey) closeMenus(); relayout(); });
     if (typeof ResizeObserver !== 'undefined') {
       let roTimer = 0;
@@ -5466,7 +5290,8 @@
   }
   function onKeyDown(e) {
     if (!els.modalRoot.hidden) return;
-    if (e.key === 'Escape') {
+    const key = e.key;
+    if (key === 'Escape') {
       if (ctxMenuEl) { closeContextMenu(); return; }
       if (openMenuKey) { closeMenus(); return; }
       if (state.view === 'grid') { setView('single'); return; }
@@ -5475,41 +5300,32 @@
     }
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (ctrl) {
-      const k = String(e.key || '').toLowerCase();
-      if (k === 'o') { e.preventDefault(); runCommand(e.shiftKey ? 'openFolder' : 'openFile'); return; }
-      if (k === 'b') { e.preventDefault(); runCommand('toggleSidebar'); return; }
-      if (k === 't') { e.preventDefault(); runCommand('toggleAlwaysOnTop'); return; }
-      if (k === 'e') { e.preventDefault(); runCommand('reveal'); return; }
-      if (k === 'f') {
-        e.preventDefault();
-        if (!state.sidebarVisible) toggleSidebar();
-        try { els.treeSearch.focus(); els.treeSearch.select(); } catch (err) { /* ignore */ }
-        return;
-      }
+    if (e.ctrlKey || e.metaKey) {
+      const k = String(key || '').toLowerCase();
+      const map = {
+        o: () => runCommand(e.shiftKey ? 'openFolder' : 'openFile'),
+        b: () => runCommand('toggleSidebar'),
+        t: () => runCommand('toggleAlwaysOnTop'),
+        e: () => runCommand('reveal'),
+        f: () => { if (!state.sidebarVisible) toggleSidebar(); try { els.treeSearch.focus(); els.treeSearch.select(); } catch (err) { /* ignore */ } },
+      };
+      if (map[k]) { e.preventDefault(); map[k](); }
       return;
     }
     if (e.altKey) return;
-    const key = e.key;
+    const run = (fn) => { e.preventDefault(); fn(); };
     if (state.view === 'single' && state.video.active) {
-      if (key === ' ' || key === 'k' || key === 'K') { e.preventDefault(); toggleSlideshow(); return; }
-      if (key === 'ArrowLeft') { e.preventDefault(); videoSeekBy(e.shiftKey ? -30 : -5); return; }
-      if (key === 'ArrowRight') { e.preventDefault(); videoSeekBy(e.shiftKey ? 30 : 5); return; }
-      if (key === 'Home') { e.preventDefault(); videoSeek(0); return; }
-      if (key === 'End') { e.preventDefault(); videoSeek((state.video.duration || 0) - 0.1); return; }
-      if (key === 'ArrowUp' || key === 'PageUp') { e.preventDefault(); navStep(-1); return; }
-      if (key === 'ArrowDown' || key === 'PageDown') { e.preventDefault(); navStep(1); return; }
-      if (key === 'm' || key === 'M') { e.preventDefault(); toggleMute(); return; }
-      if (key === '[') { e.preventDefault(); stepSpeed(-1); return; }
-      if (key === ']') { e.preventDefault(); stepSpeed(1); return; }
-      if (key === 'v' || key === 'V') { e.preventDefault(); toggleSubtitle(); return; }
-      if (key === 'g' || key === 'G') { e.preventDefault(); setView('grid'); return; }
-      if (key === 'f' || key === 'F11') { e.preventDefault(); runCommand('toggleFullscreen'); return; }
-      if (key === 'F1' || key === 'h' || key === 'H') { e.preventDefault(); showShortcuts(); return; }
-      if (key === 'F2') { e.preventDefault(); cmdRename(); return; }
-      if (key === 'Delete') { e.preventDefault(); cmdDelete(); return; }
-      if (key === 'Escape') return;
+      const vk = {
+        ' ': () => toggleSlideshow(), k: () => toggleSlideshow(), K: () => toggleSlideshow(),
+        ArrowLeft: () => videoSeekBy(e.shiftKey ? -30 : -5), ArrowRight: () => videoSeekBy(e.shiftKey ? 30 : 5),
+        Home: () => videoSeek(0), End: () => videoSeek((state.video.duration || 0) - 0.1),
+        ArrowUp: () => navStep(-1), PageUp: () => navStep(-1), ArrowDown: () => navStep(1), PageDown: () => navStep(1),
+        m: () => toggleMute(), M: () => toggleMute(), '[': () => stepSpeed(-1), ']': () => stepSpeed(1),
+        v: () => toggleSubtitle(), V: () => toggleSubtitle(), g: () => setView('grid'), G: () => setView('grid'),
+        f: () => runCommand('toggleFullscreen'), F11: () => runCommand('toggleFullscreen'),
+        F1: () => showShortcuts(), h: () => showShortcuts(), H: () => showShortcuts(), F2: () => cmdRename(), Delete: () => cmdDelete(),
+      };
+      if (vk[key]) run(vk[key]);
       return;
     }
     if (state.view === 'single' && !state.video.active) {
@@ -5518,77 +5334,33 @@
     }
     if (state.view === 'grid') {
       const cols = gridLayoutState.cols || 1;
-      if (key === 'ArrowRight') { e.preventDefault(); moveGridSelection(1); return; }
-      if (key === 'ArrowLeft') { e.preventDefault(); moveGridSelection(-1); return; }
-      if (key === 'ArrowDown') { e.preventDefault(); moveGridSelection(cols); return; }
-      if (key === 'ArrowUp') { e.preventDefault(); moveGridSelection(-cols); return; }
-      if (key === 'Enter') {
-        e.preventDefault();
-        if (state.gridSelected >= 0) openIndex(state.gridSelected);
-        return;
-      }
-      if (key === 'Home') { e.preventDefault(); state.gridSelected = 0; updateGridHighlight(true); return; }
-      if (key === 'End') { e.preventDefault(); state.gridSelected = Math.max(0, state.items.length - 1); updateGridHighlight(true); return; }
-      if (key === 'g' || key === 'G') { e.preventDefault(); setView('single'); return; }
-      if (key === ' ') { e.preventDefault(); els.gridList.scrollBy({ top: els.gridList.clientHeight * 0.85 }); return; }
-      if (key === 'PageDown') { e.preventDefault(); els.gridList.scrollBy({ top: els.gridList.clientHeight * 0.85 }); return; }
-      if (key === 'PageUp') { e.preventDefault(); els.gridList.scrollBy({ top: -els.gridList.clientHeight * 0.85 }); return; }
-      if (key === 'F2') { e.preventDefault(); cmdRename(); return; }
-      if (key === 'Delete') {
-        e.preventDefault();
-        const target = state.gridSelected >= 0 ? state.gridSelected : state.index;
-        if (target >= 0 && target !== state.index) loadImage(target);
-        cmdDelete();
-        return;
-      }
-      if (key === 'F11' || key === 'f' || key === 'F') { e.preventDefault(); runCommand('toggleFullscreen'); return; }
-      if (key === 'F1' || key === 'h' || key === 'H') { e.preventDefault(); showShortcuts(); return; }
+      const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols };
+      if (moves[key] != null) { e.preventDefault(); moveGridSelection(moves[key]); return; }
+      const gk = {
+        g: () => setView('single'), G: () => setView('single'),
+        ' ': () => els.gridList.scrollBy({ top: els.gridList.clientHeight * 0.85 }),
+        PageDown: () => els.gridList.scrollBy({ top: els.gridList.clientHeight * 0.85 }),
+        PageUp: () => els.gridList.scrollBy({ top: -els.gridList.clientHeight * 0.85 }),
+        Home: () => { state.gridSelected = 0; updateGridHighlight(true); },
+        End: () => { state.gridSelected = Math.max(0, state.items.length - 1); updateGridHighlight(true); },
+        Enter: () => { if (state.gridSelected >= 0) openIndex(state.gridSelected); },
+        F2: () => cmdRename(),
+        Delete: () => { const target = state.gridSelected >= 0 ? state.gridSelected : state.index; if (target >= 0 && target !== state.index) loadImage(target); cmdDelete(); },
+        F11: () => runCommand('toggleFullscreen'), f: () => runCommand('toggleFullscreen'), F: () => runCommand('toggleFullscreen'),
+        F1: () => showShortcuts(), h: () => showShortcuts(), H: () => showShortcuts(),
+      };
+      if (gk[key]) run(gk[key]);
       return;
     }
-    switch (key) {
-      case 'ArrowLeft':
-      case 'PageUp':
-        e.preventDefault(); navStep(-1); break;
-      case 'ArrowRight':
-      case 'PageDown':
-        e.preventDefault(); navStep(1); break;
-      case 'Home':
-        e.preventDefault(); navTo(0); break;
-      case 'End':
-        e.preventDefault(); navTo(state.items.length - 1); break;
-      case ' ':
-        e.preventDefault(); toggleSlideshow(); break;
-      case '+':
-      case '=':
-        e.preventDefault(); zoomBy(1.25); break;
-      case '-':
-      case '_':
-        e.preventDefault(); zoomBy(0.8); break;
-      case '0':
-        e.preventDefault(); runCommand('fit'); break;
-      case '1':
-        e.preventDefault(); runCommand('actual'); break;
-      case 'r':
-        e.preventDefault(); rotateBy(90); break;
-      case 'R':
-        e.preventDefault(); rotateBy(-90); break;
-      case 'g':
-      case 'G':
-        e.preventDefault(); setView('grid'); break;
-      case 'f':
-      case 'F11':
-        e.preventDefault(); runCommand('toggleFullscreen'); break;
-      case 'F1':
-      case 'h':
-      case 'H':
-        e.preventDefault(); showShortcuts(); break;
-      case 'F2':
-        e.preventDefault(); cmdRename(); break;
-      case 'Delete':
-        e.preventDefault(); cmdDelete(); break;
-      default:
-        break;
-    }
+    const sk = {
+      ArrowLeft: () => navStep(-1), PageUp: () => navStep(-1), ArrowRight: () => navStep(1), PageDown: () => navStep(1),
+      Home: () => navTo(0), End: () => navTo(state.items.length - 1), ' ': () => toggleSlideshow(),
+      '+': () => zoomBy(1.25), '=': () => zoomBy(1.25), '-': () => zoomBy(0.8), '_': () => zoomBy(0.8),
+      '0': () => runCommand('fit'), '1': () => runCommand('actual'), r: () => rotateBy(90), R: () => rotateBy(-90),
+      g: () => setView('grid'), G: () => setView('grid'), f: () => runCommand('toggleFullscreen'), F11: () => runCommand('toggleFullscreen'),
+      F1: () => showShortcuts(), h: () => showShortcuts(), H: () => showShortcuts(), F2: () => cmdRename(), Delete: () => cmdDelete(),
+    };
+    if (sk[key]) run(sk[key]);
   }
   function sanitizeClientPrefs(raw) {
     const out = {};
@@ -5772,165 +5544,110 @@
       menuBadge: !!(helpBtn && helpBtn.classList.contains('has-update')),
     };
   }
+  function lumaFromDraw(draw, w, h) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    draw(ctx, w, h);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    let sum = 0, nonBlack = 0, maxL = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      sum += l;
+      if (l > 12) nonBlack++;
+      if (l > maxL) maxL = l;
+    }
+    const n = d.length / 4;
+    return { avgLuma: +(sum / n).toFixed(2), nonBlackRatio: +(nonBlack / n).toFixed(3), maxLuma: Math.round(maxL) };
+  }
+  function rectInfo(el) {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), visible: r.width > 0 && r.height > 0 };
+  }
+  function activeDropdown() { return document.querySelector('.dropdown:not([hidden])'); }
+  function dropdownItem(dd, label) {
+    if (!dd) return null;
+    return Array.prototype.find.call(dd.querySelectorAll('.menu-item'), (x) => x.querySelector('.menu-label').textContent === label) || null;
+  }
   window.__pot = {
-    snapshot: function () {
+    snapshot() {
       const item = currentItem();
+      const v = state.video;
+      const isMpv = v.engine === 'mpv';
+      const m = v.meta || {};
       let plCur = null;
-      for (const entry of plRows) {
-        if (rowIsCurrent(state.treeFlat[entry[0]])) { plCur = entry[1]; break; }
-      }
+      for (const entry of plRows) { if (rowIsCurrent(state.treeFlat[entry[0]])) { plCur = entry[1]; break; } }
       let gridCur = -1;
-      for (const entry of gridRows) {
-        if (entry[0] === state.index) { gridCur = entry[0]; break; }
+      for (const entry of gridRows) { if (entry[0] === state.index) { gridCur = entry[0]; break; } }
+      const mq = (sel) => els.modalRoot.querySelector(sel);
+      const modalInput = mq('input');
+      const modalErr = mq('.modal-error');
+      const modalTitle = mq('.modal-head h3');
+      const modalBody = mq('.modal-body');
+      const curChain = currentFolderChainKeys();
+      let collapsedLoaded = 0;
+      for (const n of state.tree.nodes.values()) {
+        if (n.loaded && !n.expanded && !n.isRoot && state.tree.roots.indexOf(n.key) < 0 && !curChain.has(n.key)) collapsedLoaded++;
       }
-      const modalInput = els.modalRoot.querySelector('input');
-      const modalErr = els.modalRoot.querySelector('.modal-error');
-      const modalTitle = els.modalRoot.querySelector('.modal-head h3');
       return {
-        folder: state.folder,
-        folderName: state.folderName,
-        count: state.items.length,
-        index: state.index,
-        name: item ? item.name : null,
-        path: item ? item.path : null,
-        size: item ? item.size : 0,
-        items: state.items.map((it) => it.name),
-        imageState: state.imageState,
-        contentState: state.contentState,
-        lastContent: state.lastContent,
-        naturalW: state.naturalW,
-        naturalH: state.naturalH,
-        scale: state.scale,
-        zoomMode: state.zoomMode,
-        rotation: state.rotation,
-        panX: state.panX,
-        panY: state.panY,
-        view: state.view,
-        gridVisible: !els.gridView.hidden,
-        gridCells: gridRows.size,
-        gridCurrent: gridCur,
-        gridSelected: state.gridSelected,
-        previewVisible: !!state.previewVisible,
-        previewSource: state.previewSource,
-        sidebarVisible: state.sidebarVisible,
-        sidebarWidth: els.sidebar.getBoundingClientRect().width,
-        sideTab: state.sideTab,
-        albumCount: state.album.length,
-        albumNames: state.album.map((it) => it.name),
-        albumViewNames: albumView.map((it) => it.name),
-        albumBadge: els.albumBadge ? els.albumBadge.textContent : '',
-        albumSelected: state.albumSelectedKey,
-        albumSearchQuery: state.albumSearchQuery,
-        albumEmptyVisible: !!(els.albumEmpty && !els.albumEmpty.hidden),
-        albumEmptyText: els.albumEmpty ? els.albumEmpty.textContent : '',
-        albumPaneVisible: !!(els.albumPane && !els.albumPane.hidden),
-        treePaneVisible: !!(els.treePane && !els.treePane.hidden),
-        albumRowsRendered: albumRows.size,
-        albumCap: albumCapLimit,
-        errorCount: perfStats.errors || 0,
-        searchRebuilds: perfStats.searchRebuilds || 0,
-        toastTruncated: state.truncatedToastShown,
-        treeDataMaxNodes: treeDataMaxNodes,
-        treeDataPurged: perfStats.treeDataPurged || 0,
-        treeLoadedNodes: Array.from(state.tree.nodes.values()).filter((n) => n.loaded).length,
-        treeCollapsedLoadedNodes: (function () {
-          const chain = currentFolderChainKeys();
-          let c = 0;
-          for (const n of state.tree.nodes.values()) {
-            if (n.loaded && !n.expanded && !n.isRoot && state.tree.roots.indexOf(n.key) < 0 && !chain.has(n.key)) c++;
-          }
-          return c;
-        })(),
-        treeAccessTick: treeAccessTick,
-        slideshowActive: state.slideshow.active,
-        slideshowInterval: state.slideshow.intervalMs,
-        slideshowElapsed: state.slideshow.elapsedMs,
-        progressWidth: els.progressFill.style.width,
-        progressText: els.progressText.textContent,
-        playlistCount: plRows.size,
-        playlistCurrent: plCur ? Number(plCur.dataset.index) : -1,
-        playlistCurrentName: plCur ? plCur.querySelector('.pl-name').textContent : null,
-        panelTitle: els.sideTitle ? els.sideTitle.textContent : '',
+        folder: state.folder, folderName: state.folderName, count: state.items.length, index: state.index,
+        name: item ? item.name : null, path: item ? item.path : null, size: item ? item.size : 0,
+        items: state.items.map((it) => it.name), imageState: state.imageState, contentState: state.contentState, lastContent: state.lastContent,
+        naturalW: state.naturalW, naturalH: state.naturalH, scale: state.scale, zoomMode: state.zoomMode, rotation: state.rotation, panX: state.panX, panY: state.panY,
+        view: state.view, gridVisible: !els.gridView.hidden, gridCells: gridRows.size, gridCurrent: gridCur, gridSelected: state.gridSelected,
+        previewVisible: !!state.previewVisible, previewSource: state.previewSource, sidebarVisible: state.sidebarVisible,
+        sidebarWidth: els.sidebar.getBoundingClientRect().width, sideTab: state.sideTab,
+        albumCount: state.album.length, albumNames: state.album.map((it) => it.name), albumViewNames: albumView.map((it) => it.name),
+        albumBadge: els.albumBadge ? els.albumBadge.textContent : '', albumSelected: state.albumSelectedKey, albumSearchQuery: state.albumSearchQuery,
+        albumEmptyVisible: !!(els.albumEmpty && !els.albumEmpty.hidden), albumEmptyText: els.albumEmpty ? els.albumEmpty.textContent : '',
+        albumPaneVisible: !!(els.albumPane && !els.albumPane.hidden), treePaneVisible: !!(els.treePane && !els.treePane.hidden),
+        albumRowsRendered: albumRows.size, albumCap: albumCapLimit, errorCount: perfStats.errors || 0, searchRebuilds: perfStats.searchRebuilds || 0,
+        toastTruncated: state.truncatedToastShown, treeDataMaxNodes: treeDataMaxNodes, treeDataPurged: perfStats.treeDataPurged || 0,
+        treeLoadedNodes: Array.from(state.tree.nodes.values()).filter((n) => n.loaded).length, treeCollapsedLoadedNodes: collapsedLoaded,
+        treeAccessTick: treeAccessTick, slideshowActive: state.slideshow.active, slideshowInterval: state.slideshow.intervalMs, slideshowElapsed: state.slideshow.elapsedMs,
+        progressWidth: els.progressFill.style.width, progressText: els.progressText.textContent,
+        playlistCount: plRows.size, playlistCurrent: plCur ? Number(plCur.dataset.index) : -1,
+        playlistCurrentName: plCur ? plCur.querySelector('.pl-name').textContent : null, panelTitle: els.sideTitle ? els.sideTitle.textContent : '',
         treeRootCount: state.tree.roots.length,
         treeRoots: state.tree.roots.map((k) => { const n = state.tree.nodes.get(k); return n ? n.path : k; }),
         treeNodes: Array.from(state.tree.nodes.values()).map((n) => ({ path: n.path, expanded: !!n.expanded, loaded: !!n.loaded, isRoot: !!n.isRoot })),
-        treeRowCount: state.treeFlat.length,
-        searchQuery: state.searchQuery,
-        sortMode: state.sortMode,
-        statusName: els.stName ? els.stName.textContent : '',
-        statusNameTitle: els.stName ? els.stName.title : '',
-        statusDims: els.stDims ? els.stDims.textContent : '',
-        statusFileSize: item ? core.formatBytes(item.size) : '',
-        statusIndex: els.stIndex ? els.stIndex.textContent : '',
-        statusZoom: els.stZoom ? els.stZoom.textContent : '',
-        zoomLabel: els.zoomLabel.textContent,
-        emptyVisible: !els.emptyState.hidden,
-        emptyTitle: els.emptyTitle.textContent,
-        errorVisible: !els.errorState.hidden,
-        dropVisible: !els.dropOverlay.hidden,
-        fullscreen: state.fullscreen,
-        alwaysOnTop: state.alwaysOnTop,
-        wheelMode: state.wheelMode,
-        stageW: els.stage.clientWidth,
-        stageH: els.stage.clientHeight,
-        modalVisible: !els.modalRoot.hidden,
-        modalTitle: modalTitle ? modalTitle.textContent : null,
-        modalInput: modalInput ? modalInput.value : null,
-        modalError: modalErr ? modalErr.textContent : null,
-        modalText: els.modalRoot.querySelector('.modal-body') ? els.modalRoot.querySelector('.modal-body').textContent : '',
+        treeRowCount: state.treeFlat.length, searchQuery: state.searchQuery, sortMode: state.sortMode,
+        statusName: els.stName ? els.stName.textContent : '', statusNameTitle: els.stName ? els.stName.title : '',
+        statusDims: els.stDims ? els.stDims.textContent : '', statusFileSize: item ? core.formatBytes(item.size) : '',
+        statusIndex: els.stIndex ? els.stIndex.textContent : '', statusZoom: els.stZoom ? els.stZoom.textContent : '', zoomLabel: els.zoomLabel.textContent,
+        emptyVisible: !els.emptyState.hidden, emptyTitle: els.emptyTitle.textContent, errorVisible: !els.errorState.hidden, dropVisible: !els.dropOverlay.hidden,
+        fullscreen: state.fullscreen, alwaysOnTop: state.alwaysOnTop, wheelMode: state.wheelMode,
+        stageW: els.stage.clientWidth, stageH: els.stage.clientHeight,
+        modalVisible: !els.modalRoot.hidden, modalTitle: modalTitle ? modalTitle.textContent : null, modalInput: modalInput ? modalInput.value : null,
+        modalError: modalErr ? modalErr.textContent : null, modalText: modalBody ? modalBody.textContent : '',
         modalButtons: Array.prototype.map.call(els.modalRoot.querySelectorAll('.modal-foot .btn'), (b) => ({ id: b.id, text: b.textContent, disabled: b.disabled })),
-        toast: els.toast.hidden ? '' : els.toast.textContent,
-        bodyClasses: document.body.className,
-        transform: els.image.style.transform,
-        imageSrc: els.image.getAttribute('src') || '',
-        ready: !!window.__potReady,
-        savedLastFolder: state.prefs.lastFolder || null,
-        savedLastFile: state.prefs.lastFile || null,
-        videoActive: state.video.active,
-        videoEngine: state.video.engine || 'html',
-        mediaKind: state.video.kind || '',
-        audioActive: state.video.active && state.video.kind === 'audio',
-        audioTitle: (state.video.meta && state.video.meta.title) || '',
-        audioArtist: (state.video.meta && state.video.meta.artist) || '',
-        audioAlbum: (state.video.meta && state.video.meta.album) || '',
-        audioFormat: (state.video.meta && state.video.meta.format) || '',
-        audioBitrateKbps: (state.video.meta && state.video.meta.bitrateKbps) || 0,
-        audioSampleRate: (state.video.meta && state.video.meta.sampleRate) || 0,
-        audioCover: !!(state.video.meta && state.video.meta.cover),
-        audioLayerVisible: els.audioLayer ? !els.audioLayer.hidden : false,
-        videoReady: state.video.ready,
-        videoPaused: state.video.active ? (state.video.engine === 'mpv' ? !!state.video.paused : !!videoEl.paused) : true,
-        videoCurrentTime: state.video.active ? (state.video.engine === 'mpv' ? +(state.video.currentTime || 0).toFixed(2) : +(((state.video.baseTime || 0) + (videoEl.currentTime || 0))).toFixed(2)) : 0,
-        videoDuration: state.video.active ? +((state.video.duration || (state.video.engine === 'mpv' ? 0 : (isFinite(videoEl.duration) ? videoEl.duration : 0))) || 0).toFixed(2) : 0,
-        videoWidth: state.video.width,
-        videoHeight: state.video.height,
-        videoMode: state.video.mode,
-        videoConverting: state.video.converting,
-        videoConvertProgress: state.video.convertProgress,
-        videoStreaming: state.video.streaming,
-        videoStreamProgress: state.video.streamProgress,
-        videoChunked: !!state.video.chunked,
-        videoHwdec: state.video.hwdec || '',
-        videoSeekableEnd: state.video.engine === 'mpv' ? +(state.video.duration || 0).toFixed(1) : (function () { try { return videoEl.seekable && videoEl.seekable.length ? +videoEl.seekable.end(videoEl.seekable.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
-        videoBufferedEnd: state.video.engine === 'mpv' ? +(state.video.duration || 0).toFixed(1) : (function () { try { return videoEl.buffered && videoEl.buffered.length ? +videoEl.buffered.end(videoEl.buffered.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
-        videoElDuration: state.video.engine === 'mpv' ? +(state.video.duration || 0).toFixed(1) : (function () { try { return isFinite(videoEl.duration) ? +videoEl.duration.toFixed(1) : -1; } catch (e) { return -1; } })(),
-        videoError: state.video.error,
-        videoSrc: state.video.active ? (state.video.engine === 'mpv' ? (state.video.src || '') : (videoEl.currentSrc || '')) : '',
-        videoMuted: state.video.active ? (state.video.engine === 'mpv' ? !!state.prefs.videoMuted : !!videoEl.muted) : !!state.prefs.videoMuted,
-        videoVolume: state.video.active ? (state.video.engine === 'mpv' ? Math.round(state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume) : Math.round((videoEl.volume || 0) * 100)) : (state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume),
-        volumeSliderValue: els.videoVolume ? String(els.videoVolume.value) : '',
-        videoElVolume: Math.round((videoEl.volume || 0) * 100),
-        videoElMuted: !!videoEl.muted,
+        toast: els.toast.hidden ? '' : els.toast.textContent, bodyClasses: document.body.className,
+        transform: els.image.style.transform, imageSrc: els.image.getAttribute('src') || '', ready: !!window.__potReady,
+        savedLastFolder: state.prefs.lastFolder || null, savedLastFile: state.prefs.lastFile || null,
+        videoActive: v.active, videoEngine: v.engine || 'html', mediaKind: v.kind || '', audioActive: v.active && v.kind === 'audio',
+        audioTitle: m.title || '', audioArtist: m.artist || '', audioAlbum: m.album || '', audioFormat: m.format || '',
+        audioBitrateKbps: m.bitrateKbps || 0, audioSampleRate: m.sampleRate || 0, audioCover: !!m.cover,
+        audioLayerVisible: els.audioLayer ? !els.audioLayer.hidden : false, videoReady: v.ready,
+        videoPaused: v.active ? (isMpv ? !!v.paused : !!videoEl.paused) : true,
+        videoCurrentTime: v.active ? (isMpv ? +(v.currentTime || 0).toFixed(2) : +(((v.baseTime || 0) + (videoEl.currentTime || 0))).toFixed(2)) : 0,
+        videoDuration: v.active ? +((v.duration || (isMpv ? 0 : (isFinite(videoEl.duration) ? videoEl.duration : 0))) || 0).toFixed(2) : 0,
+        videoWidth: v.width, videoHeight: v.height, videoMode: v.mode, videoConverting: v.converting, videoConvertProgress: v.convertProgress,
+        videoStreaming: v.streaming, videoStreamProgress: v.streamProgress, videoChunked: !!v.chunked, videoHwdec: v.hwdec || '',
+        videoSeekableEnd: isMpv ? +(v.duration || 0).toFixed(1) : (function () { try { return videoEl.seekable && videoEl.seekable.length ? +videoEl.seekable.end(videoEl.seekable.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
+        videoBufferedEnd: isMpv ? +(v.duration || 0).toFixed(1) : (function () { try { return videoEl.buffered && videoEl.buffered.length ? +videoEl.buffered.end(videoEl.buffered.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
+        videoElDuration: isMpv ? +(v.duration || 0).toFixed(1) : (function () { try { return isFinite(videoEl.duration) ? +videoEl.duration.toFixed(1) : -1; } catch (e) { return -1; } })(),
+        videoError: v.error, videoSrc: v.active ? (isMpv ? (v.src || '') : (videoEl.currentSrc || '')) : '',
+        videoMuted: v.active ? (isMpv ? !!state.prefs.videoMuted : !!videoEl.muted) : !!state.prefs.videoMuted,
+        videoVolume: v.active ? (isMpv ? Math.round(state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume) : Math.round((videoEl.volume || 0) * 100)) : (state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume),
+        volumeSliderValue: els.videoVolume ? String(els.videoVolume.value) : '', videoElVolume: Math.round((videoEl.volume || 0) * 100), videoElMuted: !!videoEl.muted,
         muteButtonMuted: !!(els.btnVMute && els.btnVMute.classList.contains('active-toggle')),
-        videoSpeed: state.video.active ? (state.video.engine === 'mpv' ? clampSpeed(Number(state.prefs.videoSpeed) || 1) : (videoEl.playbackRate || 1)) : (state.prefs.videoSpeed || 1),
-        videoBuffered: state.video.buffered || 0,
-        subtitleEnabled: !!state.sub.enabled,
-        subtitleLabel: state.sub.label || '',
-        subtitleCueCount: state.sub.cues.length,
-        subtitleText: state.sub.lastText || '',
-        subtitleVisible: state.video.engine === 'mpv' ? !!(state.sub.enabled && state.video.subVisible && state.sub.lastText) : (els.videoSubtitle ? !els.videoSubtitle.hidden : false),
+        videoSpeed: v.active ? (isMpv ? clampSpeed(Number(state.prefs.videoSpeed) || 1) : (videoEl.playbackRate || 1)) : (state.prefs.videoSpeed || 1),
+        videoBuffered: v.buffered || 0, subtitleEnabled: !!state.sub.enabled, subtitleLabel: state.sub.label || '',
+        subtitleCueCount: state.sub.cues.length, subtitleText: state.sub.lastText || '',
+        subtitleVisible: isMpv ? !!(state.sub.enabled && v.subVisible && state.sub.lastText) : (els.videoSubtitle ? !els.videoSubtitle.hidden : false),
         subtitleItems: (state.sub.items || []).map((s) => s.name),
-        embeddedSubs: (state.video.probe && state.video.probe.subs) ? state.video.probe.subs.length : 0,
+        embeddedSubs: (v.probe && v.probe.subs) ? v.probe.subs.length : 0,
         statusVideo: els.stVideo ? els.stVideo.textContent : '',
         tbInfoVisible: !!(document.getElementById('tb-info') && document.getElementById('tb-info').getBoundingClientRect().width > 0),
       };
@@ -5943,19 +5660,19 @@
     cmd: runCommand,
     waitImage: waitImage,
     waitContent: waitContent,
-    setRenameValue: function (v) {
+    setRenameValue(v) {
       const inp = els.modalRoot.querySelector('input');
       if (!inp) return false;
       inp.value = v;
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     },
-    clickModalButton: function (id) {
+    clickModalButton(id) {
       const b = document.getElementById(id);
       if (b) { b.click(); return true; }
       return false;
     },
-    clickGrid: function (i) {
+    clickGrid(i) {
       let cell = null;
       for (const entry of gridRows) { if (entry[0] === i) { cell = entry[1]; break; } }
       if (!cell) {
@@ -5965,7 +5682,7 @@
       if (cell) { cell.click(); return true; }
       return false;
     },
-    clickPlaylist: function (i) {
+    clickPlaylist(i) {
       for (let j = 0; j < state.treeFlat.length; j++) {
         const r = state.treeFlat[j];
         if (r.kind === 'image' && r.currentFolder && r.dataIndex === i) {
@@ -5977,7 +5694,7 @@
       }
       return false;
     },
-    stickyProbe: function () {
+    stickyProbe() {
       const host = document.getElementById('pl-sticky');
       const wrap = els.playlistWrap;
       if (!host) return { exists: false };
@@ -5998,49 +5715,34 @@
       return {
         exists: true, hidden: host.hidden, height: Math.round(hr.height), top: Math.round(hr.top), bottom: Math.round(hr.bottom),
         wrapTop: Math.round(wr.top), wrapBottom: Math.round(wr.bottom), wrapScrollTop: Math.round(wrap.scrollTop),
-        wrapScrollHeight: wrap.scrollHeight, wrapClientHeight: wrap.clientHeight,
-        rows: rows,
-        playlistRowsRendered: plRows.size,
-        normalDomRows: els.playlist.querySelectorAll('.pl-item').length,
+        wrapScrollHeight: wrap.scrollHeight, wrapClientHeight: wrap.clientHeight, rows: rows,
+        playlistRowsRendered: plRows.size, normalDomRows: els.playlist.querySelectorAll('.pl-item').length,
       };
     },
-    setSideTab: function (tab) { return setSideTab(tab); },
-    setAlbumCap: function (n) { const v = Math.floor(Number(n)); if (v > 0) albumCapLimit = v; return albumCapLimit; },
-    flushSearch: function () { flushSideSearchInput(); return true; },
-    albumProbe: function () {
+    setSideTab(tab) { return setSideTab(tab); },
+    setAlbumCap(n) { const v = Math.floor(Number(n)); if (v > 0) albumCapLimit = v; return albumCapLimit; },
+    flushSearch() { flushSideSearchInput(); return true; },
+    albumProbe() {
       const rows = Array.prototype.map.call(document.querySelectorAll('#album-list .pl-item'), (li) => ({
         row: Number(li.dataset.row),
         name: li.querySelector('.pl-name') ? li.querySelector('.pl-name').textContent : '',
-        title: li.title,
-        current: li.classList.contains('current'),
-        selected: li.classList.contains('selected'),
+        title: li.title, current: li.classList.contains('current'), selected: li.classList.contains('selected'),
         top: Math.round(li.getBoundingClientRect().top),
         icon: li.querySelector('.pl-icon') ? li.querySelector('.pl-icon').className : '',
       }));
       const wrap = els.albumWrap;
       return {
-        tab: state.sideTab,
-        count: state.album.length,
-        badge: els.albumBadge ? els.albumBadge.textContent : '',
-        names: state.album.map((it) => it.name),
-        viewNames: albumView.map((it) => it.name),
-        selected: state.albumSelectedKey,
-        searchQuery: state.albumSearchQuery,
-        emptyVisible: !!(els.albumEmpty && !els.albumEmpty.hidden),
-        emptyText: els.albumEmpty ? els.albumEmpty.textContent : '',
-        paneVisible: !!(els.albumPane && !els.albumPane.hidden),
-        wrapHidden: !!(wrap && wrap.hidden),
-        scrollTop: wrap ? Math.round(wrap.scrollTop) : 0,
-        scrollHeight: wrap ? wrap.scrollHeight : 0,
-        clientHeight: wrap ? wrap.clientHeight : 0,
-        rowsRendered: albumRows.size,
-        rows: rows,
+        tab: state.sideTab, count: state.album.length, badge: els.albumBadge ? els.albumBadge.textContent : '',
+        names: state.album.map((it) => it.name), viewNames: albumView.map((it) => it.name),
+        selected: state.albumSelectedKey, searchQuery: state.albumSearchQuery,
+        emptyVisible: !!(els.albumEmpty && !els.albumEmpty.hidden), emptyText: els.albumEmpty ? els.albumEmpty.textContent : '',
+        paneVisible: !!(els.albumPane && !els.albumPane.hidden), wrapHidden: !!(wrap && wrap.hidden),
+        scrollTop: wrap ? Math.round(wrap.scrollTop) : 0, scrollHeight: wrap ? wrap.scrollHeight : 0, clientHeight: wrap ? wrap.clientHeight : 0,
+        rowsRendered: albumRows.size, rows: rows,
       };
     },
-    albumClick: function (nameOrIndex) {
-      let idx = -1;
-      if (typeof nameOrIndex === 'number') idx = nameOrIndex;
-      else idx = albumView.findIndex((it) => it.name === nameOrIndex || it.path === nameOrIndex);
+    albumClick(nameOrIndex) {
+      const idx = typeof nameOrIndex === 'number' ? nameOrIndex : albumView.findIndex((it) => it.name === nameOrIndex || it.path === nameOrIndex);
       if (idx < 0) return false;
       ensureAlbumRowVisible(idx);
       const li = albumRows.get(idx);
@@ -6048,26 +5750,23 @@
       li.click();
       return true;
     },
-    albumEnsureVisible: function (index) { ensureAlbumRowVisible(index); return true; },
-    setFullscreenUi: function (flag) {
+    albumEnsureVisible(index) { ensureAlbumRowVisible(index); return true; },
+    setFullscreenUi(flag) {
       state.fullscreen = !!flag;
       document.body.classList.toggle('fullscreen', !!flag);
       updateFullscreenUI();
       relayout();
       return state.fullscreen;
     },
-    tree: function () {
+    tree() {
       return {
         roots: state.tree.roots.map((k) => {
           const n = state.tree.nodes.get(k);
           return { key: k, path: n ? n.path : null, name: n ? n.name : null, expanded: n ? !!n.expanded : false, loaded: n ? !!n.loaded : false, error: n ? n.error : null };
         }),
-        hidden: Array.from(state.tree.hiddenFolders),
-        query: state.searchQuery,
-        sortMode: state.sortMode,
+        hidden: Array.from(state.tree.hiddenFolders), query: state.searchQuery, sortMode: state.sortMode,
         selected: state.treeSelected ? { kind: state.treeSelected.kind, key: state.treeSelected.key, path: state.treeSelected.path } : null,
-        currentRowIndex: currentRowIndexNow(),
-        renderedRows: plRows.size,
+        currentRowIndex: currentRowIndexNow(), renderedRows: plRows.size,
         flat: state.treeFlat.map((r) => ({
           kind: r.kind, name: r.name, depth: r.depth, path: r.path || null, expanded: !!r.expanded,
           loading: !!r.loading, error: r.error || null, dataIndex: r.dataIndex == null ? -1 : r.dataIndex,
@@ -6075,37 +5774,37 @@
         })),
       };
     },
-    treeClickFolder: async function (folderPath) {
+    async treeClickFolder(folderPath) {
       const k = pathKey(folderPath);
       const node = state.tree.nodes.get(k);
       if (!node) return false;
       await onTreeFolderClick({ kind: 'folder', key: k, path: node.path });
       return true;
     },
-    treeToggleArrow: async function (folderPath) {
+    async treeToggleArrow(folderPath) {
       const k = pathKey(folderPath);
       const node = state.tree.nodes.get(k);
       if (!node) return false;
       await onTreeArrowClick({ kind: 'folder', key: k, path: node.path });
       return true;
     },
-    treeClickImage: async function (imagePath) {
+    async treeClickImage(imagePath) {
       for (let j = 0; j < state.treeFlat.length; j++) {
         const r = state.treeFlat[j];
         if (r.kind === 'image' && pathKey(r.path) === pathKey(imagePath)) { await onTreeImageClick(r); return true; }
       }
       return false;
     },
-    treeSetSearch: function (q) {
+    treeSetSearch(q) {
       if (sideSearchTimer) { clearTimeout(sideSearchTimer); sideSearchTimer = 0; sideSearchPendingTab = null; }
       els.treeSearch.value = q == null ? '' : String(q);
       onSearchInput();
       return state.searchQuery;
     },
-    treeClickSort: function () { cmdTreeSort(); return state.sortMode; },
-    treeClickRemove: function () { return cmdTreeRemove(); },
-    treeAdd: function (folder) { return addRootByPath(folder); },
-    resetTreeRoots: async function (paths) {
+    treeClickSort() { cmdTreeSort(); return state.sortMode; },
+    treeClickRemove() { return cmdTreeRemove(); },
+    treeAdd(folder) { return addRootByPath(folder); },
+    async resetTreeRoots(paths) {
       state.tree.roots = [];
       state.tree.nodes = new Map();
       state.tree.hiddenFolders = new Set();
@@ -6122,12 +5821,12 @@
       updateChrome();
       return state.tree.roots.length;
     },
-    openMenu: function (key) { openMenu(key); },
-    menuItems: function () {
+    openMenu(key) { openMenu(key); },
+    menuItems() {
       return Array.prototype.map.call(document.querySelectorAll('.dropdown:not([hidden]) .menu-item'), (b) => ({ label: b.querySelector('.menu-label').textContent, disabled: b.disabled, checked: b.querySelector('.menu-check').textContent }));
     },
-    menuProbe: function () {
-      const dd = document.querySelector('.dropdown:not([hidden])');
+    menuProbe() {
+      const dd = activeDropdown();
       if (!dd) return { open: false, key: openMenuKey };
       const r = dd.getBoundingClientRect();
       const vw = window.innerWidth || 0;
@@ -6136,9 +5835,7 @@
       const items = Array.prototype.map.call(dd.querySelectorAll('.menu-item'), (b) => {
         const br = b.getBoundingClientRect();
         return {
-          label: b.querySelector('.menu-label').textContent,
-          disabled: b.disabled,
-          checked: b.querySelector('.menu-check').textContent,
+          label: b.querySelector('.menu-label').textContent, disabled: b.disabled, checked: b.querySelector('.menu-check').textContent,
           rect: { x: Math.round(br.left), y: Math.round(br.top), w: Math.round(br.width), h: Math.round(br.height) },
           inPanel: br.top >= r.top - 1 && br.bottom <= r.bottom + 1 && br.left >= r.left - 1 && br.right <= r.right + 1,
           inViewport: br.left >= -0.5 && br.top >= -0.5 && br.right <= vw + 0.5 && br.bottom <= vh + 0.5,
@@ -6150,27 +5847,18 @@
       const center = document.elementFromPoint(Math.max(0, Math.min(vw - 1, r.left + r.width / 2)), Math.max(0, Math.min(vh - 1, r.top + r.height / 2)));
       const stage = document.getElementById('stage');
       return {
-        open: true,
-        key: openMenuKey,
-        rect: { x: r.left, y: r.top, w: r.width, h: r.height },
-        vw: vw, vh: vh,
-        position: cs.position,
-        zIndex: cs.zIndex,
-        parent: dd.parentElement ? dd.parentElement.tagName : '',
+        open: true, key: openMenuKey, rect: { x: r.left, y: r.top, w: r.width, h: r.height }, vw: vw, vh: vh,
+        position: cs.position, zIndex: cs.zIndex, parent: dd.parentElement ? dd.parentElement.tagName : '',
         inViewport: r.left >= -0.5 && r.top >= -0.5 && r.right <= vw + 0.5 && r.bottom <= vh + 0.5,
-        noClipX: dd.scrollWidth <= dd.clientWidth + 1,
-        scrollableY: dd.scrollHeight > dd.clientHeight + 1,
-        hitInMenu: !!(hit && dd.contains(hit)),
-        hitCenterInMenu: !!(center && dd.contains(center)),
-        hitOverStage: !!(hit && stage && stage.contains(hit)),
-        hitTag: hit ? (hit.id || hit.className || hit.tagName) : '',
-        items: items,
+        noClipX: dd.scrollWidth <= dd.clientWidth + 1, scrollableY: dd.scrollHeight > dd.clientHeight + 1,
+        hitInMenu: !!(hit && dd.contains(hit)), hitCenterInMenu: !!(center && dd.contains(center)),
+        hitOverStage: !!(hit && stage && stage.contains(hit)), hitTag: hit ? (hit.id || hit.className || hit.tagName) : '', items: items,
       };
     },
-    menuScrollItem: function (label) {
-      const dd = document.querySelector('.dropdown:not([hidden])');
+    menuScrollItem(label) {
+      const dd = activeDropdown();
       if (!dd) return null;
-      const b = Array.prototype.find.call(dd.querySelectorAll('.menu-item'), (x) => x.querySelector('.menu-label').textContent === label);
+      const b = dropdownItem(dd, label);
       if (!b) return null;
       const dr0 = dd.getBoundingClientRect();
       const br0 = b.getBoundingClientRect();
@@ -6185,20 +5873,17 @@
       const hit = document.elementFromPoint(x, y);
       const stage = document.getElementById('stage');
       return {
-        label: label,
-        rect: { x: br.left, y: br.top, w: br.width, h: br.height },
-        panel: { x: dr.left, y: dr.top, w: dr.width, h: dr.height },
+        label: label, rect: { x: br.left, y: br.top, w: br.width, h: br.height }, panel: { x: dr.left, y: dr.top, w: dr.width, h: dr.height },
         inPanel: br.top >= dr.top - 1 && br.bottom <= dr.bottom + 1 && br.left >= dr.left - 1 && br.right <= dr.right + 1,
         inViewport: br.left >= -0.5 && br.top >= -0.5 && br.right <= vw + 0.5 && br.bottom <= vh + 0.5,
-        hitItem: !!(hit && (hit === b || b.contains(hit))),
-        hitOverStage: !!(hit && stage && stage.contains(hit)),
+        hitItem: !!(hit && (hit === b || b.contains(hit))), hitOverStage: !!(hit && stage && stage.contains(hit)),
         hitTag: hit ? (hit.id || hit.className || hit.tagName) : '',
       };
     },
-    menuClickItem: function (label) {
-      const dd = document.querySelector('.dropdown:not([hidden])');
+    menuClickItem(label) {
+      const dd = activeDropdown();
       if (!dd) return { ok: false, reason: 'no menu open' };
-      const b = Array.prototype.find.call(dd.querySelectorAll('.menu-item'), (x) => x.querySelector('.menu-label').textContent === label);
+      const b = dropdownItem(dd, label);
       if (!b) return { ok: false, reason: 'item not found: ' + label };
       const dr0 = dd.getBoundingClientRect();
       const br0 = b.getBoundingClientRect();
@@ -6210,32 +5895,26 @@
       const x = Math.max(0, Math.min(vw - 1, br.left + br.width / 2));
       const y = Math.max(0, Math.min(vh - 1, br.top + br.height / 2));
       const hit = document.elementFromPoint(x, y);
-      if (!hit || !(hit === b || b.contains(hit))) {
-        return { ok: false, reason: 'hit is ' + (hit ? (hit.id || hit.className || hit.tagName) : 'null') };
-      }
+      if (!hit || !(hit === b || b.contains(hit))) return { ok: false, reason: 'hit is ' + (hit ? (hit.id || hit.className || hit.tagName) : 'null') };
       hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
       return { ok: true, x: x, y: y, hit: hit.className || hit.tagName, disabled: b.disabled };
     },
-    key: function (key, opts) {
+    key(key, opts) {
       const init = Object.assign({ key: key, bubbles: true, cancelable: true }, opts || {});
       document.dispatchEvent(new KeyboardEvent('keydown', init));
       return true;
     },
-    wheel: function (deltaY, opts) {
+    wheel(deltaY, opts) {
       const o = opts || {};
       const r = els.stage.getBoundingClientRect();
       const ev = new WheelEvent('wheel', {
-        deltaY: deltaY,
-        bubbles: true,
-        cancelable: true,
-        clientX: r.left + r.width / 2 + (o.dx || 0),
-        clientY: r.top + r.height / 2 + (o.dy || 0),
-        shiftKey: !!o.shiftKey,
+        deltaY: deltaY, bubbles: true, cancelable: true,
+        clientX: r.left + r.width / 2 + (o.dx || 0), clientY: r.top + r.height / 2 + (o.dy || 0), shiftKey: !!o.shiftKey,
       });
       els.stage.dispatchEvent(ev);
       return { defaultPrevented: ev.defaultPrevented };
     },
-    drag: async function (dx, dy) {
+    async drag(dx, dy) {
       const r = els.stage.getBoundingClientRect();
       const x = r.left + r.width / 2;
       const y = r.top + r.height / 2;
@@ -6254,25 +5933,17 @@
     },
     waitVideo: waitVideo,
     videoState: videoStateInfo,
-    layoutProbe: function () {
-      const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), visible: r.width > 0 && r.height > 0 }; };
-      const inView = (r) => !!r && r.visible && r.x >= -1 && r.y >= -1 && r.x + r.w <= (window.innerWidth || 0) + 2 && r.y + r.h <= (window.innerHeight || 0) + 2;
+    layoutProbe() {
       const items = {
-        titlebar: rect(document.getElementById('titlebar') || document.querySelector('.titlebar') || document.querySelector('#app > div')),
-        menubar: rect(els.menubar),
-        btnPrev: rect(els.btnPrev),
-        btnNext: rect(els.btnNext),
-        btnSlideshow: rect(els.btnSlideshow),
-        progress: rect(els.progressWrap),
-        tbInfo: rect(document.getElementById('tb-info')),
-        controlbar: rect(document.getElementById('controlbar')),
-        sidebar: rect(els.sidebar),
-        stage: rect(els.stage),
+        titlebar: rectInfo(document.getElementById('titlebar') || document.querySelector('.titlebar') || document.querySelector('#app > div')),
+        menubar: rectInfo(els.menubar), btnPrev: rectInfo(els.btnPrev), btnNext: rectInfo(els.btnNext),
+        btnSlideshow: rectInfo(els.btnSlideshow), progress: rectInfo(els.progressWrap), tbInfo: rectInfo(document.getElementById('tb-info')),
+        controlbar: rectInfo(document.getElementById('controlbar')), sidebar: rectInfo(els.sidebar), stage: rectInfo(els.stage),
       };
+      const inView = (r) => !!r && r.visible && r.x >= -1 && r.y >= -1 && r.x + r.w <= (window.innerWidth || 0) + 2 && r.y + r.h <= (window.innerHeight || 0) + 2;
       const cb = document.getElementById('controlbar');
       return {
-        vw: window.innerWidth, vh: window.innerHeight,
-        bodyClasses: document.body.className,
+        vw: window.innerWidth, vh: window.innerHeight, bodyClasses: document.body.className,
         overflowX: Math.max(0, (document.documentElement.scrollWidth || 0) - (window.innerWidth || 0)),
         overflowY: Math.max(0, (document.documentElement.scrollHeight || 0) - (window.innerHeight || 0)),
         controlOverflowX: cb ? Math.max(0, cb.scrollWidth - cb.clientWidth) : 0,
@@ -6281,85 +5952,60 @@
         sidebarShown: !!(items.sidebar && items.sidebar.visible),
       };
     },
-    ctxItems: function () { return Array.prototype.map.call(document.querySelectorAll('#ctx-menu .ctx-item'), (b) => b.textContent); },
-    ctxVisible: function () { return !!document.getElementById('ctx-menu'); },
-    ctxTargetPath: function () { return ctxTarget ? ctxTarget.path : ''; },
-    lastRevealPath: function () { return state.lastRevealPath; },
-    lastCopyPath: function () { return state.lastCopyPath; },
-    ctxAt: function (sel, ox, oy) {
+    ctxItems() { return Array.prototype.map.call(document.querySelectorAll('#ctx-menu .ctx-item'), (b) => b.textContent); },
+    ctxVisible() { return !!document.getElementById('ctx-menu'); },
+    ctxTargetPath() { return ctxTarget ? ctxTarget.path : ''; },
+    lastRevealPath() { return state.lastRevealPath; },
+    lastCopyPath() { return state.lastCopyPath; },
+    ctxAt(sel, ox, oy) {
       let el = null;
       if (sel === 'stage') el = els.stage;
       else if (sel === 'playlist') el = els.playlist.querySelector('.pl-item');
       else if (sel === 'grid') el = els.gridList.querySelector('.grid-cell');
       else if (sel === 'gridVideo') el = els.gridList.querySelector('.grid-thumb.video-thumb');
-      else if (sel === 'playlistVideo') { const rows = els.playlist.querySelectorAll('.pl-item'); for (const r of rows) { if (r.querySelector('.pl-icon.video, .pl-icon.audio')) { el = r; break; } } }
+      else if (sel === 'playlistVideo') { for (const r of els.playlist.querySelectorAll('.pl-item')) { if (r.querySelector('.pl-icon.video, .pl-icon.audio')) { el = r; break; } } }
       if (!el) return null;
       const r = el.getBoundingClientRect();
       const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + (ox == null ? 12 : ox), clientY: r.top + (oy == null ? 12 : oy) });
       el.dispatchEvent(ev);
       return { defaultPrevented: ev.defaultPrevented, x: ev.clientX, y: ev.clientY };
     },
-    ctxClick: function (label) {
-      const items = document.querySelectorAll('#ctx-menu .ctx-item');
-      for (const b of items) { if (b.textContent === label) { b.click(); return true; } }
+    ctxClick(label) {
+      for (const b of document.querySelectorAll('#ctx-menu .ctx-item')) { if (b.textContent === label) { b.click(); return true; } }
       return false;
     },
-    mpvScreenshotStats: async function (path) {
+    async mpvScreenshotStats(path) {
       try {
         const r = await api.mpvScreenshot(path);
         if (!r || !r.ok) return { error: (r && r.error) || 'screenshot failed' };
         const img = new Image();
         img.crossOrigin = 'anonymous';
-        const url = api.fileUrl(path, Date.now());
-        await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('screenshot load failed')); img.src = url; });
-        const w = 64, h = 36;
-        const c = document.createElement('canvas'); c.width = w; c.height = h;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        const d = ctx.getImageData(0, 0, w, h).data;
-        let sum = 0, nonBlack = 0, maxL = 0;
-        for (let i = 0; i < d.length; i += 4) {
-          const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          sum += l; if (l > 12) nonBlack++; if (l > maxL) maxL = l;
-        }
-        const n = d.length / 4;
-        return { ok: true, avgLuma: +(sum / n).toFixed(2), nonBlackRatio: +(nonBlack / n).toFixed(3), maxLuma: Math.round(maxL), w: img.naturalWidth, h: img.naturalHeight, path: r.path, size: r.size };
+        await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('screenshot load failed')); img.src = api.fileUrl(path, Date.now()); });
+        return Object.assign({ ok: true }, lumaFromDraw((ctx, w, h) => ctx.drawImage(img, 0, 0, w, h), 64, 36), { w: img.naturalWidth, h: img.naturalHeight, path: r.path, size: r.size });
       } catch (e) {
         return { error: String((e && e.message) || e) };
       }
     },
-    videoFrameStats: function () {
+    videoFrameStats() {
       if (!state.video.active || !videoEl.videoWidth) return null;
       try {
-        const w = 64, h = 36;
-        const c = document.createElement('canvas');
-        c.width = w; c.height = h;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(videoEl, 0, 0, w, h);
-        const d = ctx.getImageData(0, 0, w, h).data;
-        let sum = 0, nonBlack = 0, maxL = 0;
-        for (let i = 0; i < d.length; i += 4) {
-          const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-          sum += l; if (l > 12) nonBlack++; if (l > maxL) maxL = l;
-        }
-        const n = d.length / 4;
-        return { avgLuma: +(sum / n).toFixed(2), nonBlackRatio: +(nonBlack / n).toFixed(3), maxLuma: Math.round(maxL), w: videoEl.videoWidth, h: videoEl.videoHeight };
+        return Object.assign(lumaFromDraw((ctx, w, h) => ctx.drawImage(videoEl, 0, 0, w, h), 64, 36), { w: videoEl.videoWidth, h: videoEl.videoHeight });
       } catch (e) {
         return { error: String((e && e.message) || e) };
       }
     },
-    videoSeek: function (t) { return videoSeek(t); },
+    videoSeek(t) { return videoSeek(t); },
     videoSeekBy: videoSeekBy,
-    videoSpeed: function (x) { setVideoSpeed(x); return clampSpeed(Number(x) || 1); },
-    videoVolume: function (v) { setVideoVolume(v); return Math.round((videoEl.volume || 0) * 100); },
-    togglePlay: function () { toggleSlideshow(); return true; },
+    videoSpeed(x) { setVideoSpeed(x); return clampSpeed(Number(x) || 1); },
+    videoVolume(v) { setVideoVolume(v); return Math.round((videoEl.volume || 0) * 100); },
+    togglePlay() { toggleSlideshow(); return true; },
     toggleMute: toggleMute,
     toggleSubtitle: toggleSubtitle,
     pickSubtitle: chooseSubtitleItem,
     openSubtitleMenu: openSubtitleMenu,
-    probeCurrentVideo: function () { const it = currentItem(); return it ? api.videoProbe(it.path) : Promise.resolve(null); },
+    probeCurrentVideo() { const it = currentItem(); return it ? api.videoProbe(it.path) : Promise.resolve(null); },
     videoApi: api,
-    savePrefsNow: function () { return api.flushPrefs ? api.flushPrefs() : api.savePrefs({}); },
+    savePrefsNow() { return api.flushPrefs ? api.flushPrefs() : api.savePrefs({}); },
     core: core,
   };
 
