@@ -4,12 +4,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-pub const MAX_REQUEST_LINE: usize = 8192;
-pub const MAX_HEADER_LINE: usize = 8192;
-pub const MAX_HEADER_TOTAL: usize = 32768;
-pub const MAX_CONNECTIONS: usize = 32;
-const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-const ALLOWLIST_MAX: usize = 50_000;
+pub const MAX_REQUEST_LINE: usize = 8192; pub const MAX_HEADER_LINE: usize = 8192;
+pub const MAX_HEADER_TOTAL: usize = 32768; pub const MAX_CONNECTIONS: usize = 32;
+const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10); const ALLOWLIST_MAX: usize = 50_000;
 pub struct ImageServer { pub base: String, pub token: String, stop: Arc<AtomicBool> }
 impl ImageServer {
     pub fn shutdown(&self) { self.stop.store(true, Ordering::SeqCst); }
@@ -35,19 +32,15 @@ pub fn start() -> std::io::Result<ImageServer> {
         while !stop2.load(Ordering::SeqCst) {
             let Ok((mut stream, _)) = listener.accept() else { std::thread::sleep(std::time::Duration::from_millis(2)); continue; };
             if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
-                let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                let _ = respond(&mut stream, 503, "text/plain", b"too many connections");
+                let _ = stream.set_write_timeout(Some(IO_TIMEOUT)); let _ = respond(&mut stream, 503, "text/plain", b"too many connections");
                 continue;
             }
-            active.fetch_add(1, Ordering::SeqCst);
-            let (s2, tk, act) = (stop2.clone(), token.clone(), active.clone());
+            active.fetch_add(1, Ordering::SeqCst); let (s2, tk, act) = (stop2.clone(), token.clone(), active.clone());
             let _ = std::thread::Builder::new().name("pot-img-conn".into()).spawn(move || {
                 struct Guard(Arc<AtomicUsize>);
                 impl Drop for Guard { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); } }
-                let _g = Guard(act);
-                let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-                let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                let _ = handle(stream, &tk, &s2);
+                let _g = Guard(act); let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+                let _ = stream.set_write_timeout(Some(IO_TIMEOUT)); let _ = handle(stream, &tk, &s2);
             });
         }
     })?;
@@ -58,21 +51,15 @@ pub fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     use std::time::{SystemTime, UNIX_EPOCH};
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    let stack_probe = 0u64; let stack_addr = &stack_probe as *const u64 as u64;
-    let tid = format!("{:?}", std::thread::current().id());
+    let stack_probe = 0u64; let stack_addr = &stack_probe as *const u64 as u64; let tid = format!("{:?}", std::thread::current().id());
     let mut seed: u64 = (now.as_nanos() as u64).rotate_left(19) ^ ((now.subsec_nanos() as u64) << 7) ^ ((std::process::id() as u64) << 32) ^ stack_addr;
     let mut bytes = [0u8; 32];
     for chunk in 0..4usize {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u64(seed);
-        h.write_u64(stack_addr);
-        h.write_u128(now.as_nanos());
-        h.write(tid.as_bytes());
-        h.write_usize(chunk);
-        h.write_u64(InstantSeed::next());
-        let v = h.finish();
-        bytes[chunk * 8..chunk * 8 + 8].copy_from_slice(&v.to_le_bytes());
-        seed = seed.rotate_left(13) ^ v ^ ((chunk as u64).wrapping_add(1)).wrapping_mul(0x9e3779b97f4a7c15);
+        let mut h = RandomState::new().build_hasher(); h.write_u64(seed);
+        h.write_u64(stack_addr); h.write_u128(now.as_nanos());
+        h.write(tid.as_bytes()); h.write_usize(chunk);
+        h.write_u64(InstantSeed::next()); let v = h.finish();
+        bytes[chunk * 8..chunk * 8 + 8].copy_from_slice(&v.to_le_bytes()); seed = seed.rotate_left(13) ^ v ^ ((chunk as u64).wrapping_add(1)).wrapping_mul(0x9e3779b97f4a7c15);
     }
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
@@ -80,12 +67,9 @@ struct InstantSeed;
 impl InstantSeed {
     fn next() -> u64 {
         use std::sync::atomic::AtomicU64;
-        static C: AtomicU64 = AtomicU64::new(0x243f6a8885a308d3);
-        let mut x = C.fetch_add(0x9e3779b97f4a7c15, Ordering::Relaxed);
-        x ^= x >> 30;
-        x = x.wrapping_mul(0xbf58476d1ce4e5b9);
-        x ^= x >> 27;
-        x = x.wrapping_mul(0x94d049bb133111eb);
+        static C: AtomicU64 = AtomicU64::new(0x243f6a8885a308d3); let mut x = C.fetch_add(0x9e3779b97f4a7c15, Ordering::Relaxed);
+        x ^= x >> 30; x = x.wrapping_mul(0xbf58476d1ce4e5b9);
+        x ^= x >> 27; x = x.wrapping_mul(0x94d049bb133111eb);
         x ^ (x >> 31)
     }
 }
@@ -101,8 +85,7 @@ impl PathAllowlist {
     fn key(p: &str) -> String { p.trim().replace('/', "\\").to_lowercase() }
     pub fn allow(&mut self, p: &str) {
         if p.trim().is_empty() { return; }
-        self.tick = self.tick.wrapping_add(1);
-        let (tick, k) = (self.tick, Self::key(p));
+        self.tick = self.tick.wrapping_add(1); let (tick, k) = (self.tick, Self::key(p));
         if let Some(old) = self.map.insert(k.clone(), tick) { self.order.remove(&old); }
         self.order.insert(tick, k);
         while self.map.len() > self.max {
@@ -114,12 +97,9 @@ impl PathAllowlist {
         for p in it { self.allow(p); }
     }
     pub fn is_allowed(&mut self, p: &str) -> bool {
-        let k = Self::key(p); let Some(&old) = self.map.get(&k) else { return false; };
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        self.order.remove(&old);
-        self.map.insert(k.clone(), tick);
-        self.order.insert(tick, k);
+        let k = Self::key(p); let Some(&old) = self.map.get(&k) else { return false; }; self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick; self.order.remove(&old);
+        self.map.insert(k.clone(), tick); self.order.insert(tick, k);
         true
     }
     pub fn len(&self) -> usize { self.map.len() }
@@ -144,14 +124,12 @@ fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> std::io::Result<
         let too_long = || std::io::Error::new(std::io::ErrorKind::InvalidData, "line too long");
         if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
             if out.len() + pos + 1 > max { return Err(too_long()); }
-            out.extend_from_slice(&buf[..pos + 1]);
-            reader.consume(pos + 1);
+            out.extend_from_slice(&buf[..pos + 1]); reader.consume(pos + 1);
             return Ok(Some(out));
         }
         let n = buf.len();
         if out.len() + n > max { return Err(too_long()); }
-        out.extend_from_slice(buf);
-        reader.consume(n);
+        out.extend_from_slice(buf); reader.consume(n);
     }
 }
 fn fail(stream: &mut TcpStream, code: u16, msg: &'static [u8]) -> std::io::Result<()> { respond(stream, code, "text/plain", msg) }
@@ -208,15 +186,13 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
     if head_only { let _ = stream.flush(); return Ok(()); }
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = match f.read(&mut buf) { Ok(0) => break, Ok(n) => n, Err(_) => break };
-        stream.write_all(&buf[..n])?;
+        let n = match f.read(&mut buf) { Ok(0) => break, Ok(n) => n, Err(_) => break }; stream.write_all(&buf[..n])?;
     }
     let _ = stream.flush(); let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
 pub fn parse_range(h: &str) -> Option<(u64, Option<u64>)> {
-    let r = h.trim().strip_prefix("bytes=")?; let (a, b) = r.split(',').next()?.trim().split_once('-')?;
-    let (a, b) = (a.trim(), b.trim());
+    let r = h.trim().strip_prefix("bytes=")?; let (a, b) = r.split(',').next()?.trim().split_once('-')?; let (a, b) = (a.trim(), b.trim());
     if a.is_empty() { return None; }
     Some((a.parse().ok()?, if b.is_empty() { None } else { Some(b.parse::<u64>().ok()?) }))
 }
@@ -239,14 +215,11 @@ fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
         mime_of(path)
     );
-    stream.write_all(head.as_bytes())?;
-    let _ = stream.flush(); let (mut pos, mut waits) = (0u64, 0usize);
+    stream.write_all(head.as_bytes())?; let _ = stream.flush(); let (mut pos, mut waits) = (0u64, 0usize);
     let mut buf = vec![0u8; 64 * 1024];
     let send_chunk = |stream: &mut TcpStream, buf: &[u8]| -> std::io::Result<()> {
-        stream.write_all(format!("{:x}\r\n", buf.len()).as_bytes())?;
-        stream.write_all(buf)?;
-        stream.write_all(b"\r\n")?;
-        let _ = stream.flush();
+        stream.write_all(format!("{:x}\r\n", buf.len()).as_bytes())?; stream.write_all(buf)?;
+        stream.write_all(b"\r\n")?; let _ = stream.flush();
         Ok(())
     };
     loop {
@@ -254,8 +227,7 @@ fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str
             Ok(f) => f,
             Err(_) => {
                 if crate::video::is_streaming_path(path) && waits < 500 {
-                    waits += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    waits += 1; std::thread::sleep(std::time::Duration::from_millis(10));
                     continue;
                 }
                 break;
@@ -309,13 +281,11 @@ fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range
     };
     stream.write_all(head.as_bytes())?;
     if head_only { let _ = stream.flush(); return Ok(()); }
-    f.seek(SeekFrom::Start(start))?;
-    let mut remaining = len; let mut buf = vec![0u8; 64 * 1024];
+    f.seek(SeekFrom::Start(start))?; let mut remaining = len; let mut buf = vec![0u8; 64 * 1024];
     while remaining > 0 {
         let want = remaining.min(buf.len() as u64) as usize; let n = f.read(&mut buf[..want])?;
         if n == 0 { break; }
-        stream.write_all(&buf[..n])?;
-        remaining -= n as u64;
+        stream.write_all(&buf[..n])?; remaining -= n as u64;
     }
     let _ = stream.flush(); let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
@@ -330,10 +300,8 @@ fn respond(stream: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         code, reason, ctype, body.len()
     );
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
-    stream.flush()?;
-    let _ = stream.shutdown(std::net::Shutdown::Write);
+    stream.write_all(head.as_bytes())?; stream.write_all(body)?;
+    stream.flush()?; let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
 fn percent_valid(s: &str) -> bool {
@@ -358,15 +326,12 @@ fn parse_query(q: &str) -> std::collections::HashMap<String, String> {
     out
 }
 fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes(); let mut out: Vec<u8> = Vec::with_capacity(b.len());
-    let mut i = 0;
+    let b = s.as_bytes(); let mut out: Vec<u8> = Vec::with_capacity(b.len()); let mut i = 0;
     while i < b.len() {
         match b[i] {
             b'%' if i + 2 < b.len() && (b[i + 1] as char).is_ascii_hexdigit() && (b[i + 2] as char).is_ascii_hexdigit() => {
-                let h = (b[i + 1] as char).to_digit(16).unwrap_or(0);
-                let l = (b[i + 2] as char).to_digit(16).unwrap_or(0);
-                out.push((h * 16 + l) as u8);
-                i += 3;
+                let h = (b[i + 1] as char).to_digit(16).unwrap_or(0); let l = (b[i + 2] as char).to_digit(16).unwrap_or(0);
+                out.push((h * 16 + l) as u8); i += 3;
             }
             b'+' => { out.push(b' '); i += 1; }
             c => { out.push(c); i += 1; }

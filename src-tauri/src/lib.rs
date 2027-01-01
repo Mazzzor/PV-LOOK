@@ -36,8 +36,7 @@ pub fn automation_mode() -> bool {
     KEYS.iter().any(|k| std::env::var(k).map(|v| { let t = v.trim(); !t.is_empty() && t != "0" }).unwrap_or(false))
 }
 fn exit_cleanup() {
-    mpv::shutdown();
-    video::shutdown_all_jobs();
+    mpv::shutdown(); video::shutdown_all_jobs();
 }
 fn env_path(name: &str) -> Option<PathBuf> { std::env::var(name).ok().filter(|s| !s.is_empty()).map(PathBuf::from) }
 fn env_json(name: &str) -> Option<Value> {
@@ -47,10 +46,8 @@ fn argv_paths() -> Vec<String> {
     std::env::args().skip(1).filter(|a| !a.starts_with('-'))
         .filter(|a| std::path::Path::new(&fs_ops::long_path(a)).exists()).collect()
 }
-#[tauri::command]
-fn app_init(state: State<AppState>) -> Value {
-    debug_log_line(&format!("app_init called +{}ms", state.start.elapsed().as_millis()));
-    let s = lk(&state.settings).clone();
+#[tauri::command] fn app_init(state: State<AppState>) -> Value {
+    debug_log_line(&format!("app_init called +{}ms", state.start.elapsed().as_millis())); let s = lk(&state.settings).clone();
     json!({
         "version": env!("CARGO_PKG_VERSION"), "initElapsedMs": state.start.elapsed().as_millis() as u64,
         "platform": std::env::consts::OS, "backend": "tauri",
@@ -66,29 +63,22 @@ fn app_init(state: State<AppState>) -> Value {
         "updateDisabled": env_flag("POT_UPDATE_DISABLE"),
     })
 }
-#[tauri::command]
-fn renderer_ready(app: AppHandle, state: State<AppState>) {
-    debug_log_line(&format!("renderer_ready received +{}ms", state.start.elapsed().as_millis()));
-    state.ready.store(true, std::sync::atomic::Ordering::SeqCst);
+#[tauri::command] fn renderer_ready(app: AppHandle, state: State<AppState>) {
+    debug_log_line(&format!("renderer_ready received +{}ms", state.start.elapsed().as_millis())); state.ready.store(true, std::sync::atomic::Ordering::SeqCst);
     if let Some(out) = &state.startup_out {
         let payload = json!({
             "elapsedMs": state.start.elapsed().as_millis() as u64, "packaged": true,
             "version": env!("CARGO_PKG_VERSION"), "platform": std::env::consts::OS, "backend": "tauri",
         });
-        let _ = std::fs::write(out, serde_json::to_string(&payload).unwrap_or_default());
-        let _ = app;
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        exit_cleanup();
+        let _ = std::fs::write(out, serde_json::to_string(&payload).unwrap_or_default()); let _ = app;
+        std::thread::sleep(std::time::Duration::from_millis(30)); exit_cleanup();
         std::process::exit(0);
     }
     if !state.hide_window {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.show(); let _ = w.set_focus();
-        }
+        if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.set_focus(); }
     }
 }
-#[tauri::command]
-fn list_folder(state: State<AppState>, path: String) -> Value {
+#[tauri::command] fn list_folder(state: State<AppState>, path: String) -> Value {
     match fs_ops::list_folder(&state.cache, &path) {
         Ok(d) => {
             /* 登记本会话可由本地服务访问的媒体路径（白名单） */
@@ -98,83 +88,66 @@ fn list_folder(state: State<AppState>, path: String) -> Value {
         Err((msg, code)) => json!({ "error": format!("无法读取文件夹：{}", msg), "code": code, "folder": path }),
     }
 }
-#[tauri::command]
-fn list_children(state: State<AppState>, path: String) -> Value { list_folder(state, path) }
-#[tauri::command]
-fn resolve_path(path: String) -> Value {
+#[tauri::command] fn list_children(state: State<AppState>, path: String) -> Value { list_folder(state, path) }
+#[tauri::command] fn resolve_path(path: String) -> Value {
     let lp = fs_ops::long_path(&path); let p = std::path::Path::new(&lp);
     let Ok(meta) = std::fs::metadata(p) else { return json!({ "kind": "missing" }); };
     if meta.is_dir() { return json!({ "kind": "folder", "folder": path }); }
     let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let kind = if natural::is_image_file(&name) { "image" } else if natural::is_video_file(&name) { "video" }
         else if natural::is_audio_file(&name) { "audio" } else { return json!({ "kind": "unsupported" }); };
-    let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    imgserver::allow_path(&path);
+    let parent = p.parent().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(); imgserver::allow_path(&path);
     json!({ "kind": kind, "folder": parent, "file": path })
 }
-#[tauri::command]
-fn probe_image(path: String) -> Value {
+#[tauri::command] fn probe_image(path: String) -> Value {
     match image_meta::probe_file(&path) { Some(s) => json!({ "width": s.width, "height": s.height }), None => Value::Null }
 }
-#[tauri::command]
-fn rename_image(state: State<AppState>, path: String, newName: String) -> Value {
+#[tauri::command] fn rename_image(state: State<AppState>, path: String, newName: String) -> Value {
     let r = fs_ops::rename_image(&state.cache, &path, &newName);
     if r.ok {
         if let Some(it) = r.item.as_ref() { imgserver::allow_path(&it.path); }
     }
     serde_json::to_value(r).unwrap_or(json!({ "ok": false, "error": "内部错误" }))
 }
-#[tauri::command]
-fn trash_image(state: State<AppState>, path: String) -> Value {
+#[tauri::command] fn trash_image(state: State<AppState>, path: String) -> Value {
     serde_json::to_value(fs_ops::trash_file(&state.cache, &path)).unwrap_or(json!({ "ok": false, "error": "内部错误" }))
 }
-#[tauri::command]
-fn reveal(path: String) -> bool { fs_ops::reveal_in_folder(&path) }
-#[tauri::command]
-fn pick_file(defaultPath: Option<String>) -> Option<String> { pick::pick_file(defaultPath.as_deref()) }
-#[tauri::command]
-fn pick_folder(defaultPath: Option<String>) -> Option<String> { pick::pick_folder(defaultPath.as_deref()) }
-#[tauri::command]
-fn save_settings(app: AppHandle, state: State<AppState>, patch: Value) -> Value {
+#[tauri::command] fn reveal(path: String) -> bool { fs_ops::reveal_in_folder(&path) }
+#[tauri::command] fn pick_file(defaultPath: Option<String>) -> Option<String> { pick::pick_file(defaultPath.as_deref()) }
+#[tauri::command] fn pick_folder(defaultPath: Option<String>) -> Option<String> { pick::pick_folder(defaultPath.as_deref()) }
+#[tauri::command] fn save_settings(app: AppHandle, state: State<AppState>, patch: Value) -> Value {
     let merged = {
-        let mut s = lk(&state.settings);
-        settings::merge_patch(&mut s, &patch);
+        let mut s = lk(&state.settings); settings::merge_patch(&mut s, &patch);
         s.clone()
     };
     let _ = settings::write(&merged); let _ = app;
     merged.get("prefs").cloned().unwrap_or(json!({}))
 }
-#[tauri::command]
-fn flush_settings(app: AppHandle, state: State<AppState>) -> Value { save_settings(app, state, json!({})) }
-#[tauri::command]
-fn save_window_state(app: AppHandle, state: State<AppState>) {
+#[tauri::command] fn flush_settings(app: AppHandle, state: State<AppState>) -> Value { save_settings(app, state, json!({})) }
+#[tauri::command] fn save_window_state(app: AppHandle, state: State<AppState>) {
     if let Some(w) = app.get_webview_window("main") {
         let pos = w.outer_position().ok(); let size = w.inner_size().ok();
         let scale = w.scale_factor().unwrap_or(1.0); let maximized = w.is_maximized().unwrap_or(false);
         let (x, y) = pos.map(|p| (p.x, p.y)).unwrap_or((0, 0)); let (ww, hh) = size.map(|s| (s.width, s.height)).unwrap_or((1280, 820));
         let (lx, ly, lw, lh) = (x as f64 / scale, y as f64 / scale, ww as f64 / scale, hh as f64 / scale);
         let snapshot = {
-            let mut s = lk(&state.settings);
-            settings::set_window(&mut s, lx.round() as i64, ly.round() as i64, lw.round() as i64, lh.round() as i64, maximized);
+            let mut s = lk(&state.settings); settings::set_window(&mut s, lx.round() as i64, ly.round() as i64, lw.round() as i64, lh.round() as i64, maximized);
             s.clone()
         };
         let _ = settings::write(&snapshot);
     }
 }
-#[tauri::command]
-fn set_always_on_top(app: AppHandle, state: State<AppState>, flag: bool) -> bool {
+#[tauri::command] fn set_always_on_top(app: AppHandle, state: State<AppState>, flag: bool) -> bool {
     if let Some(w) = app.get_webview_window("main") { let _ = w.set_always_on_top(flag); }
     *lk(&state.always_on_top) = flag;
     let snapshot = {
-        let mut s = lk(&state.settings);
-        s["alwaysOnTop"] = json!(flag);
+        let mut s = lk(&state.settings); s["alwaysOnTop"] = json!(flag);
         s.clone()
     };
     let _ = settings::write(&snapshot);
     flag
 }
-#[tauri::command]
-fn app_memory() -> Value {
+#[tauri::command] fn app_memory() -> Value {
     #[cfg(windows)]
     {
         #[repr(C)]
@@ -189,8 +162,7 @@ fn app_memory() -> Value {
         }
         #[link(name = "psapi")]
         extern "system" {}
-        let mut pmc: Pmc = unsafe { std::mem::zeroed() };
-        pmc.cb = std::mem::size_of::<Pmc>() as u32;
+        let mut pmc: Pmc = unsafe { std::mem::zeroed() }; pmc.cb = std::mem::size_of::<Pmc>() as u32;
         let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) };
         if ok != 0 {
             let mb = |n: usize| (n as f64 / 1048576.0 * 100.0).round() / 100.0;
@@ -201,8 +173,7 @@ fn app_memory() -> Value {
     #[cfg(not(windows))]
     json!({ "workingSetMB": null, "privateMB": null })
 }
-#[tauri::command]
-fn smoke_snapshot(app: AppHandle, state: State<AppState>, snapshot: Value) {
+#[tauri::command] fn smoke_snapshot(app: AppHandle, state: State<AppState>, snapshot: Value) {
     let mut payload = snapshot.clone();
     if let Some(obj) = payload.as_object_mut() { obj.insert("elapsedMs".into(), json!(state.start.elapsed().as_millis() as u64)); }
     if let Some(shot) = &state.smoke_shot {
@@ -211,10 +182,8 @@ fn smoke_snapshot(app: AppHandle, state: State<AppState>, snapshot: Value) {
         }
     }
     if let Some(f) = &state.smoke_file { let _ = std::fs::write(f, serde_json::to_string_pretty(&payload).unwrap_or_default()); }
-    println!("SMOKE_SNAPSHOT {}", serde_json::to_string(&payload).unwrap_or_default());
-    let _ = app;
-    std::thread::sleep(std::time::Duration::from_millis(60));
-    exit_cleanup();
+    println!("SMOKE_SNAPSHOT {}", serde_json::to_string(&payload).unwrap_or_default()); let _ = app;
+    std::thread::sleep(std::time::Duration::from_millis(60)); exit_cleanup();
     std::process::exit(0);
 }
 fn write_report(out: &Option<PathBuf>, report: &Value) -> bool {
@@ -223,10 +192,8 @@ fn write_report(out: &Option<PathBuf>, report: &Value) -> bool {
     let _ = std::fs::write(out, serde_json::to_string_pretty(report).unwrap_or_default());
     true
 }
-#[tauri::command]
-fn selftest_done(state: State<AppState>, report: Value) {
-    exit_cleanup();
-    let ok = report.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+#[tauri::command] fn selftest_done(state: State<AppState>, report: Value) {
+    exit_cleanup(); let ok = report.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     write_report(&state.selftest_out, &report);
     println!("SELFTEST_SUMMARY {}", serde_json::to_string(&json!({
         "total": report.get("total"), "passed": report.get("passed"),
@@ -238,30 +205,23 @@ fn selftest_done(state: State<AppState>, report: Value) {
             r.get("name").and_then(|v| v.as_str()).unwrap_or("?"), r.get("ms").and_then(|v| v.as_i64()).unwrap_or(-1));
         if !pass { println!("  {}", r.get("error").and_then(|v| v.as_str()).unwrap_or("")); }
     }
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    std::process::exit(if ok { 0 } else { 1 });
+    std::thread::sleep(std::time::Duration::from_millis(50)); std::process::exit(if ok { 0 } else { 1 });
 }
-#[tauri::command]
-fn perf_done(state: State<AppState>, report: Value) {
-    exit_cleanup();
-    let ok = report.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-    write_report(&state.perf_out, &report);
-    println!("PERF_RESULT {}", serde_json::to_string(&report.get("summary").cloned().unwrap_or(json!({}))).unwrap_or_default());
+#[tauri::command] fn perf_done(state: State<AppState>, report: Value) {
+    exit_cleanup(); let ok = report.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    write_report(&state.perf_out, &report); println!("PERF_RESULT {}", serde_json::to_string(&report.get("summary").cloned().unwrap_or(json!({}))).unwrap_or_default());
     for c in report.get("checks").and_then(|v| v.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
         println!("PERF_CHECK {} {}", if c.get("pass").and_then(|v| v.as_bool()).unwrap_or(false) { "PASS" } else { "FAIL" },
             c.get("name").and_then(|v| v.as_str()).unwrap_or("?"));
     }
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    std::process::exit(if ok { 0 } else { 1 });
+    std::thread::sleep(std::time::Duration::from_millis(50)); std::process::exit(if ok { 0 } else { 1 });
 }
 fn path_exists_raw(path: &str) -> bool {
     if path.trim().is_empty() { return false; }
     std::path::Path::new(&fs_ops::long_path(path)).exists()
 }
-#[tauri::command]
-fn path_exists(_state: State<AppState>, path: String) -> bool { path_exists_raw(&path) }
-#[tauri::command]
-fn remove_tree(state: State<AppState>, path: String) -> bool {
+#[tauri::command] fn path_exists(_state: State<AppState>, path: String) -> bool { path_exists_raw(&path) }
+#[tauri::command] fn remove_tree(state: State<AppState>, path: String) -> bool {
     if !test_mode(&state) { return false; }
     let lp = fs_ops::long_path(&path); let p = std::path::Path::new(&lp);
     if !p.exists() { return true; }
@@ -272,27 +232,22 @@ pub(crate) fn debug_log_line(msg: &str) {
     if let Ok(path) = std::env::var("POT_DEBUG_LOG") {
         use std::io::Write;
         if !path.is_empty() {
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-                let _ = writeln!(f, "[rust] {}", msg);
-            }
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { let _ = writeln!(f, "[rust] {}", msg); }
         }
     }
 }
-#[tauri::command]
-fn debug_log(msg: String) {
+#[tauri::command] fn debug_log(msg: String) {
     if let Ok(p) = std::env::var("POT_DEBUG_LOG") {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) { let _ = writeln!(f, "{}", msg); }
     }
 }
-#[tauri::command]
-fn emit_open_paths(app: AppHandle, paths: Vec<String>) { let _ = app.emit("open-paths", paths); }
+#[tauri::command] fn emit_open_paths(app: AppHandle, paths: Vec<String>) { let _ = app.emit("open-paths", paths); }
 pub fn restore_size_allowed(w: f64, h: f64) -> bool {
     w.is_finite() && h.is_finite() && w >= 80.0 && h >= 60.0 && w <= 20000.0 && h <= 20000.0
 }
 fn window_border_offsets(ox: i32, oy: i32, ix: i32, iy: i32) -> (i32, i32) { ((ix - ox).max(0), (iy - oy).max(0)) }
-#[tauri::command]
-fn window_probe(app: AppHandle) -> Value {
+#[tauri::command] fn window_probe(app: AppHandle) -> Value {
     let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
     let scale = w.scale_factor().unwrap_or(1.0); let outer = w.outer_position().ok();
     let inner = w.inner_position().ok(); let mon = w.current_monitor().ok().flatten();
@@ -313,120 +268,78 @@ fn window_probe(app: AppHandle) -> Value {
         "visibleTopGap": oy + by - mt,
     })
 }
-#[tauri::command]
-fn window_set_size(app: AppHandle, width: u32, height: u32) -> Value {
-    let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
-    let _ = w.set_size(tauri::LogicalSize::new(width.max(40), height.max(40)));
+#[tauri::command] fn window_set_size(app: AppHandle, width: u32, height: u32) -> Value {
+    let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) }; let _ = w.set_size(tauri::LogicalSize::new(width.max(40), height.max(40)));
     json!({ "ok": true, "wantWidth": width, "wantHeight": height })
 }
-#[tauri::command]
-fn window_move_to(app: AppHandle, x: i32, y: i32) -> Value {
-    let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
-    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+#[tauri::command] fn window_move_to(app: AppHandle, x: i32, y: i32) -> Value {
+    let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) }; let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
     json!({ "ok": true, "x": x, "y": y })
 }
-#[tauri::command]
-fn window_move_to_top(app: AppHandle, offset: Option<i32>) -> Value {
+#[tauri::command] fn window_move_to_top(app: AppHandle, offset: Option<i32>) -> Value {
     let Some(w) = app.get_webview_window("main") else { return json!({ "ok": false }) };
-    let Ok(Some(m)) = w.current_monitor() else { return json!({ "ok": false }) };
-    let off = offset.unwrap_or(2); let pos = m.position();
+    let Ok(Some(m)) = w.current_monitor() else { return json!({ "ok": false }) }; let off = offset.unwrap_or(2); let pos = m.position();
     let x = w.outer_position().map(|p| p.x).unwrap_or(pos.x); let _ = w.set_position(tauri::PhysicalPosition::new(x, pos.y + off));
     json!({ "ok": true, "monitorTop": pos.y, "movedTo": pos.y + off })
 }
-#[tauri::command]
-fn video_probe(path: String) -> Value { serde_json::to_value(video::probe(&path)).unwrap_or_else(|_| json!({ "ok": false, "error": "探测失败" })) }
-#[tauri::command]
-fn video_prepare(path: String, mode: String, video_codec: String, audio_codec: Option<String>, duration_ms: u64, start_seconds: Option<f64>) -> Value {
-    imgserver::allow_path(&path);
-    let r = video::prepare(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms, start_seconds.unwrap_or(0.0));
+#[tauri::command] fn video_probe(path: String) -> Value { serde_json::to_value(video::probe(&path)).unwrap_or_else(|_| json!({ "ok": false, "error": "探测失败" })) }
+#[tauri::command] fn video_prepare(path: String, mode: String, video_codec: String, audio_codec: Option<String>, duration_ms: u64, start_seconds: Option<f64>) -> Value {
+    imgserver::allow_path(&path); let r = video::prepare(&path, &mode, &video_codec, audio_codec.as_deref().unwrap_or(""), duration_ms, start_seconds.unwrap_or(0.0));
     if let Some(out) = r.get("outPath").and_then(|v| v.as_str()) { imgserver::allow_path(out); }
     r
 }
-#[tauri::command]
-fn clear_media_cache() -> usize { video::clear_cache() }
-#[tauri::command]
-fn video_job(id: u32) -> Value { video::job_status(id) }
-#[tauri::command]
-fn video_cancel(id: u32) -> bool { video::cancel(id); true }
-#[tauri::command]
-fn mpv_init(app: AppHandle) -> Value { mpv::init(&app) }
-#[tauri::command]
-fn mpv_set_rect(app: AppHandle, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Value {
+#[tauri::command] fn clear_media_cache() -> usize { video::clear_cache() }
+#[tauri::command] fn video_job(id: u32) -> Value { video::job_status(id) }
+#[tauri::command] fn video_cancel(id: u32) -> bool { video::cancel(id); true }
+#[tauri::command] fn mpv_init(app: AppHandle) -> Value { mpv::init(&app) }
+#[tauri::command] fn mpv_set_rect(app: AppHandle, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Value {
     let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
     mpv::set_rect(scale, x, y, w, h, visible)
 }
-#[tauri::command]
-fn mpv_load(path: String, start_seconds: f64, paused: bool, volume: f64, muted: bool, speed: f64) -> Value {
+#[tauri::command] fn mpv_load(path: String, start_seconds: f64, paused: bool, volume: f64, muted: bool, speed: f64) -> Value {
     mpv::load(&path, start_seconds, paused, volume, muted, speed)
 }
-#[tauri::command]
-fn mpv_play_pause() -> Value { mpv::play_pause() }
-#[tauri::command]
-fn mpv_set_paused(paused: bool) -> Value { mpv::set_paused(paused) }
-#[tauri::command]
-fn mpv_seek(seconds: f64) -> Value { mpv::seek(seconds) }
-#[tauri::command]
-fn mpv_set_volume(volume: f64) -> Value { mpv::set_volume(volume) }
-#[tauri::command]
-fn mpv_set_muted(muted: bool) -> Value { mpv::set_muted(muted) }
-#[tauri::command]
-fn mpv_set_speed(speed: f64) -> Value { mpv::set_speed(speed) }
-#[tauri::command]
-fn mpv_set_subtitle(mode: String, path: String, sid: i64, delay_ms: i64, fontsize: f64, visible: bool) -> Value {
+#[tauri::command] fn mpv_play_pause() -> Value { mpv::play_pause() }
+#[tauri::command] fn mpv_set_paused(paused: bool) -> Value { mpv::set_paused(paused) }
+#[tauri::command] fn mpv_seek(seconds: f64) -> Value { mpv::seek(seconds) }
+#[tauri::command] fn mpv_set_volume(volume: f64) -> Value { mpv::set_volume(volume) }
+#[tauri::command] fn mpv_set_muted(muted: bool) -> Value { mpv::set_muted(muted) }
+#[tauri::command] fn mpv_set_speed(speed: f64) -> Value { mpv::set_speed(speed) }
+#[tauri::command] fn mpv_set_subtitle(mode: String, path: String, sid: i64, delay_ms: i64, fontsize: f64, visible: bool) -> Value {
     mpv::set_subtitle(&mode, &path, sid, delay_ms, fontsize, visible)
 }
-#[tauri::command]
-fn mpv_get_state() -> Value { mpv::get_state() }
-#[tauri::command]
-fn mpv_stop() -> Value { mpv::stop() }
-#[tauri::command]
-fn mpv_screenshot(path: String) -> Value { imgserver::allow_path(&path); mpv::screenshot(&path) }
-#[tauri::command]
-fn mpv_shutdown() -> Value { mpv::shutdown(); video::shutdown_all_jobs(); json!({ "ok": true }) }
-#[tauri::command]
-fn update_test_write(state: State<AppState>, report: Value) -> bool { exit_cleanup(); write_report(&state.update_out, &report) }
+#[tauri::command] fn mpv_get_state() -> Value { mpv::get_state() }
+#[tauri::command] fn mpv_stop() -> Value { mpv::stop() }
+#[tauri::command] fn mpv_screenshot(path: String) -> Value { imgserver::allow_path(&path); mpv::screenshot(&path) }
+#[tauri::command] fn mpv_shutdown() -> Value { mpv::shutdown(); video::shutdown_all_jobs(); json!({ "ok": true }) }
+#[tauri::command] fn update_test_write(state: State<AppState>, report: Value) -> bool { exit_cleanup(); write_report(&state.update_out, &report) }
 fn finish_fail(report: Value, out: &Option<PathBuf>) {
-    let _ = write_report(out, &report);
-    std::thread::sleep(std::time::Duration::from_millis(40));
-    exit_cleanup();
-    std::process::exit(1);
+    let _ = write_report(out, &report); std::thread::sleep(std::time::Duration::from_millis(40));
+    exit_cleanup(); std::process::exit(1);
 }
-#[tauri::command]
-fn update_test_fail(state: State<AppState>, report: Value) { finish_fail(report, &state.update_out); }
-#[tauri::command]
-async fn update_check(proxy_pref: Option<String>) -> Value {
+#[tauri::command] fn update_test_fail(state: State<AppState>, report: Value) { finish_fail(report, &state.update_out); }
+#[tauri::command] async fn update_check(proxy_pref: Option<String>) -> Value {
     let pref = proxy_pref.unwrap_or_else(|| "auto".into());
     match tauri::async_runtime::spawn_blocking(move || update::check_update(&pref)).await {
         Ok(v) => v,
         Err(e) => json!({ "ok": false, "error": format!("检查更新失败：{}", e) }),
     }
 }
-#[tauri::command]
-fn update_download(url: String, digest: Option<String>, expected_size: Option<u64>, filename: String, proxy_pref: Option<String>) -> Value {
+#[tauri::command] fn update_download(url: String, digest: Option<String>, expected_size: Option<u64>, filename: String, proxy_pref: Option<String>) -> Value {
     update::start_download(&url, digest.as_deref().unwrap_or(""), expected_size.unwrap_or(0), &filename, &proxy_pref.unwrap_or_else(|| "auto".into()))
 }
-#[tauri::command]
-fn update_download_status(id: u32) -> Value { update::download_status(id) }
-#[tauri::command]
-fn update_cancel_download(id: u32) -> bool { update::cancel_download(id); true }
-#[tauri::command]
-fn update_apply(new_file: String, target_override: Option<String>) -> Value { update::apply_update(&new_file, target_override) }
-#[tauri::command]
-fn open_external(url: String) -> bool { update::open_external(&url) }
-#[tauri::command]
-fn persist_write(state: State<AppState>, report: Value) -> bool { exit_cleanup(); write_report(&state.persist_out, &report) }
-#[tauri::command]
-fn persist_fail(state: State<AppState>, report: Value) { finish_fail(report, &state.persist_out); }
-#[tauri::command]
-fn audio_meta(path: String) -> Value { audio_meta::read_meta(&path) }
-#[tauri::command]
-fn media_codecs(path: String) -> Value { codec_sniff::sniff(&path) }
-#[tauri::command]
-fn file_info(path: String) -> Value {
+#[tauri::command] fn update_download_status(id: u32) -> Value { update::download_status(id) }
+#[tauri::command] fn update_cancel_download(id: u32) -> bool { update::cancel_download(id); true }
+#[tauri::command] fn update_apply(new_file: String, target_override: Option<String>) -> Value { update::apply_update(&new_file, target_override) }
+#[tauri::command] fn open_external(url: String) -> bool { update::open_external(&url) }
+#[tauri::command] fn persist_write(state: State<AppState>, report: Value) -> bool { exit_cleanup(); write_report(&state.persist_out, &report) }
+#[tauri::command] fn persist_fail(state: State<AppState>, report: Value) { finish_fail(report, &state.persist_out); }
+#[tauri::command] fn audio_meta(path: String) -> Value { audio_meta::read_meta(&path) }
+#[tauri::command] fn media_codecs(path: String) -> Value { codec_sniff::sniff(&path) }
+#[tauri::command] fn file_info(path: String) -> Value {
     let lp = fs_ops::long_path(&path); let p = std::path::Path::new(&lp);
     let Ok(md) = std::fs::metadata(p) else { return json!({ "ok": false, "error": "文件不存在或已被移动" }); };
-    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let ext = natural::ext_of(&name);
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(); let ext = natural::ext_of(&name);
     let kind = if md.is_dir() { "folder" } else if natural::is_image_file(&name) { "image" }
         else if natural::is_video_file(&name) { "video" } else if natural::is_audio_file(&name) { "audio" } else { "other" };
     let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
@@ -440,19 +353,16 @@ fn file_info(path: String) -> Value {
     out
 }
 pub fn run() {
-    debug_log_line("run() entered");
-    let start = std::time::Instant::now();
+    debug_log_line("run() entered"); let start = std::time::Instant::now();
     /* 后台缓存治理：窗口就绪约 1 秒后清理遗留 seek 临时文件并按配额清理 media-cache（不阻塞启动） */
     std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_millis(1000));
-        video::cleanup_orphan_cache();
+        std::thread::sleep(std::time::Duration::from_millis(1000)); video::cleanup_orphan_cache();
         video::maybe_prune_media_cache(false);
     });
     let server = match imgserver::start() {
         Ok(s) => s,
         Err(e) => {
-            debug_log_line(&format!("imgserver start failed: {}", e));
-            eprintln!("PV LOOK 无法启动本地媒体服务：{}", e);
+            debug_log_line(&format!("imgserver start failed: {}", e)); eprintln!("PV LOOK 无法启动本地媒体服务：{}", e);
             return;
         }
     };
@@ -467,12 +377,10 @@ pub fn run() {
         update_out: env_path("POT_UPDATE_OUT"), update_config: env_json("POT_UPDATE_TEST_CONFIG"),
         argv_paths: argv_paths(), always_on_top: Mutex::new(false), ready: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
-    imgserver::allow_paths(state.argv_paths.iter().map(|s| s.as_str()));
-    let win_get = |k: &str| loaded.get("window").and_then(|w| w.get(k)).cloned();
+    imgserver::allow_paths(state.argv_paths.iter().map(|s| s.as_str())); let win_get = |k: &str| loaded.get("window").and_then(|w| w.get(k)).cloned();
     let (win_x, win_y) = (win_get("x").and_then(|v| v.as_i64()), win_get("y").and_then(|v| v.as_i64()));
     let (win_w, win_h) = (win_get("width").and_then(|v| v.as_f64()), win_get("height").and_then(|v| v.as_f64()));
-    let win_max = win_get("maximized").and_then(|v| v.as_bool()).unwrap_or(false);
-    let on_top = loaded.get("alwaysOnTop").and_then(|v| v.as_bool()).unwrap_or(false);
+    let win_max = win_get("maximized").and_then(|v| v.as_bool()).unwrap_or(false); let on_top = loaded.get("alwaysOnTop").and_then(|v| v.as_bool()).unwrap_or(false);
     tauri::Builder::default()
         .manage(state)
         .setup(move |app| {
@@ -487,10 +395,7 @@ pub fn run() {
                     if restore_size_allowed(ww, hh) { let _ = w.set_size(PhysicalSize::new((ww * scale) as u32, (hh * scale) as u32)); }
                 }
                 if win_max { let _ = w.maximize(); }
-                if on_top {
-                    let _ = w.set_always_on_top(true);
-                    *lk(&app.state::<AppState>().always_on_top) = true;
-                }
+                if on_top { let _ = w.set_always_on_top(true); *lk(&app.state::<AppState>().always_on_top) = true; }
                 let _ = w.set_title("PV LOOK");
             }
             Ok(())
@@ -511,14 +416,8 @@ pub fn run() {
             let closed = matches!(&event, tauri::RunEvent::WindowEvent { label, event, .. }
                 if label == "main" && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed));
             let exiting = matches!(event, tauri::RunEvent::ExitRequested { .. }) || closed;
-            if exiting {
-                let snapshot = lk(&app.state::<AppState>().settings).clone();
-                let _ = settings::write(&snapshot);
-            }
-            if exiting || matches!(event, tauri::RunEvent::Exit) {
-                mpv::shutdown();
-                video::shutdown_all_jobs();
-            }
+            if exiting { let snapshot = lk(&app.state::<AppState>().settings).clone(); let _ = settings::write(&snapshot); }
+            if exiting || matches!(event, tauri::RunEvent::Exit) { mpv::shutdown(); video::shutdown_all_jobs(); }
         });
 }
 #[cfg(test)]

@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-const FFMPEG_VER: &str = "9.0.2";
-static EMBEDDED_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ffmpeg.zst"));
+const FFMPEG_VER: &str = "9.0.2"; static EMBEDDED_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ffmpeg.zst"));
 fn embedded_ok() -> bool { option_env!("POT_FFMPEG_EMBEDDED").unwrap_or("0") == "1" && !EMBEDDED_ZST.is_empty() }
 fn expected_size() -> u64 { option_env!("POT_FFMPEG_SIZE").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) }
 fn ffmpeg_hash() -> &'static str { option_env!("POT_FFMPEG_HASH").unwrap_or("00000000") }
@@ -34,10 +33,8 @@ fn probe_timeout() -> std::time::Duration {
     std::time::Duration::from_millis(env_timeout_ms("POT_PROBE_TIMEOUT_MS", 15_000, 1_000, 120_000))
 }
 fn run_capture_timeout(mut cmd: Command, timeout: std::time::Duration, timeout_msg: &str, spawn_label: &str) -> Result<std::process::Output, String> {
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("无法启动{}：{}", spawn_label, e))?;
+    cmd.stdin(Stdio::null()); cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped()); let mut child = cmd.spawn().map_err(|e| format!("无法启动{}：{}", spawn_label, e))?;
     let out_pipe = child.stdout.take(); let err_pipe = child.stderr.take();
     let out_thread = std::thread::spawn(move || { let mut v = Vec::new(); if let Some(mut r) = out_pipe { let _ = r.read_to_end(&mut v); } v });
     let err_thread = std::thread::spawn(move || { let mut v = Vec::new(); if let Some(mut r) = err_pipe { let _ = r.read_to_end(&mut v); } v });
@@ -47,10 +44,8 @@ fn run_capture_timeout(mut cmd: Command, timeout: std::time::Duration, timeout_m
             Ok(Some(st)) => break st,
             Ok(None) => {
                 if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    killed = true;
-                    break std::process::ExitStatus::default();
+                    let _ = child.kill(); let _ = child.wait();
+                    killed = true; break std::process::ExitStatus::default();
                 }
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
@@ -67,8 +62,7 @@ fn sidecar_tmp_path(out_path: &Path) -> PathBuf {
     out_path.with_extension(format!("done.{}.{}.tmp", std::process::id(), SIDECAR_TMP_SEQ.fetch_add(1, Ordering::SeqCst)))
 }
 fn write_cache_sidecar(out_path: &Path, mode: &str) -> std::io::Result<()> {
-    let md = std::fs::metadata(out_path)?;
-    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let md = std::fs::metadata(out_path)?; let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let txt = format!("mode={}\nsize={}\ntime={}\n", mode, md.len(), ts); let (sc, tmp) = (sidecar_path(out_path), sidecar_tmp_path(out_path));
     std::fs::write(&tmp, txt.as_bytes()).map_err(|e| { let _ = std::fs::remove_file(&tmp); e })?;
     let r = std::fs::rename(&tmp, &sc).or_else(|_| { let _ = std::fs::remove_file(&sc); std::fs::rename(&tmp, &sc) });
@@ -91,8 +85,7 @@ pub fn cache_is_complete(out_path: &Path, expect_mode: Option<&str>) -> bool {
     expect_mode.map_or(true, |want| mode.as_deref() == Some(want))
 }
 pub fn cleanup_orphan_cache_dir(dir: &Path, keep: &HashSet<String>) -> usize {
-    let mut removed = 0usize; let Ok(rd) = std::fs::read_dir(dir) else { return 0; };
-    let mut media_stems: HashSet<String> = HashSet::new();
+    let mut removed = 0usize; let Ok(rd) = std::fs::read_dir(dir) else { return 0; }; let mut media_stems: HashSet<String> = HashSet::new();
     for ent in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = ent.file_name().to_string_lossy().to_string();
         if !name.ends_with(".done") && !name.contains(".part") && !name.starts_with("seek-") && ent.file_type().map(|t| t.is_file()).unwrap_or(false) {
@@ -136,14 +129,11 @@ pub fn ffmpeg_path() -> Result<PathBuf, String> {
     if let Ok(md) = std::fs::metadata(&target) {
         if md.is_file() && (want == 0 || md.len() == want) { return Ok(target); }
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建解码器缓存目录：{}", e))?;
-    let tmp = dir.join(format!("{}.{}.tmp", name, std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建解码器缓存目录：{}", e))?; let tmp = dir.join(format!("{}.{}.tmp", name, std::process::id()));
     {
-        let file = std::fs::File::create(&tmp).map_err(|e| format!("无法写入解码器缓存：{}", e))?;
-        let mut w = std::io::BufWriter::new(file);
+        let file = std::fs::File::create(&tmp).map_err(|e| format!("无法写入解码器缓存：{}", e))?; let mut w = std::io::BufWriter::new(file);
         let mut dec = zstd::stream::read::Decoder::new(EMBEDDED_ZST).map_err(|e| format!("解码器解压初始化失败：{}", e))?;
-        std::io::copy(&mut dec, &mut w).map_err(|e| format!("解压解码器失败：{}", e))?;
-        w.flush().map_err(|e| format!("写入解码器失败：{}", e))?;
+        std::io::copy(&mut dec, &mut w).map_err(|e| format!("解压解码器失败：{}", e))?; w.flush().map_err(|e| format!("写入解码器失败：{}", e))?;
     }
     if let Ok(md) = std::fs::metadata(&tmp) {
         if want > 0 && md.len() != want { let _ = std::fs::remove_file(&tmp); return Err("解码器解压后大小不匹配".into()); }
@@ -153,11 +143,9 @@ pub fn ffmpeg_path() -> Result<PathBuf, String> {
     Ok(target)
 }
 #[derive(Debug, Clone, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SubStream { pub index: usize, pub stream_index: usize, pub codec: String, pub lang: String, pub title: String }
+#[serde(rename_all = "camelCase")] pub struct SubStream { pub index: usize, pub stream_index: usize, pub codec: String, pub lang: String, pub title: String }
 #[derive(Debug, Clone, Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ProbeInfo {
+#[serde(rename_all = "camelCase")] pub struct ProbeInfo {
     pub ok: bool, pub format: String, pub duration_ms: u64, pub video_codec: String, pub width: u32, pub height: u32, pub fps: f64,
     pub audio_codec: String, pub channels: u32, pub sample_rate: u32, pub bitrate_kbps: u32, pub start_seconds: f64,
     pub media: String, pub subs: Vec<SubStream>, pub mode: String, pub error: Option<String>,
@@ -170,8 +158,7 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
     for raw in text.lines() {
         let line = raw.trim();
         if line.starts_with("Input #0,") && !info.ok {
-            info.ok = true;
-            let rest = line.trim_start_matches("Input #0,").trim();
+            info.ok = true; let rest = line.trim_start_matches("Input #0,").trim();
             info.format = rest.split(',').next().unwrap_or("").trim().trim_matches('\'').to_string();
         } else if let Some(d) = line.strip_prefix("Duration:") {
             let d = d.trim();
@@ -187,9 +174,7 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
         } else if let Some(rest) = line.strip_prefix("Stream #") {
             let body = rest.split_once(':').map(|x| x.1).unwrap_or(rest).trim(); let body = body.split_once(':').map(|x| x.1).unwrap_or(body).trim();
             if let Some(v) = body.strip_prefix("Video:") {
-                if info.video_codec.is_empty() {
-                    info.video_codec = v.split(',').next().and_then(|x| x.split_whitespace().next()).unwrap_or("").to_lowercase();
-                }
+                if info.video_codec.is_empty() { info.video_codec = v.split(',').next().and_then(|x| x.split_whitespace().next()).unwrap_or("").to_lowercase(); }
                 if info.width == 0 {
                     for tk in v.split(|c: char| c == ',' || c == ' ') {
                         if let Some((w, h)) = tk.split_once('x') {
@@ -203,9 +188,7 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
                     if let Some(f) = tk.strip_suffix("fps") { if let Ok(x) = f.parse::<f64>() { info.fps = x; } }
                 }
             } else if let Some(a) = body.strip_prefix("Audio:") {
-                if info.audio_codec.is_empty() {
-                    info.audio_codec = a.split(',').next().and_then(|x| x.split_whitespace().next()).unwrap_or("").to_lowercase();
-                }
+                if info.audio_codec.is_empty() { info.audio_codec = a.split(',').next().and_then(|x| x.split_whitespace().next()).unwrap_or("").to_lowercase(); }
                 for tk in a.split(',').map(|x| x.trim()) {
                     if tk.contains("Hz") {
                         if let Some(v) = tk.split_whitespace().next() { if let Ok(n) = v.parse::<u32>() { info.sample_rate = n; } }
@@ -213,8 +196,7 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
                     if tk.contains("stereo") { info.channels = 2; } else if tk.contains("mono") { info.channels = 1; }
                 }
             } else if body.starts_with("Subtitle:") {
-                let idx = info.subs.len();
-                let codec = body.trim_start_matches("Subtitle:").trim().split_whitespace().next().unwrap_or("").to_string();
+                let idx = info.subs.len(); let codec = body.trim_start_matches("Subtitle:").trim().split_whitespace().next().unwrap_or("").to_string();
                 info.subs.push(SubStream { index: idx, stream_index: idx, codec, lang: String::new(), title: String::new() });
             }
         }
@@ -223,15 +205,13 @@ pub fn parse_probe_stderr(text: &str) -> ProbeInfo {
     info
 }
 pub fn decide_mode2(ext: &str, _media: &str, _video_codec: &str, audio_codec: &str) -> &'static str {
-    let (ext, ac) = (ext.to_lowercase(), audio_codec.to_lowercase());
-    let native_ext = matches!(ext.as_str(), "mp3" | "flac" | "wav" | "ogg" | "oga" | "opus" | "m4a" | "weba");
+    let (ext, ac) = (ext.to_lowercase(), audio_codec.to_lowercase()); let native_ext = matches!(ext.as_str(), "mp3" | "flac" | "wav" | "ogg" | "oga" | "opus" | "m4a" | "weba");
     let codec_ok = matches!(ac.as_str(), "mp3" | "flac" | "vorbis" | "opus" | "aac") || ac.starts_with("pcm_");
     if native_ext && codec_ok { "direct" } else { "audio" }
 }
 pub fn decide_mode(ext: &str, video_codec: &str, audio_codec: &str) -> &'static str { decide_mode2(ext, "", video_codec, audio_codec) }
 fn run_ffmpeg_probe(exe: &Path, path: &str) -> Result<std::process::Output, String> {
-    let mut cmd = Command::new(exe);
-    cmd.args(["-hide_banner", "-nostdin", "-i"]).arg(path);
+    let mut cmd = Command::new(exe); cmd.args(["-hide_banner", "-nostdin", "-i"]).arg(path);
     no_window(&mut cmd);
     run_capture_timeout(cmd, probe_timeout(), "媒体探测超时（文件可能损坏或磁盘无响应）", "内置解码器")
 }
@@ -240,27 +220,22 @@ pub fn probe(path: &str) -> ProbeInfo {
     let out = match run_ffmpeg_probe(&exe, &crate::fs_ops::long_path(path)) {
         Ok(o) => o, Err(e) => return ProbeInfo { error: Some(e), ..Default::default() },
     };
-    let text = String::from_utf8_lossy(&out.stderr); let mut info = parse_probe_stderr(&text);
-    let ext = crate::natural::ext_of(path);
+    let text = String::from_utf8_lossy(&out.stderr); let mut info = parse_probe_stderr(&text); let ext = crate::natural::ext_of(path);
     info.mode = if info.media == "audio" { "audio".into() } else { decide_mode2(&ext, &info.media, &info.video_codec, &info.audio_codec).to_string() };
     if !info.ok && info.error.is_none() { info.error = Some("无法解析该媒体文件（可能已损坏或格式不受支持）".into()); }
     info
 }
-#[derive(Default)]
-struct JobState { state: String, progress: f64, error: Option<String> }
+#[derive(Default)] struct JobState { state: String, progress: f64, error: Option<String> }
 struct Job { id: u32, mode: String, out_path: PathBuf, state: Mutex<JobState>, child: Mutex<Option<std::process::Child>>, cancelled: AtomicBool }
-static JOBS: OnceLock<Mutex<HashMap<u32, Arc<Job>>>> = OnceLock::new();
-static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+static JOBS: OnceLock<Mutex<HashMap<u32, Arc<Job>>>> = OnceLock::new(); static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 fn jobs() -> &'static Mutex<HashMap<u32, Arc<Job>>> { JOBS.get_or_init(|| Mutex::new(HashMap::new())) }
 fn stream_key(p: &str) -> String { p.replace('/', "\\\\").to_lowercase() }
 pub fn is_streaming_path(_p: &str) -> bool { false }
-static CACHE_ACCESS: OnceLock<Mutex<HashMap<String, std::time::Instant>>> = OnceLock::new();
-const CACHE_RECENT_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+static CACHE_ACCESS: OnceLock<Mutex<HashMap<String, std::time::Instant>>> = OnceLock::new(); const CACHE_RECENT_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 fn cache_access_map() -> &'static Mutex<HashMap<String, std::time::Instant>> { CACHE_ACCESS.get_or_init(|| Mutex::new(HashMap::new())) }
 pub fn mark_cache_access(path: &str) {
     if let Ok(mut m) = cache_access_map().lock() {
-        let now = std::time::Instant::now();
-        m.insert(stream_key(path), now);
+        let now = std::time::Instant::now(); m.insert(stream_key(path), now);
         if m.len() > 4096 { m.retain(|_, t| now.duration_since(*t) < CACHE_RECENT_TTL); }
     }
 }
@@ -292,30 +267,26 @@ fn audio_args(input: &str, out_part: &Path) -> Vec<String> {
 }
 fn spawn_audio_job(input: String, out_path: PathBuf, duration_ms: u64) -> u32 {
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst); let mut part_os = out_path.as_os_str().to_os_string();
-    part_os.push(format!(".{}.part.mp3", std::process::id()));
-    let out_part = PathBuf::from(part_os);
+    part_os.push(format!(".{}.part.mp3", std::process::id())); let out_part = PathBuf::from(part_os);
     let job = Arc::new(Job {
         id, mode: "audio".into(), out_path: out_path.clone(),
         state: Mutex::new(JobState { state: "running".into(), progress: 0.0, error: None }),
         child: Mutex::new(None), cancelled: AtomicBool::new(false),
     });
     {
-        let mut map = lk(jobs());
-        let entries: Vec<(u32, bool, bool)> = map.iter().map(|(k, j)| (*k, lk(&j.state).state == "running", false)).collect();
+        let mut map = lk(jobs()); let entries: Vec<(u32, bool, bool)> = map.iter().map(|(k, j)| (*k, lk(&j.state).state == "running", false)).collect();
         for k in plan_job_evictions(&entries, 64) { map.remove(&k); }
         map.insert(id, job.clone());
     }
     std::thread::spawn(move || {
         let exe = match ffmpeg_path() { Ok(e) => e, Err(e) => { let mut st = lk(&job.state); st.state = "error".into(); st.error = Some(e); return; } };
         let part = out_part.clone(); let mut cmd = Command::new(&exe);
-        cmd.args(audio_args(&crate::fs_ops::long_path(&input), &part)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        no_window(&mut cmd);
+        cmd.args(audio_args(&crate::fs_ops::long_path(&input), &part)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()); no_window(&mut cmd);
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => { let mut st = lk(&job.state); st.state = "error".into(); st.error = Some(format!("无法启动解码器：{}", e)); return; }
         };
-        let outp = child.stdout.take(); let errp = child.stderr.take();
-        *lk(&job.child) = Some(child);
+        let outp = child.stdout.take(); let errp = child.stderr.take(); *lk(&job.child) = Some(child);
         let err_buf = Arc::new(Mutex::new(String::new())); let eb = err_buf.clone();
         let err_thread = std::thread::spawn(move || {
             if let Some(mut r) = errp { let mut s = String::new(); let _ = r.read_to_string(&mut s); if let Ok(mut g) = eb.lock() { g.push_str(&s); } }
@@ -335,8 +306,7 @@ fn spawn_audio_job(input: String, out_path: PathBuf, duration_ms: u64) -> u32 {
                 Ok(None) => {
                     if job.cancelled.load(Ordering::SeqCst) {
                         if let Some(c) = lk(&job.child).as_mut() { let _ = c.kill(); }
-                        std::thread::sleep(std::time::Duration::from_millis(20));
-                        let _ = lk(&job.child).as_mut().map(|c| c.wait());
+                        std::thread::sleep(std::time::Duration::from_millis(20)); let _ = lk(&job.child).as_mut().map(|c| c.wait());
                         break None;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(40));
@@ -344,23 +314,17 @@ fn spawn_audio_job(input: String, out_path: PathBuf, duration_ms: u64) -> u32 {
                 Err(_) => break None,
             }
         };
-        let _ = err_thread.join();
-        *lk(&job.child) = None;
+        let _ = err_thread.join(); *lk(&job.child) = None;
         if job.cancelled.load(Ordering::SeqCst) {
             { let mut st = lk(&job.state); if st.state == "running" { st.state = "cancelled".into(); } }
-            let _ = std::fs::remove_file(&part);
-            return;
+            let _ = std::fs::remove_file(&part); return;
         }
         if matches!(status, Some(s) if s.success()) {
-            let _ = std::fs::rename(&part, &out_path); let _ = write_cache_sidecar(&out_path, "audio");
-            let mut st = lk(&job.state);
-            st.state = "done".into();
-            st.progress = 1.0;
+            let _ = std::fs::rename(&part, &out_path); let _ = write_cache_sidecar(&out_path, "audio"); let mut st = lk(&job.state);
+            st.state = "done".into(); st.progress = 1.0;
         } else {
-            let _ = std::fs::remove_file(&part);
-            let msg = err_buf.lock().map(|g| g.trim().lines().rev().take(2).collect::<Vec<_>>().join(" | ")).unwrap_or_default();
-            let mut st = lk(&job.state);
-            st.state = "error".into();
+            let _ = std::fs::remove_file(&part); let msg = err_buf.lock().map(|g| g.trim().lines().rev().take(2).collect::<Vec<_>>().join(" | ")).unwrap_or_default();
+            let mut st = lk(&job.state); st.state = "error".into();
             st.error = Some(format!("音频转码失败{}", if msg.is_empty() { String::new() } else { format!("：{}", msg) }));
         }
         let _ = maybe_prune_media_cache(false);
@@ -431,10 +395,8 @@ pub fn prune_media_cache(dir: &Path, max_bytes: u64, keep: &HashSet<String>) -> 
     for ent in rd.flatten() {
         let Ok(ft) = ent.file_type() else { continue; };
         if !ft.is_file() { continue; }
-        res.scanned += 1;
-        let p = ent.path(); let name = ent.file_name().to_string_lossy().to_string();
-        let Ok(md) = std::fs::metadata(&p) else { continue; }; let size = md.len();
-        let key = stream_key(&p.to_string_lossy());
+        res.scanned += 1; let p = ent.path(); let name = ent.file_name().to_string_lossy().to_string();
+        let Ok(md) = std::fs::metadata(&p) else { continue; }; let size = md.len(); let key = stream_key(&p.to_string_lossy());
         if name.starts_with("seek-") || name.contains(".part") || name.ends_with(".done") { res.skipped += 1; continue; }
         /* 配额总量只统计媒体文件（不含 .done sidecar / seek- / .part）；sidecar 随媒体一起释放并计入 freed_bytes */
         total += size;
@@ -443,20 +405,17 @@ pub fn prune_media_cache(dir: &Path, max_bytes: u64, keep: &HashSet<String>) -> 
         if now.duration_since(mtime).map(|d| d < CACHE_RECENT_TTL).unwrap_or(false) { res.skipped += 1; continue; }
         candidates.push((mtime, size, p));
     }
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
-    let mut remaining = total;
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2))); let mut remaining = total;
     for (_mtime, size, path) in candidates {
         if remaining <= max_bytes { break; }
         match std::fs::remove_file(&path) {
             Ok(()) => {
-                let mut freed = size;
-                let sc = sidecar_path(&path);
+                let mut freed = size; let sc = sidecar_path(&path);
                 if let Ok(sm) = std::fs::metadata(&sc) {
                     let ssz = sm.len();
                     if std::fs::remove_file(&sc).is_ok() { freed = freed.saturating_add(ssz); }
                 }
-                remaining = remaining.saturating_sub(size);
-                res.removed += 1;
+                remaining = remaining.saturating_sub(size); res.removed += 1;
                 res.freed_bytes += freed;
             }
             Err(_) => res.skipped += 1,
@@ -466,8 +425,7 @@ pub fn prune_media_cache(dir: &Path, max_bytes: u64, keep: &HashSet<String>) -> 
     res
 }
 pub fn maybe_prune_media_cache(force: bool) -> Option<PruneResult> {
-    static LAST_PRUNE: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
-    let m = LAST_PRUNE.get_or_init(|| Mutex::new(None));
+    static LAST_PRUNE: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new(); let m = LAST_PRUNE.get_or_init(|| Mutex::new(None));
     {
         let mut g = lk(m);
         if !force {
@@ -480,15 +438,12 @@ pub fn maybe_prune_media_cache(force: bool) -> Option<PruneResult> {
 }
 pub fn plan_job_evictions(entries: &[(u32, bool, bool)], max_len: usize) -> Vec<u32> {
     if entries.len() <= max_len { return Vec::new(); }
-    let mut finished: Vec<u32> = entries.iter().filter(|e| !e.1 && !e.2).map(|e| e.0).collect();
-    finished.sort_unstable();
+    let mut finished: Vec<u32> = entries.iter().filter(|e| !e.1 && !e.2).map(|e| e.0).collect(); finished.sort_unstable();
     if finished.len() <= 1 { return Vec::new(); }
-    let _newest = finished.pop(); let mut remaining = entries.len();
-    let mut out = Vec::new();
+    let _newest = finished.pop(); let mut remaining = entries.len(); let mut out = Vec::new();
     for id in finished {
         if remaining <= max_len { break; }
-        out.push(id);
-        remaining -= 1;
+        out.push(id); remaining -= 1;
     }
     out
 }

@@ -1,7 +1,5 @@
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
-fn powershell(script: &str) -> Option<String> {
+#[cfg(windows)] const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)] fn powershell(script: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])

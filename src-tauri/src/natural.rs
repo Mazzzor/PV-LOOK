@@ -19,10 +19,8 @@ pub fn is_audio_file(name: &str) -> bool { AUDIO_EXTENSIONS.contains(&ext_of(nam
 pub fn is_media_file(name: &str) -> bool { is_image_file(name) || is_video_file(name) || is_audio_file(name) }
 pub fn natural_compare(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    let al = a.to_lowercase();
-    let bl = b.to_lowercase();
-    let (ac, bc): (Vec<char>, Vec<char>) = (al.chars().collect(), bl.chars().collect());
-    let (mut i, mut j) = (0usize, 0usize);
+    let al = a.to_lowercase(); let bl = b.to_lowercase();
+    let (ac, bc): (Vec<char>, Vec<char>) = (al.chars().collect(), bl.chars().collect()); let (mut i, mut j) = (0usize, 0usize);
     while i < ac.len() && j < bc.len() {
         if ac[i].is_ascii_digit() && bc[j].is_ascii_digit() {
             let mut i2 = i;
@@ -30,25 +28,21 @@ pub fn natural_compare(a: &str, b: &str) -> std::cmp::Ordering {
             let mut j2 = j;
             while j2 < bc.len() && bc[j2].is_ascii_digit() { j2 += 1; }
             let clean = |s: String| { let t = s.trim_start_matches('0').to_string(); if t.is_empty() { "0".to_string() } else { t } };
-            let na = clean(ac[i..i2].iter().collect());
-            let nb = clean(bc[j..j2].iter().collect());
+            let na = clean(ac[i..i2].iter().collect()); let nb = clean(bc[j..j2].iter().collect());
             if na.len() != nb.len() { return if na.len() < nb.len() { Ordering::Less } else { Ordering::Greater }; }
             if na != nb { return na.cmp(&nb); }
-            i = i2;
-            j = j2;
+            i = i2; j = j2;
             continue;
         }
         if ac[i] != bc[j] { return ac[i].cmp(&bc[j]); }
-        i += 1;
-        j += 1;
+        i += 1; j += 1;
     }
     if i < ac.len() { return Ordering::Greater; }
     if j < bc.len() { return Ordering::Less; }
     a.cmp(b)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SortMode { NameAsc, NameDesc, TimeDesc, TimeAsc }
+#[serde(rename_all = "kebab-case")] pub enum SortMode { NameAsc, NameDesc, TimeDesc, TimeAsc }
 impl SortMode {
     pub fn parse(s: &str) -> SortMode {
         match s { "name-desc" => SortMode::NameDesc, "time-desc" => SortMode::TimeDesc, "time-asc" => SortMode::TimeAsc, _ => SortMode::NameAsc }
@@ -77,8 +71,7 @@ pub fn compare_by_sort_mode(name_a: &str, mtime_a: f64, name_b: &str, mtime_b: f
 }
 pub fn name_matches(name: &str, query: &str) -> bool { query.is_empty() || name.to_lowercase().contains(&query.to_lowercase()) }
 pub fn validate_rename(old_name: &str, raw_new: &str) -> Result<String, String> {
-    let n = raw_new.trim();
-    let lower = n.to_lowercase();
+    let n = raw_new.trim(); let lower = n.to_lowercase();
     let stem = lower.split('.').next().unwrap_or("");
     let reserved = ["con", "prn", "aux", "nul"].contains(&stem)
         || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem[3..].chars().all(|c| c.is_ascii_digit() && c != '0'));

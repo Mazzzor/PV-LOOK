@@ -1,5 +1,4 @@
-#[cfg(windows)]
-mod win {
+#[cfg(windows)] mod win {
     use std::ffi::c_void;
     #[repr(C)]
     pub struct Rect { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
@@ -11,27 +10,21 @@ mod win {
     }
     #[link(name = "user32")]
     extern "system" {
-        pub fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
-        pub fn GetDC(hwnd: *mut c_void) -> *mut c_void;
-        pub fn ReleaseDC(hwnd: *mut c_void, hdc: *mut c_void) -> i32;
-        pub fn PrintWindow(hwnd: *mut c_void, hdc: *mut c_void, flags: u32) -> i32;
+        pub fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32; pub fn GetDC(hwnd: *mut c_void) -> *mut c_void;
+        pub fn ReleaseDC(hwnd: *mut c_void, hdc: *mut c_void) -> i32; pub fn PrintWindow(hwnd: *mut c_void, hdc: *mut c_void, flags: u32) -> i32;
     }
     #[link(name = "gdi32")]
     extern "system" {
-        pub fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
-        pub fn CreateCompatibleBitmap(hdc: *mut c_void, w: i32, h: i32) -> *mut c_void;
-        pub fn SelectObject(hdc: *mut c_void, obj: *mut c_void) -> *mut c_void;
-        pub fn DeleteObject(obj: *mut c_void) -> i32;
+        pub fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void; pub fn CreateCompatibleBitmap(hdc: *mut c_void, w: i32, h: i32) -> *mut c_void;
+        pub fn SelectObject(hdc: *mut c_void, obj: *mut c_void) -> *mut c_void; pub fn DeleteObject(obj: *mut c_void) -> i32;
         pub fn DeleteDC(hdc: *mut c_void) -> i32;
         pub fn GetDIBits(hdc: *mut c_void, hbmp: *mut c_void, start: u32, lines: u32, bits: *mut c_void, info: *mut BitmapInfoHeader, usage: u32) -> i32;
     }
 }
-#[cfg(windows)]
-trait CreationFlags {
+#[cfg(windows)] trait CreationFlags {
     fn creation_flags_win(&mut self) -> &mut Self;
 }
-#[cfg(windows)]
-impl CreationFlags for std::process::Command {
+#[cfg(windows)] impl CreationFlags for std::process::Command {
     fn creation_flags_win(&mut self) -> &mut Self {
         use std::os::windows::process::CommandExt;
         self.creation_flags(0x0800_0000)
@@ -50,49 +43,34 @@ pub fn capture_window_png(hwnd: isize, out_path: &str) -> Result<(), String> {
         let hdc_screen = unsafe { GetDC(std::ptr::null_mut()) };
         if hdc_screen.is_null() { return Err("GetDC 失败".into()); }
         let hdc = unsafe { CreateCompatibleDC(hdc_screen) }; let hbmp = unsafe { CreateCompatibleBitmap(hdc_screen, w, hgt) };
-        if hdc.is_null() || hbmp.is_null() {
-            unsafe { ReleaseDC(std::ptr::null_mut(), hdc_screen) };
-            return Err("创建位图失败".into());
-        }
+        if hdc.is_null() || hbmp.is_null() { unsafe { ReleaseDC(std::ptr::null_mut(), hdc_screen) }; return Err("创建位图失败".into()); }
         let old = unsafe { SelectObject(hdc, hbmp) };
         let mut ok = unsafe { PrintWindow(h, hdc, 2) }; // PW_RENDERFULLCONTENT
         if ok == 0 { ok = unsafe { PrintWindow(h, hdc, 0) }; }
         let cleanup = |hdc: *mut c_void, old: *mut c_void, hbmp: *mut c_void, hdc_screen: *mut c_void| unsafe {
-            SelectObject(hdc, old);
-            DeleteObject(hbmp);
-            DeleteDC(hdc);
-            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            SelectObject(hdc, old); DeleteObject(hbmp);
+            DeleteDC(hdc); ReleaseDC(std::ptr::null_mut(), hdc_screen);
         };
-        if ok == 0 {
-            cleanup(hdc, old, hbmp, hdc_screen);
-            return Err("PrintWindow 失败（窗口可能未渲染）".into());
-        }
+        if ok == 0 { cleanup(hdc, old, hbmp, hdc_screen); return Err("PrintWindow 失败（窗口可能未渲染）".into()); }
         let mut info = BitmapInfoHeader {
             bi_size: 40, bi_width: w, bi_height: -hgt, bi_planes: 1, bi_bit_count: 32,
             bi_compression: 0, bi_size_image: 0, bi_x_pels: 0, bi_y_pels: 0, bi_clr_used: 0, bi_clr_important: 0,
         };
         let stride = (w as usize) * 4; let mut pixels = vec![0u8; stride * hgt as usize];
-        let got = unsafe { GetDIBits(hdc_screen, hbmp, 0, hgt as u32, pixels.as_mut_ptr() as *mut c_void, &mut info, 0) };
-        cleanup(hdc, old, hbmp, hdc_screen);
+        let got = unsafe { GetDIBits(hdc_screen, hbmp, 0, hgt as u32, pixels.as_mut_ptr() as *mut c_void, &mut info, 0) }; cleanup(hdc, old, hbmp, hdc_screen);
         if got == 0 { return Err("GetDIBits 失败".into()); }
-        let row_bytes = (w as usize * 3 + 3) / 4 * 4; let file_size = 14 + 40 + row_bytes * hgt as usize;
-        let mut bmp = Vec::with_capacity(file_size);
-        bmp.extend_from_slice(b"BM");
-        bmp.extend_from_slice(&(file_size as u32).to_le_bytes());
+        let row_bytes = (w as usize * 3 + 3) / 4 * 4; let file_size = 14 + 40 + row_bytes * hgt as usize; let mut bmp = Vec::with_capacity(file_size);
+        bmp.extend_from_slice(b"BM"); bmp.extend_from_slice(&(file_size as u32).to_le_bytes());
         bmp.extend_from_slice(&[0u8; 4]);
         for b in [54u32.to_le_bytes(), 40u32.to_le_bytes(), w.to_le_bytes(), hgt.to_le_bytes()] { bmp.extend_from_slice(&b); }
         for b in [1u16.to_le_bytes(), 24u16.to_le_bytes()] { bmp.extend_from_slice(&b); }
         for b in [0u32.to_le_bytes(), ((row_bytes * hgt as usize) as u32).to_le_bytes()] { bmp.extend_from_slice(&b); }
         bmp.extend_from_slice(&[0u8; 16]);
         for y in (0..hgt as usize).rev() {
-            for x in 0..w as usize {
-                let src = y * stride + x * 4;
-                bmp.extend_from_slice(&[pixels[src + 2], pixels[src + 1], pixels[src]]);
-            }
+            for x in 0..w as usize { let src = y * stride + x * 4; bmp.extend_from_slice(&[pixels[src + 2], pixels[src + 1], pixels[src]]); }
             bmp.resize(bmp.len() + (row_bytes - w as usize * 3), 0);
         }
-        let bmp_path = format!("{}.tmp.bmp", out_path);
-        std::fs::write(&bmp_path, &bmp).map_err(|e| e.to_string())?;
+        let bmp_path = format!("{}.tmp.bmp", out_path); std::fs::write(&bmp_path, &bmp).map_err(|e| e.to_string())?;
         let script = format!(
             "Add-Type -AssemblyName System.Drawing; $i=[System.Drawing.Image]::FromFile({}); $b=New-Object System.Drawing.Bitmap($i); $b.Save({}, [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose(); $i.Dispose()",
             ps_quote(&bmp_path), ps_quote(out_path)

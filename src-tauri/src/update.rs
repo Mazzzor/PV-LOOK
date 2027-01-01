@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-const REPO: &str = "Mazzzor/PV-LOOK";
-const UA: &str = concat!("PVLOOK/", env!("CARGO_PKG_VERSION"));
+const REPO: &str = "Mazzzor/PV-LOOK"; const UA: &str = concat!("PVLOOK/", env!("CARGO_PKG_VERSION"));
 fn lk<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 fn no_window(cmd: &mut Command) {
     #[cfg(windows)]
@@ -39,8 +38,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
     ];
     let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    let mut msg = data.to_vec(); let bit_len = (data.len() as u64).wrapping_mul(8);
-    msg.push(0x80);
+    let mut msg = data.to_vec(); let bit_len = (data.len() as u64).wrapping_mul(8); msg.push(0x80);
     while msg.len() % 64 != 56 { msg.push(0); }
     msg.extend_from_slice(&bit_len.to_be_bytes());
     for chunk in msg.chunks(64) {
@@ -48,16 +46,14 @@ pub fn sha256_hex(data: &[u8]) -> String {
         for i in 0..16 { w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]); }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10); w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
         let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25); let ch = (e & f) ^ ((!e) & g);
             let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22); let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            hh = g; g = f; f = e; e = d.wrapping_add(t1); d = c; c = b; b = a; a = t1.wrapping_add(t2);
+            let t2 = s0.wrapping_add(maj); hh = g; g = f; f = e; e = d.wrapping_add(t1); d = c; c = b; b = a; a = t1.wrapping_add(t2);
         }
         let add = [a, b, c, d, e, f, g, hh];
         for (j, v) in add.iter().enumerate() { h[j] = h[j].wrapping_add(*v); }
@@ -65,12 +61,10 @@ pub fn sha256_hex(data: &[u8]) -> String {
     h.iter().map(|x| format!("{:08x}", x)).collect::<Vec<_>>().join("")
 }
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
-    let mut f = std::fs::File::open(path)?; let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
+    let mut f = std::fs::File::open(path)?; let mut buf = Vec::new(); f.read_to_end(&mut buf)?;
     Ok(sha256_hex(&buf))
 }
-#[derive(Debug, PartialEq, Eq)]
-pub enum VerCmp { Newer, Same, Older }
+#[derive(Debug, PartialEq, Eq)] pub enum VerCmp { Newer, Same, Older }
 pub fn parse_semver(s: &str) -> (u64, u64, u64) {
     let t = s.trim().trim_start_matches(['v', 'V']); let mut it = t.split(['-', '+']).next().unwrap_or("").split('.');
     let mut next = || it.next().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
@@ -87,10 +81,8 @@ fn norm_proxy(p: &str) -> String {
 fn system_proxy() -> Option<String> {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("reg");
-        cmd.args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"]);
-        cmd.stdin(Stdio::null());
-        no_window(&mut cmd);
+        let mut cmd = Command::new("reg"); cmd.args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"]);
+        cmd.stdin(Stdio::null()); no_window(&mut cmd);
         let out = cmd.output().ok()?; let text = String::from_utf8_lossy(&out.stdout).to_string();
         let (mut enabled, mut server) = (false, String::new());
         for line in text.lines() {
@@ -106,9 +98,7 @@ fn system_proxy() -> Option<String> {
             if let Some((k, v)) = part.split_once('=') {
                 if k.trim().eq_ignore_ascii_case("https") { picked = v.trim().to_string(); }
                 else if picked.is_empty() && k.trim().eq_ignore_ascii_case("http") { picked = v.trim().to_string(); }
-            } else if picked.is_empty() {
-                picked = part.trim().to_string();
-            }
+            } else if picked.is_empty() { picked = part.trim().to_string(); }
         }
         if picked.is_empty() { None } else { Some(norm_proxy(&picked)) }
     }
@@ -158,24 +148,15 @@ fn apply_proxy(cmd: &mut Command, proxy: &Option<String>) {
 }
 fn curl_run(url: &str, out: &Path, proxy: &Option<String>, connect_timeout: u32, max_time: u32) -> Result<CurlOut, String> {
     if let Some(dir) = out.parent() { let _ = std::fs::create_dir_all(dir); }
-    let mut cmd = Command::new(curl_exe());
-    cmd.args(["-sS", "-L", "--ssl-no-revoke", "--connect-timeout", &connect_timeout.to_string(), "--max-time", &max_time.to_string()]);
-    cmd.args(["-H", &format!("User-Agent: {}", UA)]);
-    cmd.args(["-H", "Accept: application/vnd.github+json"]);
-    apply_proxy(&mut cmd, proxy);
-    cmd.args(["-o"]).arg(out);
-    cmd.args(["-w", "%{http_code}"]);
-    cmd.arg(url);
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-    no_window(&mut cmd);
-    let output = cmd.output().map_err(|e| format!("无法启动 curl：{}", e))?;
-    let code = String::from_utf8_lossy(&output.stdout).trim().parse::<u32>().unwrap_or(0);
+    let mut cmd = Command::new(curl_exe()); cmd.args(["-sS", "-L", "--ssl-no-revoke", "--connect-timeout", &connect_timeout.to_string(), "--max-time", &max_time.to_string()]);
+    cmd.args(["-H", &format!("User-Agent: {}", UA)]); cmd.args(["-H", "Accept: application/vnd.github+json"]);
+    apply_proxy(&mut cmd, proxy); cmd.args(["-o"]).arg(out);
+    cmd.args(["-w", "%{http_code}"]); cmd.arg(url);
+    cmd.stdin(Stdio::null()); cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped()); no_window(&mut cmd);
+    let output = cmd.output().map_err(|e| format!("无法启动 curl：{}", e))?; let code = String::from_utf8_lossy(&output.stdout).trim().parse::<u32>().unwrap_or(0);
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if !output.status.success() && code == 0 {
-        return Err(if stderr.is_empty() { format!("curl 退出码 {:?}", output.status.code()) } else { stderr });
-    }
+    if !output.status.success() && code == 0 { return Err(if stderr.is_empty() { format!("curl 退出码 {:?}", output.status.code()) } else { stderr }); }
     Ok(CurlOut { code, stderr })
 }
 fn current_version() -> String {
@@ -193,19 +174,14 @@ fn api_base() -> String {
 fn tmp_probe_path() -> PathBuf { update_dir().join(format!("probe-{}-{}.json", std::process::id(), temp_counter())) }
 fn fetch_json(url: &str, proxy: &Option<String>, tmp: &Path) -> Result<Value, String> {
     let _ = std::fs::remove_file(tmp); let r = curl_run(url, tmp, proxy, 5, 12)?;
-    if r.code < 200 || r.code >= 300 {
-        let _ = std::fs::remove_file(tmp);
-        return Err(format!("HTTP {}", r.code));
-    }
-    let text = std::fs::read_to_string(tmp).map_err(|e| format!("读取响应失败：{}", e))?;
-    let _ = std::fs::remove_file(tmp);
+    if r.code < 200 || r.code >= 300 { let _ = std::fs::remove_file(tmp); return Err(format!("HTTP {}", r.code)); }
+    let text = std::fs::read_to_string(tmp).map_err(|e| format!("读取响应失败：{}", e))?; let _ = std::fs::remove_file(tmp);
     serde_json::from_str::<Value>(&text).map_err(|e| format!("解析响应失败：{}", e))
 }
 pub fn pick_release(v: &Value) -> Option<Value> {
     if let Some(arr) = v.as_array() {
         for r in arr {
-            let draft = r.get("draft").and_then(|x| x.as_bool()).unwrap_or(false);
-            let pre = r.get("prerelease").and_then(|x| x.as_bool()).unwrap_or(false);
+            let draft = r.get("draft").and_then(|x| x.as_bool()).unwrap_or(false); let pre = r.get("prerelease").and_then(|x| x.as_bool()).unwrap_or(false);
             if !draft && !pre { return Some(r.clone()); }
         }
         return None;
@@ -241,11 +217,9 @@ pub fn check_update(proxy_pref: &str) -> Value {
             }
         }
         let Some(r) = rel else {
-            tried.push(format!("{}: {}", key, err.unwrap_or_else(|| "失败".into())));
-            continue;
+            tried.push(format!("{}: {}", key, err.unwrap_or_else(|| "失败".into()))); continue;
         };
-        mark_good(cand);
-        let tag_raw = r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        mark_good(cand); let tag_raw = r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let latest = tag_raw.trim_start_matches(['v', 'V']).to_string();
         let status = match compare_versions(&current, &latest) {
             VerCmp::Newer => "update", VerCmp::Same => "latest", VerCmp::Older => "ahead",
@@ -282,8 +256,7 @@ struct DlState {
 struct DlJob {
     id: u32, part: PathBuf, final_path: PathBuf, state: Mutex<DlState>, child: Mutex<Option<Child>>, cancelled: AtomicBool,
 }
-static DL_JOBS: OnceLock<Mutex<HashMap<u32, Arc<DlJob>>>> = OnceLock::new();
-static DL_NEXT: AtomicU32 = AtomicU32::new(1);
+static DL_JOBS: OnceLock<Mutex<HashMap<u32, Arc<DlJob>>>> = OnceLock::new(); static DL_NEXT: AtomicU32 = AtomicU32::new(1);
 fn dl_jobs() -> &'static Mutex<HashMap<u32, Arc<DlJob>>> { DL_JOBS.get_or_init(|| Mutex::new(HashMap::new())) }
 fn safe_filename(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -292,18 +265,13 @@ fn safe_filename(name: &str) -> String {
 }
 fn job_fail(job: &DlJob, msg: String, remove_part: bool) {
     if remove_part { let _ = std::fs::remove_file(&job.part); }
-    let mut st = lk(&job.state);
-    st.state = "error".into();
+    let mut st = lk(&job.state); st.state = "error".into();
     st.error = Some(msg);
 }
 pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &str, proxy_pref: &str) -> Value {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return json!({ "ok": false, "error": "下载地址无效" });
-    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) { return json!({ "ok": false, "error": "下载地址无效" }); }
     let dir = update_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return json!({ "ok": false, "error": format!("无法创建更新临时目录：{}", e) });
-    }
+    if let Err(e) = std::fs::create_dir_all(&dir) { return json!({ "ok": false, "error": format!("无法创建更新临时目录：{}", e) }); }
     let fname = safe_filename(filename); let final_path = dir.join(&fname);
     let part = dir.join(format!("{}.part", fname)); let _ = std::fs::remove_file(&part);
     let _ = std::fs::remove_file(&final_path); let expected_sha = digest.trim().trim_start_matches("sha256:").trim().to_lowercase();
@@ -313,30 +281,23 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
         state: Mutex::new(DlState { state: "running".into(), bytes: 0, total: expected_size, error: None, file: None, sha256: None, route: String::new() }),
         child: Mutex::new(None), cancelled: AtomicBool::new(false),
     });
-    lk(dl_jobs()).insert(id, job.clone());
-    let job2 = job.clone(); let final_path_for_json = final_path.clone();
+    lk(dl_jobs()).insert(id, job.clone()); let job2 = job.clone(); let final_path_for_json = final_path.clone();
     let url = url.to_string(); let cands = proxy_candidates(proxy_pref);
     std::thread::spawn(move || {
         let mut last_err = String::new(); let mut ok = false;
         for cand in &cands {
             if job2.cancelled.load(Ordering::SeqCst) { break; }
-            let key = route_key(cand); let _ = std::fs::remove_file(&part);
-            let mut cmd = Command::new(curl_exe());
+            let key = route_key(cand); let _ = std::fs::remove_file(&part); let mut cmd = Command::new(curl_exe());
             cmd.args(["-sS", "-L", "--ssl-no-revoke", "--connect-timeout", "10", "--max-time", "900", "--retry", "1", "--retry-delay", "1"]);
-            cmd.args(["-H", &format!("User-Agent: {}", UA)]);
-            apply_proxy(&mut cmd, cand);
-            cmd.arg("-o").arg(&part);
-            cmd.arg(&url);
-            cmd.stdin(Stdio::null());
-            cmd.stdout(Stdio::null());
-            cmd.stderr(Stdio::piped());
-            no_window(&mut cmd);
+            cmd.args(["-H", &format!("User-Agent: {}", UA)]); apply_proxy(&mut cmd, cand);
+            cmd.arg("-o").arg(&part); cmd.arg(&url);
+            cmd.stdin(Stdio::null()); cmd.stdout(Stdio::null());
+            cmd.stderr(Stdio::piped()); no_window(&mut cmd);
             let child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => { last_err = format!("无法启动 curl：{}", e); continue; }
             };
-            *lk(&job2.child) = Some(child);
-            let mut wait_ok: Option<bool> = None; let mut err_line = String::new();
+            *lk(&job2.child) = Some(child); let mut wait_ok: Option<bool> = None; let mut err_line = String::new();
             loop {
                 if job2.cancelled.load(Ordering::SeqCst) {
                     if let Some(c) = lk(&job2.child).as_mut() { let _ = c.kill(); }
@@ -355,77 +316,56 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
                             if !st.success() {
                                 if let Some(se) = c.stderr.take() {
                                     use std::io::BufRead;
-                                    let mut s = String::new();
-                                    let _ = std::io::BufReader::new(se).read_line(&mut s);
+                                    let mut s = String::new(); let _ = std::io::BufReader::new(se).read_line(&mut s);
                                     err_line = s.trim().to_string();
                                 }
                             }
-                            wait_ok = Some(st.success());
-                            guard.take();
+                            wait_ok = Some(st.success()); guard.take();
                             break;
                         }
                         Ok(None) => {}
                         Err(_) => { wait_ok = Some(false); guard.take(); break; }
                     }
                 } else {
-                    wait_ok = Some(false);
-                    break;
+                    wait_ok = Some(false); break;
                 }
-                drop(guard);
-                std::thread::sleep(std::time::Duration::from_millis(70));
+                drop(guard); std::thread::sleep(std::time::Duration::from_millis(70));
             }
             let status_ok = wait_ok.unwrap_or(false);
             if job2.cancelled.load(Ordering::SeqCst) { break; }
             let sz = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0); let size_ok = expected_size == 0 || sz == expected_size;
             if status_ok && sz > 0 && size_ok {
-                mark_good(cand);
-                let mut st = lk(&job2.state);
-                st.bytes = sz;
-                st.total = if expected_size > 0 { expected_size } else { sz };
-                st.route = key;
-                ok = true;
+                mark_good(cand); let mut st = lk(&job2.state);
+                st.bytes = sz; st.total = if expected_size > 0 { expected_size } else { sz };
+                st.route = key; ok = true;
                 break;
             }
             if status_ok && !size_ok {
                 last_err = format!("下载大小不符（期望 {}，实际 {}）", expected_size, sz);
-            } else if !status_ok {
-                last_err = if err_line.is_empty() { "下载失败（网络或代理不可用）".into() } else { err_line };
-            }
+            } else if !status_ok { last_err = if err_line.is_empty() { "下载失败（网络或代理不可用）".into() } else { err_line }; }
         }
         if job2.cancelled.load(Ordering::SeqCst) {
-            let _ = std::fs::remove_file(&part); let mut st = lk(&job2.state);
-            st.state = "cancelled".into();
-            st.error = None;
-            return;
+            let _ = std::fs::remove_file(&part); let mut st = lk(&job2.state); st.state = "cancelled".into();
+            st.error = None; return;
         }
-        if !ok {
-            job_fail(&job2, if last_err.is_empty() { "下载失败（网络不可用）".into() } else { format!("下载失败：{}", last_err) }, true);
-            return;
-        }
+        if !ok { job_fail(&job2, if last_err.is_empty() { "下载失败（网络不可用）".into() } else { format!("下载失败：{}", last_err) }, true); return; }
         let computed = match sha256_file(&part) {
             Ok(h) => h,
             Err(e) => { job_fail(&job2, format!("读取下载文件失败：{}", e), true); return; }
         };
         if !expected_sha.is_empty() && computed != expected_sha {
-            job_fail(&job2, format!("校验失败：下载文件的 SHA256 与 Release 不一致（期望 {}…，实际 {}…），已放弃替换", &expected_sha[..expected_sha.len().min(12)], &computed[..12]), true);
-            return;
+            job_fail(&job2, format!("校验失败：下载文件的 SHA256 与 Release 不一致（期望 {}…，实际 {}…），已放弃替换", &expected_sha[..expected_sha.len().min(12)], &computed[..12]), true); return;
         }
         if expected_size > 0 {
             let sz = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-            if sz != expected_size {
-                job_fail(&job2, format!("校验失败：文件大小不符（期望 {} 字节，实际 {} 字节）", expected_size, sz), true);
-                return;
-            }
+            if sz != expected_size { job_fail(&job2, format!("校验失败：文件大小不符（期望 {} 字节，实际 {} 字节）", expected_size, sz), true); return; }
         }
         let _ = std::fs::remove_file(&final_path);
         match std::fs::rename(&part, &final_path) {
             Ok(()) => {
-                let mut st = lk(&job2.state);
-                st.state = "done".into();
-                st.bytes = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(st.bytes);
-                st.sha256 = Some(computed);
-                st.file = Some(final_path.to_string_lossy().to_string());
-                st.error = None;
+                let mut st = lk(&job2.state); st.state = "done".into();
+                st.bytes = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(st.bytes); st.sha256 = Some(computed);
+                st.file = Some(final_path.to_string_lossy().to_string()); st.error = None;
             }
             Err(e) => job_fail(&job2, format!("保存更新文件失败：{}", e), true),
         }
@@ -497,8 +437,7 @@ if ($ok) {
 "#
 }
 fn hidden_cmd(cmd: &mut Command) {
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::null());
+    cmd.stdin(Stdio::null()); cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::null());
     #[cfg(windows)]
     {
@@ -509,9 +448,7 @@ fn hidden_cmd(cmd: &mut Command) {
 pub fn apply_update(new_file: &str, target_override: Option<String>) -> Value {
     let test_mode = std::env::var("POT_UPDATE_TEST_CONFIG").map(|v| !v.is_empty()).unwrap_or(false);
     let new_path = PathBuf::from(new_file); let nsz = std::fs::metadata(&new_path).map(|m| m.len()).unwrap_or(0);
-    if !new_path.is_file() || nsz < 1024 {
-        return json!({ "ok": false, "code": "EBADFILE", "error": "更新文件不存在或不完整，请重新下载" });
-    }
+    if !new_path.is_file() || nsz < 1024 { return json!({ "ok": false, "code": "EBADFILE", "error": "更新文件不存在或不完整，请重新下载" }); }
     let target = match target_override {
         Some(t) if test_mode && !t.trim().is_empty() => PathBuf::from(t),
         Some(_) => return json!({ "ok": false, "code": "EFORBIDDEN", "error": "仅测试模式允许替换任意目标路径" }),
@@ -520,8 +457,7 @@ pub fn apply_update(new_file: &str, target_override: Option<String>) -> Value {
             Err(e) => return json!({ "ok": false, "code": "ENOEXE", "error": format!("无法定位当前程序路径：{}", e) }),
         },
     };
-    let dir = target.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-    let probe = dir.join(format!(".pvlook-write-test-{}.tmp", std::process::id()));
+    let dir = target.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")); let probe = dir.join(format!(".pvlook-write-test-{}.tmp", std::process::id()));
     let writable = std::fs::write(&probe, b"x").is_ok() && std::fs::remove_file(&probe).is_ok();
     if !writable {
         return json!({
@@ -535,43 +471,33 @@ pub fn apply_update(new_file: &str, target_override: Option<String>) -> Value {
     if std::fs::rename(&target, &bak).is_ok() {
         match std::fs::copy(&new_path, &target) {
             Ok(copied) if copied == nsz => {
-                let _ = std::fs::remove_file(&bak);
-                let mut started = false;
+                let _ = std::fs::remove_file(&bak); let mut started = false;
                 if !test_mode {
-                    let mut cmd = Command::new(&target);
-                    cmd.current_dir(&dir);
-                    hidden_cmd(&mut cmd);
-                    started = cmd.spawn().is_ok();
+                    let mut cmd = Command::new(&target); cmd.current_dir(&dir);
+                    hidden_cmd(&mut cmd); started = cmd.spawn().is_ok();
                 }
                 let _ = std::fs::remove_file(&new_path);
                 return json!({ "ok": true, "mode": "sync", "target": target.to_string_lossy(), "bytes": nsz, "started": started, "noStart": test_mode });
             }
             Ok(copied) => {
                 /* 复制不完整：回滚，保留旧版可用 */
-                let _ = std::fs::remove_file(&target);
-                let _ = std::fs::rename(&bak, &target);
+                let _ = std::fs::remove_file(&target); let _ = std::fs::rename(&bak, &target);
                 return json!({ "ok": false, "code": "ECOPY", "error": format!("替换失败：写入不完整（{} / {} 字节），已恢复原程序", copied, nsz) });
             }
             Err(e) => {
-                let _ = std::fs::rename(&bak, &target);
-                return json!({ "ok": false, "code": "ECOPY", "error": format!("替换失败：{}（已恢复原程序）", e) });
+                let _ = std::fs::rename(&bak, &target); return json!({ "ok": false, "code": "ECOPY", "error": format!("替换失败：{}（已恢复原程序）", e) });
             }
         }
     }
     /* 回退：独立脚本等待本进程退出后替换 */
     let out_dir = update_dir(); let _ = std::fs::create_dir_all(&out_dir);
     let script_path = out_dir.join(format!("apply-update-{}.ps1", std::process::id()));
-    if let Err(e) = std::fs::write(&script_path, ps_script()) {
-        return json!({ "ok": false, "code": "ESCRIPT", "error": format!("无法写入替换脚本：{}", e) });
-    }
+    if let Err(e) = std::fs::write(&script_path, ps_script()) { return json!({ "ok": false, "code": "ESCRIPT", "error": format!("无法写入替换脚本：{}", e) }); }
     let log_path = out_dir.join(format!("apply-update-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log_path); let mut cmd = Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]);
-    cmd.arg(&script_path);
-    cmd.args(["-ProcId", &std::process::id().to_string()]);
-    cmd.arg("-NewFile").arg(&new_path);
-    cmd.arg("-Target").arg(&target);
-    cmd.arg("-LogPath").arg(&log_path);
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]); cmd.arg(&script_path);
+    cmd.args(["-ProcId", &std::process::id().to_string()]); cmd.arg("-NewFile").arg(&new_path);
+    cmd.arg("-Target").arg(&target); cmd.arg("-LogPath").arg(&log_path);
     if test_mode { cmd.arg("-NoStart"); }
     hidden_cmd(&mut cmd);
     match cmd.spawn() {
@@ -587,8 +513,7 @@ pub fn open_external(url: &str) -> bool {
     if !(u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")) { return false; }
     /* 自动化/测试模式：不启动 cmd start / 浏览器 */
     if crate::automation_mode() { return true; }
-    let mut cmd = Command::new("cmd.exe");
-    cmd.args(["/C", "start", "", u]);
+    let mut cmd = Command::new("cmd.exe"); cmd.args(["/C", "start", "", u]);
     hidden_cmd(&mut cmd);
     cmd.spawn().is_ok()
 }

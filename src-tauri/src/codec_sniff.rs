@@ -1,8 +1,7 @@
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
 const MAX_MOOV: u64 = 64 * 1024 * 1024;
-#[derive(Debug, Default, Clone)]
-pub struct Tracks {
+#[derive(Debug, Default, Clone)] pub struct Tracks {
     pub video: String,
     pub audio: String,
 }
@@ -10,8 +9,7 @@ fn be32(b: &[u8]) -> u64 { ((b[0] as u64) << 24) | ((b[1] as u64) << 16) | ((b[2
 fn be64(b: &[u8]) -> u64 { (be32(&b[0..4]) << 32) | be32(&b[4..8]) }
 fn box_header(data: &[u8], pos: usize) -> Option<(usize, [u8; 4], usize, usize)> {
     if pos + 8 > data.len() { return None; }
-    let size32 = be32(&data[pos..pos + 4]) as usize; let mut typ = [0u8; 4];
-    typ.copy_from_slice(&data[pos + 4..pos + 8]);
+    let size32 = be32(&data[pos..pos + 4]) as usize; let mut typ = [0u8; 4]; typ.copy_from_slice(&data[pos + 4..pos + 8]);
     let (size, hdr) = if size32 == 1 {
         if pos + 16 > data.len() { return None; }
         (be64(&data[pos + 8..pos + 16]) as usize, 16usize)
@@ -34,10 +32,7 @@ fn find_child<'a>(data: &'a [u8], typ: &[u8; 4]) -> Option<&'a [u8]> {
 }
 fn each_child<'a>(data: &'a [u8], mut f: impl FnMut([u8; 4], &'a [u8])) {
     let mut pos = 0usize;
-    while let Some((size, t, _hdr, body)) = box_header(data, pos) {
-        f(t, &data[body..pos + size]);
-        pos += size;
-    }
+    while let Some((size, t, _hdr, body)) = box_header(data, pos) { f(t, &data[body..pos + size]); pos += size; }
 }
 fn parse_stsd_format(stsd: &[u8]) -> String {
     if stsd.len() < 16 { return String::new(); }
@@ -59,11 +54,9 @@ pub fn parse_moov_tracks(moov: &[u8]) -> Tracks {
 }
 fn read_moov(path: &str) -> Option<Vec<u8>> {
     let lp = crate::fs_ops::long_path(path); let mut f = std::fs::File::open(&lp).ok()?;
-    let total = f.metadata().ok()?.len(); let (mut pos, mut guard) = (0u64, 0);
-    let mut hdr = [0u8; 16];
+    let total = f.metadata().ok()?.len(); let (mut pos, mut guard) = (0u64, 0); let mut hdr = [0u8; 16];
     while pos + 8 <= total && guard < 256 {
-        guard += 1;
-        f.seek(SeekFrom::Start(pos)).ok()?;
+        guard += 1; f.seek(SeekFrom::Start(pos)).ok()?;
         if f.read(&mut hdr[..8]).ok()? < 8 { break; }
         let size32 = be32(&hdr[0..4]); let typ = [hdr[4], hdr[5], hdr[6], hdr[7]];
         let (size, hdr_len) = if size32 == 1 {
@@ -78,8 +71,7 @@ fn read_moov(path: &str) -> Option<Vec<u8>> {
         if &typ == b"moov" {
             let payload = size - hdr_len;
             if payload > MAX_MOOV { return None; }
-            let mut buf = vec![0u8; payload as usize];
-            f.read_exact(&mut buf).ok()?;
+            let mut buf = vec![0u8; payload as usize]; f.read_exact(&mut buf).ok()?;
             return Some(buf);
         }
         pos = pos.saturating_add(size);
@@ -87,11 +79,8 @@ fn read_moov(path: &str) -> Option<Vec<u8>> {
     None
 }
 pub fn sniff(path: &str) -> Value {
-    if !matches!(crate::natural::ext_of(path).as_str(), "mp4" | "m4v" | "mov" | "m4a" | "m4b") {
-        return json!({ "ok": false, "container": "" });
-    }
-    let Some(moov) = read_moov(path) else { return json!({ "ok": false, "container": "isobmff" }); };
-    let tracks = parse_moov_tracks(&moov);
+    if !matches!(crate::natural::ext_of(path).as_str(), "mp4" | "m4v" | "mov" | "m4a" | "m4b") { return json!({ "ok": false, "container": "" }); }
+    let Some(moov) = read_moov(path) else { return json!({ "ok": false, "container": "isobmff" }); }; let tracks = parse_moov_tracks(&moov);
     json!({
         "ok": true,
         "container": "isobmff",

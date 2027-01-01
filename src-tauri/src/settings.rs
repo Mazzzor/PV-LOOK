@@ -73,8 +73,7 @@ pub fn sanitize(raw: &Value) -> Value {
         if let Some(m) = w.get("maximized").and_then(|v| v.as_bool()) { ow.insert("maximized".into(), json!(m)); }
     }
     if let Some(a) = raw.get("alwaysOnTop").and_then(|v| v.as_bool()) { out["alwaysOnTop"] = json!(a); }
-    let Some(p) = raw.get("prefs").and_then(|p| p.as_object()) else { return out; };
-    let op = out["prefs"].as_object_mut().unwrap();
+    let Some(p) = raw.get("prefs").and_then(|p| p.as_object()) else { return out; }; let op = out["prefs"].as_object_mut().unwrap();
     for k in ["lastFolder", "lastFile"] {
         match p.get(k) {
             Some(Value::String(s)) if !s.is_empty() => { op.insert(k.into(), json!(s)); }
@@ -85,8 +84,7 @@ pub fn sanitize(raw: &Value) -> Value {
     if let Some(v) = p.get("slideshowIntervalMs").and_then(|v| v.as_f64()) {
         if (2000.0..=5000.0).contains(&v) { op.insert("slideshowIntervalMs".into(), json!(v as i64)); }
     }
-    cp_bool(op, p, "sidebarVisible");
-    cp_one_of(op, p, "wheelMode", &["zoom", "page"]);
+    cp_bool(op, p, "sidebarVisible"); cp_one_of(op, p, "wheelMode", &["zoom", "page"]);
     cp_one_of(op, p, "sortMode", &["name-asc", "name-desc", "time-desc", "time-asc"]);
     for k in ["treeRoots", "hiddenFolders"] {
         if let Some(arr) = p.get(k).and_then(|v| v.as_array()) {
@@ -96,13 +94,11 @@ pub fn sanitize(raw: &Value) -> Value {
         }
     }
     /* 播放器设置（音量/静音/倍速/字幕/续播位置）—— 必须纳入白名单，否则 merge_patch/load 会把它们过滤掉 */
-    cp_clamped(op, p, "videoVolume", 0.0, 100.0);
-    cp_bool(op, p, "videoMuted");
+    cp_clamped(op, p, "videoVolume", 0.0, 100.0); cp_bool(op, p, "videoMuted");
     if let Some(v) = p.get("videoSpeed").and_then(|v| v.as_f64()) {
         if [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].contains(&v) { op.insert("videoSpeed".into(), json!(v)); }
     }
-    cp_bool(op, p, "subtitleEnabled");
-    cp_clamped(op, p, "subtitleSize", 12.0, 72.0);
+    cp_bool(op, p, "subtitleEnabled"); cp_clamped(op, p, "subtitleSize", 12.0, 72.0);
     cp_clamped(op, p, "subtitleDelayMs", -10000.0, 10000.0);
     if let Some(v) = p.get("updateProxy").and_then(|v| v.as_str()) {
         let t = v.trim();
@@ -134,10 +130,8 @@ pub fn merge_patch(current: &mut Value, patch: &Value) {
 }
 pub fn set_window(current: &mut Value, x: i64, y: i64, width: i64, height: i64, maximized: bool) {
     if let Some(w) = current.get_mut("window").and_then(|v| v.as_object_mut()) {
-        w.insert("x".into(), json!(x));
-        w.insert("y".into(), json!(y));
-        w.insert("width".into(), json!(width));
-        w.insert("height".into(), json!(height));
+        w.insert("x".into(), json!(x)); w.insert("y".into(), json!(y));
+        w.insert("width".into(), json!(width)); w.insert("height".into(), json!(height));
         w.insert("maximized".into(), json!(maximized));
     }
 }
@@ -145,18 +139,12 @@ pub fn write(current: &Value) -> std::io::Result<()> {
     let path = settings_path();
     if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
     /* 原子替换：tmp 带 pid，直接 rename 覆盖旧文件（Windows Rust rename 覆盖已存在文件），中间不存在原文件消失窗口 */
-    let tmp = path.with_file_name(format!("settings.{}.json.tmp", std::process::id()));
-    let data = serde_json::to_string_pretty(current)?;
-    if let Err(e) = std::fs::write(&tmp, data) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
+    let tmp = path.with_file_name(format!("settings.{}.json.tmp", std::process::id())); let data = serde_json::to_string_pretty(current)?;
+    if let Err(e) = std::fs::write(&tmp, data) { let _ = std::fs::remove_file(&tmp); return Err(e); }
     if std::fs::rename(&tmp, &path).is_ok() { return Ok(()); }
     /* 回退策略：先备份旧文件，再替换；失败时恢复备份并清理自己的 tmp，绝不在成功前删除唯一有效文件 */
     let bak = path.with_file_name("settings.json.bak"); let had_old = path.exists();
-    if had_old {
-        let _ = std::fs::remove_file(&bak); let _ = std::fs::copy(&path, &bak);
-    }
+    if had_old { let _ = std::fs::remove_file(&bak); let _ = std::fs::copy(&path, &bak); }
     match std::fs::rename(&tmp, &path) {
         Ok(()) => {
             if had_old { let _ = std::fs::remove_file(&bak); }
