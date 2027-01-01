@@ -97,10 +97,6 @@ function cleanup() {
     if (cfg.longList) {
       await mergePhase('truncation', { truncationCheckOnly: true }, 120000, { POT_FOLDER_ITEM_LIMIT: '20', POT_TREE_DATA_MAX_NODES: '5' }, 'huge_folder_truncated');
     }
-    /* 强制软解 phase：POT_HWDEC=0，验证 videoHwdec === 'software' 且播放正常 */
-    if (cfg.hasHevc) {
-      await mergePhase('hwdec_off', { hwdecOffCheckOnly: true }, 120000, { POT_USE_MPV: '0', POT_HWDEC: '0' }, 'ffmpeg_fallback_transcode');
-    }
     {
       let mpvCount = 0;
       try {

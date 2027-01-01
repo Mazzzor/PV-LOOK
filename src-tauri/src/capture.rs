@@ -1,9 +1,6 @@
-//! 隐藏/离屏窗口截图：PrintWindow → BMP → 系统 .NET 转 PNG（仅在冒烟模式使用，绝不 show 窗口）
-
 #[cfg(windows)]
 mod win {
     use std::ffi::c_void;
-
     #[repr(C)]
     pub struct Rect {
         pub left: i32,
@@ -11,7 +8,6 @@ mod win {
         pub right: i32,
         pub bottom: i32,
     }
-
     #[repr(C)]
     pub struct BitmapInfoHeader {
         pub bi_size: u32,
@@ -26,7 +22,6 @@ mod win {
         pub bi_clr_used: u32,
         pub bi_clr_important: u32,
     }
-
     #[link(name = "user32")]
     extern "system" {
         pub fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
@@ -34,7 +29,6 @@ mod win {
         pub fn ReleaseDC(hwnd: *mut c_void, hdc: *mut c_void) -> i32;
         pub fn PrintWindow(hwnd: *mut c_void, hdc: *mut c_void, flags: u32) -> i32;
     }
-
     #[link(name = "gdi32")]
     extern "system" {
         pub fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
@@ -53,8 +47,6 @@ mod win {
         ) -> i32;
     }
 }
-
-/// 抓取窗口内容并保存为 PNG；任何一步失败返回 Err（调用方跳过截图即可）
 pub fn capture_window_png(hwnd: isize, out_path: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -127,7 +119,6 @@ pub fn capture_window_png(hwnd: isize, out_path: &str) -> Result<(), String> {
         if got == 0 {
             return Err("GetDIBits 失败".into());
         }
-        // 写 24bpp BMP（自底向上）
         let row_bytes = (w as usize * 3 + 3) / 4 * 4;
         let file_size = 14 + 40 + row_bytes * hgt as usize;
         let mut bmp = Vec::with_capacity(file_size);
@@ -157,7 +148,6 @@ pub fn capture_window_png(hwnd: isize, out_path: &str) -> Result<(), String> {
         }
         let bmp_path = format!("{}.tmp.bmp", out_path);
         std::fs::write(&bmp_path, &bmp).map_err(|e| e.to_string())?;
-        // 用系统 .NET 转 PNG（无第三方依赖）
         let script = format!(
             "Add-Type -AssemblyName System.Drawing; $i=[System.Drawing.Image]::FromFile({}); $b=New-Object System.Drawing.Bitmap($i); $b.Save({}, [System.Drawing.Imaging.ImageFormat]::Png); $b.Dispose(); $i.Dispose()",
             ps_quote(&bmp_path),
@@ -180,12 +170,10 @@ pub fn capture_window_png(hwnd: isize, out_path: &str) -> Result<(), String> {
         Err("仅 Windows 支持隐藏窗口截图".into())
     }
 }
-
 #[cfg(windows)]
 trait CreationFlags {
     fn creation_flags_win(&mut self) -> &mut Self;
 }
-
 #[cfg(windows)]
 impl CreationFlags for std::process::Command {
     fn creation_flags_win(&mut self) -> &mut Self {
@@ -193,7 +181,6 @@ impl CreationFlags for std::process::Command {
         self.creation_flags(0x0800_0000)
     }
 }
-
 fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }

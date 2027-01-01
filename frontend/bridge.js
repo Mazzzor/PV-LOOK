@@ -1,7 +1,5 @@
-/* PV LOOK —— Tauri 2 桥接层：把 window.potApi 映射到 Rust 命令 / 窗口 API */
 (function () {
   'use strict';
-
   const T = window.__TAURI__;
   if (!T || !T.core) {
     console.error('Tauri runtime 不可用');
@@ -9,17 +7,13 @@
   }
   const invoke = function (cmd, args) { return T.core.invoke(cmd, args); };
   const win = T.window ? T.window.getCurrentWindow() : null;
-
   let base = '';
   let token = '';
   let info = null;
   let lastFolderForDialog = null;
-
   const openPathListeners = [];
   const fullscreenListeners = [];
   let fsState = false;
-
-  /* savePrefs 合并延迟落盘（与 Electron 版一致，避免每次切图都写文件） */
   let prefsTimer = 0;
   let pendingPatch = {};
   function flushPending() {
@@ -28,13 +22,11 @@
     pendingPatch = {};
     return invoke('save_settings', { patch: patch });
   }
-
   function normalizeFs(res) {
     if (res && res.error) return res;
     if (!res) return { error: '无法读取文件夹' };
     return res;
   }
-
   window.potApi = {
     init: async function () {
       info = await invoke('app_init');
@@ -50,7 +42,6 @@
           });
         }
       } catch (err) { /* 事件不可用时忽略 */ }
-      /* 全屏状态：resize/focus 事件立即检测（50ms 防抖）+ 兜底轮询 1200ms（document.hidden 时 2000ms，隐藏窗口 e2e 仍保持同步） */
       let fsChecking = false;
       async function checkFullscreen() {
         if (fsChecking) return;
@@ -84,7 +75,6 @@
         }, delay);
       }
       scheduleFsPoll();
-      /* 窗口尺寸变化时保存窗口状态（防抖） */
       try {
         if (win && win.onResized) {
           let rsTimer = 0;
@@ -96,7 +86,6 @@
           });
         }
       } catch (err) { /* ignore */ }
-      /* 冒烟模式：等待首屏就绪后延时输出快照并退出（隐藏窗口，不抢焦点） */
       try {
         const smokeMs = Number(info.smokeMs || 0);
         if (smokeMs > 0) {
@@ -123,7 +112,6 @@
         treeDataMaxNodes: info.treeDataMaxNodes || 400,
       };
     },
-
     openFileDialog: async function () {
       try {
         const p = await invoke('pick_file', { defaultPath: lastFolderForDialog });
@@ -141,7 +129,6 @@
         return null;
       }
     },
-
     listImages: function (folder) {
       return invoke('list_folder', { path: folder }).then(normalizeFs);
     },
@@ -163,7 +150,6 @@
     reveal: function (p) {
       return invoke('reveal', { path: p });
     },
-
     toggleFullScreen: async function () {
       if (!win) return false;
       const cur = await win.isFullscreen();
@@ -185,7 +171,6 @@
     minimize: function () { return win ? win.minimize() : null; },
     toggleMaximize: function () { return win ? win.toggleMaximize() : null; },
     closeWindow: function () { return win ? win.close() : null; },
-
     savePrefs: function (patch) {
       if (patch) Object.assign(pendingPatch, patch);
       if (patch && patch.lastFolder) lastFolderForDialog = patch.lastFolder;
@@ -195,7 +180,6 @@
       }, 200);
       return Promise.resolve(true);
     },
-    /* 立即落盘（不等待 200ms 防抖）：用于音量/静音等需要“改完立刻关闭也不丢”的设置 */
     savePrefsNow: function (patch) {
       if (patch) Object.assign(pendingPatch, patch);
       if (patch && patch.lastFolder) lastFolderForDialog = patch.lastFolder;
@@ -214,7 +198,6 @@
     },
     quit: async function () {
       try {
-        /* 先把手头尚未发出的防抖补丁发出去并等待落盘，再通知后端刷盘/保存窗口状态，最后关窗 */
         clearTimeout(prefsTimer);
         await flushPrefsInternal();
       } catch (err) { /* ignore */ }
@@ -226,16 +209,12 @@
         if (win) await win.close();
       } catch (err) { /* ignore */ }
     },
-
-    /* 图片走本地 127.0.0.1 HTTP 服务（仅监听回环 + 会话 token）：零 base64、可 fetch/缓存 */
     fileUrl: function (filePath, version) {
       let u = base + '/img?token=' + token + '&p=' + encodeURIComponent(String(filePath));
       if (version != null && version !== '') u += '&v=' + encodeURIComponent(String(version));
       return u;
     },
     getPathForFile: function () { return ''; },
-
-    /* ===== 视频 / 字幕（内置 ffmpeg 后端，懒加载） ===== */
     videoUrl: function (p, v) {
       let u = base + '/video?token=' + token + '&p=' + encodeURIComponent(String(p));
       if (v != null && v !== '') u += '&v=' + encodeURIComponent(String(v));
@@ -245,10 +224,6 @@
     videoPrepare: function (p, mode, codec, audioCodec, durationMs, startSeconds) {
       return invoke('video_prepare', { path: String(p), mode: String(mode || 'remux'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0), startSeconds: Number(startSeconds) || 0 });
     },
-    videoPrepareSeek: function (p, mode, codec, audioCodec, durationMs, startMs) {
-      return invoke('video_prepare_seek', { path: String(p), mode: String(mode || 'transcode'), videoCodec: String(codec || ''), audioCodec: String(audioCodec || ''), durationMs: Math.round(Number(durationMs) || 0), startMs: Math.round(Number(startMs) || 0) });
-    },
-    cleanupSeekTemps: function () { return invoke('cleanup_seek_temps'); },
     updateCheck: function (proxyPref) { return invoke('update_check', { proxyPref: String(proxyPref || 'auto') }); },
     updateDownload: function (url, digest, expectedSize, filename, proxyPref) {
       return invoke('update_download', { url: String(url), digest: String(digest || ''), expectedSize: Number(expectedSize) || 0, filename: String(filename || ''), proxyPref: String(proxyPref || 'auto') });
@@ -268,7 +243,6 @@
     clearMediaCache: function () { return invoke('clear_media_cache'); },
     videoJob: function (id) { return invoke('video_job', { id: Number(id) }); },
     videoCancel: function (id) { return invoke('video_cancel', { id: Number(id) }); },
-    /* ===== 原生 mpv 内核 ===== */
     mpvInit: function () { return invoke('mpv_init'); },
     mpvSetRect: function (x, y, w, h, visible) { return invoke('mpv_set_rect', { x: Number(x) || 0, y: Number(y) || 0, w: Number(w) || 0, h: Number(h) || 0, visible: !!visible }); },
     mpvLoad: function (p, startSeconds, paused, volume, muted, speed) { return invoke('mpv_load', { path: String(p), startSeconds: Number(startSeconds) || 0, paused: !!paused, volume: Number(volume) || 100, muted: !!muted, speed: Number(speed) || 1 }); },
@@ -283,13 +257,9 @@
     mpvStop: function () { return invoke('mpv_stop'); },
     mpvScreenshot: function (p) { return invoke('mpv_screenshot', { path: String(p) }); },
     mpvShutdown: function () { return invoke('mpv_shutdown'); },
-    subtitleFind: function (p) { return invoke('subtitle_find', { path: String(p) }); },
-    subtitleRead: function (p) { return invoke('subtitle_read', { path: String(p) }); },
-    subtitleExtract: function (p, index) { return invoke('subtitle_extract', { path: String(p), index: Number(index) }); },
     audioMeta: function (p) { return invoke('audio_meta', { path: String(p) }); },
     mediaCodecs: function (p) { return invoke('media_codecs', { path: String(p) }); },
     fileInfo: function (p) { return invoke('file_info', { path: String(p) }); },
-
     onOpenPaths: function (cb) {
       openPathListeners.push(cb);
       return function () {};
@@ -298,7 +268,6 @@
       fullscreenListeners.push(cb);
       return function () {};
     },
-    /* Tauri 拖放（原生给出绝对路径） */
     onFileDrop: function (cb) {
       try {
         if (T.webview && T.webview.getCurrentWebview) {
@@ -314,7 +283,6 @@
       } catch (err) { /* ignore */ }
       return false;
     },
-
     signalReady: function () {
       return invoke('renderer_ready');
     },
@@ -332,14 +300,12 @@
     removeTree: function (p) { return invoke('remove_tree', { path: p }); },
     env: function () { return info; },
   };
-
   async function flushPrefsInternal() {
     const patch = pendingPatch;
     pendingPatch = {};
     try {
       await invoke('save_settings', { patch: patch });
     } catch (err) {
-      /* 失败时把未落盘的补丁放回队列，等待下一次重试 */
       Object.assign(pendingPatch, patch);
     }
   }

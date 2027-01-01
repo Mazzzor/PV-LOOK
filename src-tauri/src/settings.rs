@@ -1,8 +1,5 @@
-//! 设置持久化（与 Electron 版 settings.json 同结构，便于迁移）
-
 use serde_json::{json, Value};
 use std::path::PathBuf;
-
 pub fn default_settings() -> Value {
     json!({
         "window": { "x": null, "y": null, "width": 1280, "height": 820, "maximized": false },
@@ -27,7 +24,6 @@ pub fn default_settings() -> Value {
         }
     })
 }
-
 pub fn settings_dir() -> PathBuf {
     if let Ok(p) = std::env::var("POT_USER_DATA") {
         if !p.is_empty() {
@@ -39,35 +35,27 @@ pub fn settings_dir() -> PathBuf {
         .unwrap_or_else(|_| dirs_fallback());
     base.join("PVLOOK")
 }
-
-/// 旧版（v2.1.0 及更早，应用名 Pot 看图）设置目录：仅用于首次迁移读取
 fn legacy_settings_path() -> Option<PathBuf> {
     let base = std::env::var("APPDATA").ok().map(PathBuf::from)?;
     Some(base.join("PotImageViewer").join("settings.json"))
 }
-
 fn dirs_fallback() -> PathBuf {
     let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
     PathBuf::from(home).join("AppData").join("Roaming")
 }
-
 pub fn settings_path() -> PathBuf {
     settings_dir().join("settings.json")
 }
-
-/// 设置文件损坏时先把原文件备份为 settings.json.bak（覆盖旧 bak），便于用户恢复
 fn backup_corrupt(path: &std::path::Path) -> bool {
     let bak = path.with_file_name("settings.json.bak");
     let _ = std::fs::remove_file(&bak);
     std::fs::copy(path, &bak).is_ok()
 }
-
 pub fn load() -> Value {
     let path = settings_path();
     let raw = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(_) => {
-            // 首次运行 PV LOOK：尝试沿用旧版设置（不修改旧文件，仅读取）
             if std::env::var("POT_USER_DATA").is_err() {
                 if let Some(legacy) = legacy_settings_path() {
                     if let Ok(s) = std::fs::read_to_string(legacy) {
@@ -93,8 +81,6 @@ pub fn load() -> Value {
         }
     }
 }
-
-/// 只接受已知字段，避免损坏/异常数据
 pub fn sanitize(raw: &Value) -> Value {
     let mut out = default_settings();
     if let Some(w) = raw.get("window").and_then(|w| w.as_object()) {
@@ -206,8 +192,6 @@ pub fn sanitize(raw: &Value) -> Value {
     }
     out
 }
-
-/// 合并 prefs 补丁（前端 debounce 后调用）
 pub fn merge_patch(current: &mut Value, patch: &Value) {
     let clean = sanitize(&json!({ "prefs": patch }));
     let src = match clean.get("prefs").cloned().and_then(|v| v.as_object().cloned()) {
@@ -226,7 +210,6 @@ pub fn merge_patch(current: &mut Value, patch: &Value) {
         }
     }
 }
-
 pub fn set_window(current: &mut Value, x: i64, y: i64, width: i64, height: i64, maximized: bool) {
     let w = current.get_mut("window").and_then(|v| v.as_object_mut());
     if let Some(w) = w {
@@ -237,7 +220,6 @@ pub fn set_window(current: &mut Value, x: i64, y: i64, width: i64, height: i64, 
         w.insert("maximized".into(), json!(maximized));
     }
 }
-
 pub fn write(current: &Value) -> std::io::Result<()> {
     let path = settings_path();
     if let Some(dir) = path.parent() {
@@ -278,11 +260,9 @@ pub fn write(current: &Value) -> std::io::Result<()> {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn sanitize_keeps_known_keys_only() {
         let raw = json!({
@@ -312,7 +292,6 @@ mod tests {
         assert!(s.get("other").is_none());
         assert!(s["window"].get("junk").is_none());
     }
-
     #[test]
     fn merge_patch_updates_only_given_keys() {
         let mut cur = default_settings();
@@ -324,7 +303,6 @@ mod tests {
         assert_eq!(cur["prefs"]["slideshowIntervalMs"], 4000);
         assert_eq!(cur["prefs"]["sortMode"], "name-desc");
     }
-
     #[test]
     fn media_prefs_survive_merge_and_sanitize() {
         let mut cur = default_settings();
@@ -347,13 +325,11 @@ mod tests {
         assert_eq!(cur["prefs"]["subtitleSize"], 30);
         assert_eq!(cur["prefs"]["subtitleDelayMs"], 250);
         assert_eq!(cur["prefs"]["videoPositions"], json!({ "D:\\v\\a.mp4": 42.5 }));
-        // 重新载入时的 sanitize 不得丢失这些字段
         let again = sanitize(&cur);
         assert_eq!(again["prefs"]["videoVolume"], 37);
         assert_eq!(again["prefs"]["videoMuted"], true);
         assert_eq!(again["prefs"]["videoSpeed"], 1.5);
         assert_eq!(again["prefs"]["videoPositions"]["D:\\v\\a.mp4"], 42.5);
-        // 非法/越界值：夹取或回落默认
         let mut c2 = default_settings();
         merge_patch(&mut c2, &json!({ "videoVolume": 999, "videoSpeed": 9, "videoMuted": "x", "subtitleSize": 1 }));
         assert_eq!(c2["prefs"]["videoVolume"], 100);
@@ -361,7 +337,6 @@ mod tests {
         assert_eq!(c2["prefs"]["videoMuted"], false);
         assert_eq!(c2["prefs"]["subtitleSize"], 12);
     }
-
     #[test]
     fn default_shape() {
         let d = default_settings();
@@ -371,9 +346,7 @@ mod tests {
         assert_eq!(d["prefs"]["videoVolume"], 100);
         assert_eq!(d["prefs"]["videoMuted"], false);
     }
-
     static ENV_LOCK_S: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn corrupt_settings_backed_up_to_bak() {
         let _g = ENV_LOCK_S.lock().unwrap_or_else(|e| e.into_inner());
@@ -402,7 +375,6 @@ mod tests {
         if let Some(x) = prev { std::env::set_var("POT_USER_DATA", x); }
         let _ = std::fs::remove_dir_all(&dir);
     }
-
     #[test]
     fn write_failure_returns_err_without_panic() {
         let _g = ENV_LOCK_S.lock().unwrap_or_else(|e| e.into_inner());
@@ -420,8 +392,6 @@ mod tests {
         if let Some(x) = prev { std::env::set_var("POT_USER_DATA", x); }
         let _ = std::fs::remove_file(&blocker);
     }
-
-
     #[test]
     fn write_atomic_overwrites_and_keeps_original_on_failure() {
         let _g = ENV_LOCK_S.lock().unwrap_or_else(|e| e.into_inner());
@@ -469,5 +439,4 @@ mod tests {
         if let Some(x) = prev { std::env::set_var("POT_USER_DATA", x); }
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

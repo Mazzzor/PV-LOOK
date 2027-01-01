@@ -1,24 +1,18 @@
-//! 文件系统操作：目录列表（并行 stat + mtime 缓存）、重命名、移入回收站、资源管理器定位、错误翻译
-
 use crate::natural::{compare_by_sort_mode, is_media_file, natural_compare, validate_rename, SortMode};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
-
 pub const SKIP_DIR_NAMES: &[&str] = &["$recycle.bin", "system volume information"];
 const DEFAULT_FOLDER_ITEM_LIMIT: usize = 50_000;
 const DEFAULT_CACHE_MAX_ITEMS: usize = 200_000;
-
-/// 单目录媒体条目上限：POT_FOLDER_ITEM_LIMIT 覆盖（钳制 1..=1_000_000），默认 50000
 pub fn folder_item_limit() -> usize {
     match std::env::var("POT_FOLDER_ITEM_LIMIT").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
         Some(n) if n >= 1 => n.min(1_000_000),
         _ => DEFAULT_FOLDER_ITEM_LIMIT,
     }
 }
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileItem {
@@ -27,7 +21,6 @@ pub struct FileItem {
     pub size: u64,
     pub mtime_ms: f64,
 }
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirItem {
@@ -35,7 +28,6 @@ pub struct DirItem {
     pub path: String,
     pub mtime_ms: f64,
 }
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderData {
@@ -44,38 +36,30 @@ pub struct FolderData {
     pub items: Vec<FileItem>,
     pub dirs: Vec<DirItem>,
     pub mtime_ms: f64,
-    /// 媒体条目超过上限被截断时为 true
     pub truncated: bool,
-    /// 生效的单目录媒体条目上限
     pub item_limit: usize,
 }
-
 struct CacheEntry {
     mtime: f64,
     data: FolderData,
     last_used: u64,
     entries: usize,
 }
-
 struct CacheInner {
     map: HashMap<String, CacheEntry>,
     total_items: usize,
     tick: u64,
 }
-
 pub struct FolderCache {
     inner: Mutex<CacheInner>,
     max_items: usize,
 }
-
 impl Default for FolderCache {
     fn default() -> Self {
         FolderCache::new(DEFAULT_CACHE_MAX_ITEMS)
     }
 }
-
 impl FolderCache {
-    /// 总缓存条目上限（默认 200000；测试可传小值验证 LRU 淘汰）
     pub fn new(max_items: usize) -> Self {
         FolderCache {
             inner: Mutex::new(CacheInner { map: HashMap::new(), total_items: 0, tick: 0 }),
@@ -95,7 +79,6 @@ impl FolderCache {
             g.total_items = 0;
         }
     }
-    /// 当前缓存的目录数与媒体条目总数（测试/诊断用）
     pub fn stats(&self) -> (usize, usize) {
         match self.inner.lock() {
             Ok(g) => (g.map.len(), g.total_items),
@@ -103,7 +86,6 @@ impl FolderCache {
         }
     }
 }
-
 fn cache_key(dir: &str) -> String {
     if cfg!(windows) {
         dir.replace('/', "\\").to_lowercase()
@@ -111,8 +93,6 @@ fn cache_key(dir: &str) -> String {
         dir.to_string()
     }
 }
-
-/// Windows 长路径（≥240 字符）加 \\?\ 前缀
 pub fn long_path(p: &str) -> String {
     if !cfg!(windows) {
         return p.to_string();
@@ -128,7 +108,6 @@ pub fn long_path(p: &str) -> String {
     }
     format!(r"\\?\{}", p)
 }
-
 fn mtime_ms_of(meta: &std::fs::Metadata) -> f64 {
     meta.modified()
         .ok()
@@ -136,8 +115,6 @@ fn mtime_ms_of(meta: &std::fs::Metadata) -> f64 {
         .map(|d| d.as_secs_f64() * 1000.0)
         .unwrap_or(0.0)
 }
-
-/// 把 io::Error 翻译成中文提示（与 Electron 版 describeFsError 对齐）
 pub fn describe_error(err: &std::io::Error, what: &str) -> (String, String) {
     let code = match err.kind() {
         std::io::ErrorKind::NotFound => "ENOENT",
@@ -168,12 +145,9 @@ pub fn describe_error(err: &std::io::Error, what: &str) -> (String, String) {
     };
     (msg, code2.to_string())
 }
-
-/// 列出目录：图片 + 子目录（并行 stat），带 mtime 缓存
 pub fn list_folder(cache: &FolderCache, dir: &str) -> Result<FolderData, (String, String)> {
     list_folder_with_limit(cache, dir, folder_item_limit())
 }
-
 pub fn list_folder_with_limit(cache: &FolderCache, dir: &str, limit: usize) -> Result<FolderData, (String, String)> {
     let limit = limit.max(1);
     let abs = absolute(dir);
@@ -308,16 +282,12 @@ pub fn list_folder_with_limit(cache: &FolderCache, dir: &str, limit: usize) -> R
     }
     Ok(data)
 }
-
-/// 按排序模式排序（前端也会排序，这里供 Rust 侧测试/复用）
 pub fn sort_items(items: &mut [FileItem], mode: SortMode) {
     items.sort_by(|a, b| compare_by_sort_mode(&a.name, a.mtime_ms, &b.name, b.mtime_ms, mode));
 }
-
 pub fn sort_dirs(items: &mut [DirItem], mode: SortMode) {
     items.sort_by(|a, b| compare_by_sort_mode(&a.name, a.mtime_ms, &b.name, b.mtime_ms, mode));
 }
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenameResult {
@@ -331,7 +301,6 @@ pub struct RenameResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_path: Option<String>,
 }
-
 pub fn rename_image(cache: &FolderCache, old_path: &str, new_name: &str) -> RenameResult {
     let abs = absolute(old_path);
     let old_name = Path::new(&abs)
@@ -382,14 +351,12 @@ pub fn rename_image(cache: &FolderCache, old_path: &str, new_name: &str) -> Rena
         }),
     }
 }
-
 fn now_ms() -> f64 {
     std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64() * 1000.0)
         .unwrap_or(0.0)
 }
-
 pub fn absolute(p: &str) -> String {
     let path = Path::new(p);
     let abs = if path.is_absolute() {
@@ -397,7 +364,6 @@ pub fn absolute(p: &str) -> String {
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
     };
-    // 去掉结尾多余分隔符（盘符根除外）
     let s = abs.to_string_lossy().to_string();
     let trimmed = s.trim_end_matches(['\\', '/']).to_string();
     if trimmed.len() == 2 && trimmed.ends_with(':') {
@@ -406,7 +372,6 @@ pub fn absolute(p: &str) -> String {
         trimmed
     }
 }
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrashResult {
@@ -416,13 +381,10 @@ pub struct TrashResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
 }
-
-/// 移入回收站（SHFileOperationW + FOF_ALLOWUNDO，无需第三方 crate）
 #[cfg(windows)]
 pub fn trash_file(cache: &FolderCache, path: &str) -> TrashResult {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-
     #[repr(C)]
     struct Shfileopstructw {
         hwnd: *mut core::ffi::c_void,
@@ -444,14 +406,12 @@ pub fn trash_file(cache: &FolderCache, path: &str) -> TrashResult {
     const FOF_NOCONFIRMATION: u16 = 0x0010;
     const FOF_ALLOWUNDO: u16 = 0x0040;
     const FOF_NOERRORUI: u16 = 0x0400;
-
     let abs = absolute(path);
     let lp0 = long_path(&abs);
     if !Path::new(&lp0).exists() {
         return TrashResult { ok: false, error: Some("文件不存在或已被移动".into()), code: Some("ENOENT".into()) };
     }
     let parent = Path::new(&abs).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-    // SHFileOperation 需要 STA 线程且已初始化 COM；命令执行线程是线程池线程，这里起专用线程处理
     let abs2 = abs.clone();
     let (rc, aborted) = std::thread::spawn(move || {
         let wide: Vec<u16> = OsStr::new(&abs2).encode_wide().chain(std::iter::once(0)).chain(std::iter::once(0)).collect();
@@ -500,8 +460,6 @@ pub fn trash_file(_cache: &FolderCache, path: &str) -> TrashResult {
         code: None,
     }
 }
-
-/// 在资源管理器中显示（自动化/测试模式下只校验路径存在并返回 true，不启动 explorer.exe）
 pub fn reveal_in_folder(path: &str) -> bool {
     let abs = absolute(path);
     let lp0 = long_path(&abs);
@@ -522,8 +480,6 @@ pub fn reveal_in_folder(path: &str) -> bool {
         false
     }
 }
-
-/// 图片 MIME（本地 HTTP 服务用）
 pub fn mime_of(path: &str) -> &'static str {
     match crate::natural::ext_of(path).as_str() {
         "png" => "image/png",
@@ -564,18 +520,15 @@ pub fn mime_of(path: &str) -> &'static str {
         _ => "application/octet-stream",
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn tmp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("pot-tauri-{}-{}", name, std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
     }
-
     #[test]
     fn list_folder_returns_images_and_dirs() {
         let d = tmp("list");
@@ -593,7 +546,6 @@ mod tests {
         assert!(r.items.iter().all(|x| x.size > 0 && x.mtime_ms > 0.0));
         std::fs::remove_dir_all(&d).unwrap();
     }
-
     #[test]
     fn cache_hit_and_invalidate() {
         let d = tmp("cache");
@@ -603,13 +555,11 @@ mod tests {
         let r2 = list_folder(&cache, &d.to_string_lossy()).unwrap();
         assert_eq!(r1.items.len(), r2.items.len());
         std::fs::write(d.join("b.png"), b"b").unwrap();
-        // 目录 mtime 变化后应看到新文件（Windows 上目录 mtime 粒度较粗，这里显式失效保证语义）
         cache.invalidate(&d.to_string_lossy());
         let r3 = list_folder(&cache, &d.to_string_lossy()).unwrap();
         assert_eq!(r3.items.len(), 2);
         std::fs::remove_dir_all(&d).unwrap();
     }
-
     #[test]
     fn rename_updates_listing_and_validates() {
         let d = tmp("rename");
@@ -628,7 +578,6 @@ mod tests {
         assert_eq!(r.items[0].name, "new name.png");
         std::fs::remove_dir_all(&d).unwrap();
     }
-
     #[test]
     fn missing_folder_error_is_friendly() {
         let cache = FolderCache::default();
@@ -636,7 +585,6 @@ mod tests {
         assert!(e.0.contains("不存在") || !e.0.is_empty());
         assert!(!e.1.is_empty() || true);
     }
-
     #[test]
     fn long_path_prefix() {
         if cfg!(windows) {
@@ -647,7 +595,6 @@ mod tests {
             assert_eq!(long_path(&long_path(&long)), long_path(&long));
         }
     }
-
     #[test]
     fn list_folder_truncates_to_limit() {
         let d = tmp("trunc");
@@ -671,7 +618,6 @@ mod tests {
         assert_eq!(r3.items.len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
-
     #[test]
     fn folder_cache_lru_evicts_by_total_items() {
         let base = tmp("cache-lru");
@@ -704,7 +650,6 @@ mod tests {
         assert_eq!(cache.stats(), (0, 0));
         let _ = std::fs::remove_dir_all(&base);
     }
-
     #[test]
     fn rename_conflict_and_missing_edges() {
         let d = tmp("rename-edge");
@@ -725,7 +670,6 @@ mod tests {
         assert!(!trailing.ok);
         let _ = std::fs::remove_dir_all(&d);
     }
-
     #[test]
     fn long_path_boundaries_and_absolute() {
         if cfg!(windows) {
@@ -744,5 +688,4 @@ mod tests {
         assert_eq!(absolute("C:\\"), "C:\\");
         assert!(absolute("relative\\x.png").ends_with("relative\\x.png"));
     }
-
 }

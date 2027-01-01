@@ -1,9 +1,3 @@
-//! 在线更新：检查 GitHub Release、下载附件（curl.exe 子进程，支持代理链）、SHA256/大小校验、替换并重启。
-//! - 网络层：依次尝试 环境变量代理 → Windows 系统代理 → 直连 → 本地常见代理（socks5h/http 127.0.0.1:10808/7890/1080/7897/10809/1087），
-//!   使用系统自带 curl.exe（--ssl-no-revoke 规避离线 CRL 吊销检查失败），记录最近成功路由优先复用。
-//! - 更新流程：check_update（latest 失败回退 releases 列表，忽略 draft/prerelease）→ 前端弹窗展示 →
-//!   update_download（后台线程+进度/取消/校验）→ update_apply（PowerShell 脚本等待当前进程退出后替换并启动）。
-
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Read;
@@ -11,10 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-
 const REPO: &str = "Mazzzor/PV-LOOK";
 const UA: &str = concat!("PVLOOK/", env!("CARGO_PKG_VERSION"));
-
 fn no_window(cmd: &mut Command) {
     #[cfg(windows)]
     {
@@ -22,7 +14,6 @@ fn no_window(cmd: &mut Command) {
         cmd.creation_flags(0x0800_0000);
     }
 }
-
 fn curl_exe() -> PathBuf {
     if let Ok(root) = std::env::var("SystemRoot") {
         let p = PathBuf::from(root).join("System32").join("curl.exe");
@@ -32,18 +23,13 @@ fn curl_exe() -> PathBuf {
     }
     PathBuf::from("curl.exe")
 }
-
 fn update_dir() -> PathBuf {
     crate::video::base_cache_dir().join("update")
 }
-
 fn temp_counter() -> u32 {
     static C: AtomicU32 = AtomicU32::new(1);
     C.fetch_add(1, Ordering::SeqCst)
 }
-
-// ---------------------------------------------------------------- sha256（纯 Rust，流式计算）
-
 pub fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -101,24 +87,18 @@ pub fn sha256_hex(data: &[u8]) -> String {
     }
     h.iter().map(|x| format!("{:08x}", x)).collect::<Vec<_>>().join("")
 }
-
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
-    // 流式读取（大文件不整块进内存）：复用标准分块 + 增量实现较繁琐，这里文件在几十 MB 量级，整读可接受
     let mut f = std::fs::File::open(path)?;
     let mut buf = Vec::new();
     f.read_to_end(&mut buf)?;
     Ok(sha256_hex(&buf))
 }
-
-// ---------------------------------------------------------------- 版本比较
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum VerCmp {
     Newer,
     Same,
     Older,
 }
-
 pub fn parse_semver(s: &str) -> (u64, u64, u64) {
     let t = s.trim().trim_start_matches(['v', 'V']);
     let core = t.split(['-', '+']).next().unwrap_or("");
@@ -128,7 +108,6 @@ pub fn parse_semver(s: &str) -> (u64, u64, u64) {
     let c = it.next().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
     (a, b, c)
 }
-
 pub fn compare_versions(current: &str, latest: &str) -> VerCmp {
     let c = parse_semver(current);
     let l = parse_semver(latest);
@@ -140,9 +119,6 @@ pub fn compare_versions(current: &str, latest: &str) -> VerCmp {
         VerCmp::Same
     }
 }
-
-// ---------------------------------------------------------------- 代理候选与 curl
-
 fn norm_proxy(p: &str) -> String {
     let t = p.trim();
     if t.contains("://") {
@@ -153,7 +129,6 @@ fn norm_proxy(p: &str) -> String {
         t.to_string()
     }
 }
-
 fn system_proxy() -> Option<String> {
     #[cfg(windows)]
     {
@@ -179,7 +154,6 @@ fn system_proxy() -> Option<String> {
         if !enabled || server.is_empty() {
             return None;
         }
-        // 可能是 "http=host:port;https=host:port" 或 "host:port"
         let mut picked = String::new();
         for part in server.split(';') {
             if let Some((k, v)) = part.split_once('=') {
@@ -203,7 +177,6 @@ fn system_proxy() -> Option<String> {
         None
     }
 }
-
 fn local_proxies() -> Vec<String> {
     vec![
         "socks5h://127.0.0.1:10808".into(),
@@ -216,22 +189,16 @@ fn local_proxies() -> Vec<String> {
         "http://127.0.0.1:1087".into(),
     ]
 }
-
 static LAST_GOOD: OnceLock<Mutex<Option<String>>> = OnceLock::new();
-
 fn last_good() -> &'static Mutex<Option<String>> {
     LAST_GOOD.get_or_init(|| Mutex::new(None))
 }
-
 fn route_key(proxy: &Option<String>) -> String {
     match proxy {
         Some(p) => p.clone(),
         None => "direct".to_string(),
     }
 }
-
-/// 生成代理候选（按优先级）：auto = 上次成功 → 环境变量 → 系统代理 → 直连 → 本地常见代理；
-/// direct = 仅直连；其它值 = 自定义代理地址。
 pub fn proxy_candidates(pref: &str) -> Vec<Option<String>> {
     let p = pref.trim();
     let mut list: Vec<Option<String>> = Vec::new();
@@ -274,19 +241,15 @@ pub fn proxy_candidates(pref: &str) -> Vec<Option<String>> {
     }
     list
 }
-
 fn mark_good(proxy: &Option<String>) {
     if let Ok(mut g) = last_good().lock() {
         *g = Some(route_key(proxy));
     }
 }
-
 struct CurlOut {
     code: u32,
     stderr: String,
 }
-
-/// 用 curl.exe 获取 URL 到指定文件（或临时文件），返回 HTTP 状态码
 fn curl_run(url: &str, out: &Path, proxy: &Option<String>, connect_timeout: u32, max_time: u32) -> Result<CurlOut, String> {
     if let Some(dir) = out.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -318,25 +281,21 @@ fn curl_run(url: &str, out: &Path, proxy: &Option<String>, connect_timeout: u32,
     }
     Ok(CurlOut { code, stderr })
 }
-
 fn current_version() -> String {
     match std::env::var("POT_UPDATE_CURRENT_VERSION") {
         Ok(v) if !v.trim().is_empty() => v.trim().trim_start_matches(['v', 'V']).to_string(),
         _ => env!("CARGO_PKG_VERSION").to_string(),
     }
 }
-
 fn api_base() -> String {
     match std::env::var("POT_UPDATE_API_BASE") {
         Ok(v) if !v.trim().is_empty() => v.trim().trim_end_matches('/').to_string(),
         _ => "https://api.github.com".to_string(),
     }
 }
-
 fn tmp_probe_path() -> PathBuf {
     update_dir().join(format!("probe-{}-{}.json", std::process::id(), temp_counter()))
 }
-
 fn fetch_json(url: &str, proxy: &Option<String>, tmp: &Path) -> Result<Value, String> {
     let _ = std::fs::remove_file(tmp);
     let r = curl_run(url, tmp, proxy, 5, 12)?;
@@ -348,8 +307,6 @@ fn fetch_json(url: &str, proxy: &Option<String>, tmp: &Path) -> Result<Value, St
     let _ = std::fs::remove_file(tmp);
     serde_json::from_str::<Value>(&text).map_err(|e| format!("解析响应失败：{}", e))
 }
-
-/// 从 latest 响应或 releases 数组里选中正式版 release（忽略 draft / prerelease）
 pub fn pick_release(v: &Value) -> Option<Value> {
     if let Some(arr) = v.as_array() {
         for r in arr {
@@ -372,8 +329,6 @@ pub fn pick_release(v: &Value) -> Option<Value> {
         None
     }
 }
-
-/// 选择更新附件：优先 PVLOOK-Portable-*.exe，其次任意 .exe
 pub fn pick_asset(release: &Value) -> Option<Value> {
     let assets = release.get("assets").and_then(|a| a.as_array())?;
     let mut best: Option<&Value> = None;
@@ -396,8 +351,6 @@ pub fn pick_asset(release: &Value) -> Option<Value> {
     }
     best.cloned()
 }
-
-/// 检查更新（同步网络操作，由 async 命令在线程池执行）
 pub fn check_update(proxy_pref: &str) -> Value {
     let current = current_version();
     let base = api_base();
@@ -419,7 +372,6 @@ pub fn check_update(proxy_pref: &str) -> Value {
             Err(e) => err = Some(e),
         }
         if rel.is_none() {
-            // 回退：releases 列表取最新正式版（如 latest 404 或为预发布时）
             let list_url = format!("{}/repos/{}/releases?per_page=15", base, REPO);
             if let Ok(v) = fetch_json(&list_url, cand, &tmp) {
                 if let Some(r) = pick_release(&v) {
@@ -479,9 +431,6 @@ pub fn check_update(proxy_pref: &str) -> Value {
         "current": current,
     })
 }
-
-// ---------------------------------------------------------------- 下载任务（进度 / 取消 / 校验）
-
 struct DlState {
     state: String, // running | done | error | cancelled
     bytes: u64,
@@ -491,7 +440,6 @@ struct DlState {
     sha256: Option<String>,
     route: String,
 }
-
 struct DlJob {
     id: u32,
     part: PathBuf,
@@ -500,14 +448,11 @@ struct DlJob {
     child: Mutex<Option<Child>>,
     cancelled: AtomicBool,
 }
-
 static DL_JOBS: OnceLock<Mutex<HashMap<u32, Arc<DlJob>>>> = OnceLock::new();
 static DL_NEXT: AtomicU32 = AtomicU32::new(1);
-
 fn dl_jobs() -> &'static Mutex<HashMap<u32, Arc<DlJob>>> {
     DL_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
-
 fn safe_filename(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let cleaned: String = base.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\0')).collect();
@@ -517,7 +462,6 @@ fn safe_filename(name: &str) -> String {
         cleaned
     }
 }
-
 pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &str, proxy_pref: &str) -> Value {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return json!({ "ok": false, "error": "下载地址无效" });
@@ -588,7 +532,6 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
                 }
             };
             *job2.child.lock().unwrap() = Some(child);
-            // 轮询子进程退出与已下载字节数
             let mut wait_ok: Option<bool> = None;
             let mut err_line = String::new();
             loop {
@@ -676,7 +619,6 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
             st.error = Some(if last_err.is_empty() { "下载失败（网络不可用）".into() } else { format!("下载失败：{}", last_err) });
             return;
         }
-        // 校验：SHA256（如提供）+ 大小
         let computed = match sha256_file(&part) {
             Ok(h) => h,
             Err(e) => {
@@ -724,7 +666,6 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
     });
     json!({ "ok": true, "jobId": id, "total": expected_size, "file": final_path_for_json.to_string_lossy() })
 }
-
 pub fn download_status(id: u32) -> Value {
     let map = dl_jobs().lock().unwrap();
     match map.get(&id) {
@@ -747,7 +688,6 @@ pub fn download_status(id: u32) -> Value {
         None => json!({ "ok": false, "state": "missing", "error": "下载任务不存在" }),
     }
 }
-
 pub fn cancel_download(id: u32) {
     let map = dl_jobs().lock().unwrap();
     if let Some(job) = map.get(&id) {
@@ -757,9 +697,6 @@ pub fn cancel_download(id: u32) {
         }
     }
 }
-
-// ---------------------------------------------------------------- 替换并重启（PowerShell 辅助脚本）
-
 fn ps_script() -> &'static str {
     r#"param([int]$ProcId, [string]$NewFile, [string]$Target, [string]$LogPath, [switch]$NoStart)
 function Log($m) { try { Add-Content -LiteralPath $LogPath -Value ((Get-Date -Format "HH:mm:ss") + " " + $m) -Encoding Ascii } catch {} }
@@ -803,11 +740,6 @@ if ($ok) {
 }
 "#
 }
-
-/// 替换并重启：
-/// 首选同步替换（运行中的 exe 在 Windows 上允许改名，不允许覆盖）：
-///   当前 exe → `*.old` 备份 → 复制新文件到原路径 → 启动新版本（测试模式跳过启动）→ 清理备份/临时文件。
-/// 若改名失败（极少数被占用/杀软锁定），回退到独立的 PowerShell 脚本：等待本进程退出后再替换并启动。
 pub fn apply_update(new_file: &str, target_override: Option<String>) -> Value {
     let test_mode = std::env::var("POT_UPDATE_TEST_CONFIG").map(|v| !v.is_empty()).unwrap_or(false);
     let new_path = PathBuf::from(new_file);
@@ -919,7 +851,6 @@ pub fn apply_update(new_file: &str, target_override: Option<String>) -> Value {
         Err(e) => json!({ "ok": false, "code": "ESPAWN", "error": format!("无法启动替换脚本：{}", e) }),
     }
 }
-
 pub fn open_external(url: &str) -> bool {
     let u = url.trim();
     if !(u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")) {
@@ -937,11 +868,9 @@ pub fn open_external(url: &str) -> bool {
     no_window(&mut cmd);
     cmd.spawn().is_ok()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn sha256_known_vectors() {
         assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -951,7 +880,6 @@ mod tests {
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
     }
-
     #[test]
     fn semver_compare_cases() {
         assert_eq!(compare_versions("2.2.4", "2.3.0"), VerCmp::Newer);
@@ -962,7 +890,6 @@ mod tests {
         assert_eq!(compare_versions("2.2.4", "2.2.5-rc1"), VerCmp::Newer);
         assert_eq!(parse_semver("v3.0.1"), (3, 0, 1));
     }
-
     #[test]
     fn pick_release_and_asset() {
         let arr = json!([
@@ -978,16 +905,13 @@ mod tests {
         let a = pick_asset(&r).unwrap();
         assert_eq!(a["name"], "PVLOOK-Portable-2.3.1.exe");
         assert_eq!(a["size"], 38754816);
-        // 单个 release 为预发布时忽略
         assert!(pick_release(&json!({ "tag_name": "v9.9.9", "prerelease": true, "draft": false })).is_none());
-        // 回退：无 PVLOOK 命名时取任意 exe
         let r2 = json!({ "tag_name": "v1.0.0", "prerelease": false, "draft": false, "assets": [
             { "name": "notes.txt", "size": 1, "browser_download_url": "https://x/n.txt" },
             { "name": "setup.exe", "size": 2, "browser_download_url": "https://x/setup.exe" }
         ]});
         assert_eq!(pick_asset(&r2).unwrap()["name"], "setup.exe");
     }
-
     #[test]
     fn proxy_candidates_modes() {
         let direct = proxy_candidates("direct");
@@ -1001,13 +925,11 @@ mod tests {
         assert!(auto.len() >= 2);
         assert!(auto.iter().any(|x| x.is_none()), "auto 应包含直连候选");
         assert!(auto.iter().any(|x| x.as_deref() == Some("socks5h://127.0.0.1:10808")));
-        // 去重：同一代理只出现一次
         let mut seen = std::collections::HashSet::new();
         for c in &auto {
             assert!(seen.insert(route_key(c)), "duplicate proxy candidate");
         }
     }
-
     #[test]
     fn safe_filename_strips_paths() {
         assert_eq!(safe_filename("..\\..\\evil.exe"), "evil.exe");

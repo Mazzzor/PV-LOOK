@@ -1,8 +1,5 @@
-//! 文件/文件夹选择：使用系统自带 PowerShell + WinForms（零第三方依赖，避免额外 crate 体积）
-
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 #[cfg(windows)]
 fn powershell(script: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
@@ -21,11 +18,9 @@ fn powershell(script: &str) -> Option<String> {
         Some(s)
     }
 }
-
 fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
-
 pub fn pick_folder(default_path: Option<&str>) -> Option<String> {
     /* 自动化/测试模式：不弹 PowerShell WinForms 对话框 */
     if crate::automation_mode() {
@@ -50,7 +45,6 @@ pub fn pick_folder(default_path: Option<&str>) -> Option<String> {
         None
     }
 }
-
 pub fn pick_file(default_path: Option<&str>) -> Option<String> {
     /* 自动化/测试模式：不弹 PowerShell WinForms 对话框 */
     if crate::automation_mode() {

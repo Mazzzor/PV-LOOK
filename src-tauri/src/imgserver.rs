@@ -1,34 +1,25 @@
-//! 本地图片/视频 HTTP 服务（仅监听 127.0.0.1，随机端口 + 128bit+ 会话 token）
-//! 加固：请求头/行上限、严格 percent 校验、重复参数取首、并发上限 32 + 写超时、/img 64KB 流式写出、
-//! 路径白名单（仅服务本会话登记过的媒体路径，LRU 50000）、绑定失败重试 5 次。
-
 use crate::fs_ops::{long_path, mime_of};
 use crate::natural::{is_audio_file, is_image_file, is_video_file};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-
 pub const MAX_REQUEST_LINE: usize = 8192;
 pub const MAX_HEADER_LINE: usize = 8192;
 pub const MAX_HEADER_TOTAL: usize = 32768;
 pub const MAX_CONNECTIONS: usize = 32;
 const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const ALLOWLIST_MAX: usize = 50_000;
-
 pub struct ImageServer {
     pub base: String,
     pub token: String,
     stop: Arc<AtomicBool>,
 }
-
 impl ImageServer {
     pub fn shutdown(&self) {
         self.stop.store(true, Ordering::SeqCst);
     }
 }
-
-/// 启动本地服务：绑定失败重试 5 次（间隔 30ms）；仍失败返回明确 Err（不 panic）
 pub fn start() -> std::io::Result<ImageServer> {
     let mut listener: Option<TcpListener> = None;
     let mut last_err: Option<std::io::Error> = None;
@@ -61,7 +52,6 @@ pub fn start() -> std::io::Result<ImageServer> {
     std::thread::Builder::new()
         .name("pot-img-server".into())
         .spawn(move || {
-            // 阻塞 accept：请求到达立即处理，避免轮询延迟（进程退出时由系统回收该线程）
             while !stop2.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -97,8 +87,6 @@ pub fn start() -> std::io::Result<ImageServer> {
         stop,
     })
 }
-
-/// 生成 ≥128bit 十六进制 token：多源熵混合（高精度时间、进程/线程、栈地址、RandomState 哈希）
 pub fn random_token() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
@@ -131,7 +119,6 @@ pub fn random_token() -> String {
     }
     out
 }
-
 struct InstantSeed;
 impl InstantSeed {
     fn next() -> u64 {
@@ -145,7 +132,6 @@ impl InstantSeed {
         x ^ (x >> 31)
     }
 }
-
 /* ===== 路径白名单：仅服务本会话登记过的媒体/缓存路径（LRU 上限 50000，O(log n) 淘汰） ===== */
 pub struct PathAllowlist {
     map: std::collections::HashMap<String, u64>,
@@ -154,7 +140,6 @@ pub struct PathAllowlist {
     max: usize,
     evictions: usize,
 }
-
 impl PathAllowlist {
     pub fn new(max: usize) -> Self {
         PathAllowlist {
@@ -190,7 +175,6 @@ impl PathAllowlist {
             }
         }
     }
-    /// 批量登记（单次持锁由 allow_paths 保证；等价逐条 allow）
     pub fn allow_batch<'a, I: IntoIterator<Item = &'a str>>(&mut self, it: I) {
         for p in it {
             self.allow(p);
@@ -216,34 +200,26 @@ impl PathAllowlist {
         self.evictions
     }
 }
-
 static ALLOWED: std::sync::OnceLock<std::sync::Mutex<PathAllowlist>> = std::sync::OnceLock::new();
-
 fn allowed() -> &'static std::sync::Mutex<PathAllowlist> {
     ALLOWED.get_or_init(|| std::sync::Mutex::new(PathAllowlist::new(ALLOWLIST_MAX)))
 }
-
-/// 登记可由本地服务访问的路径（list_folder/list_children/resolve_path/rename_image/prepare/initialPaths）
 pub fn allow_path(p: &str) {
     if let Ok(mut g) = allowed().lock() {
         g.allow(p);
     }
 }
-
 pub fn allow_paths<'a, I: IntoIterator<Item = &'a str>>(it: I) {
     if let Ok(mut g) = allowed().lock() {
         g.allow_batch(it);
     }
 }
-
 pub fn is_path_allowed(p: &str) -> bool {
     match allowed().lock() {
         Ok(mut g) => g.is_allowed(p),
         Err(_) => false,
     }
 }
-
-/// 按字节读取一行（最多 max 字节，含换行）；超过 max 返回 InvalidData；EOF 且无数据返回 None
 fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> std::io::Result<Option<Vec<u8>>> {
     let mut out: Vec<u8> = Vec::new();
     loop {
@@ -268,7 +244,6 @@ fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> std::io::Result<
         reader.consume(n);
     }
 }
-
 fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let req_line_bytes = match read_line_limited(&mut reader, MAX_REQUEST_LINE) {
@@ -298,7 +273,6 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
         respond(&mut stream, 400, "text/plain", b"bad target")?;
         return Ok(());
     }
-    // 读取请求头（限制单行与累计大小）
     let mut range_header: Option<String> = None;
     let mut total_hdr = 0usize;
     loop {
@@ -403,8 +377,6 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
     let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
-
-/// 解析 `Range: bytes=start-end` / `bytes=start-`（不支持的写法返回 None → 按整文件 200 返回）
 pub fn parse_range(h: &str) -> Option<(u64, Option<u64>)> {
     let r = h.trim().strip_prefix("bytes=")?;
     let first = r.split(',').next()?.trim();
@@ -418,13 +390,11 @@ pub fn parse_range(h: &str) -> Option<(u64, Option<u64>)> {
     let end = if b.is_empty() { None } else { Some(b.parse::<u64>().ok()?) };
     Some((start, end))
 }
-
 enum RangeSpec {
     FromTo(u64, u64),
     From(u64),
     Suffix(u64),
 }
-
 fn parse_range_spec(h: &str) -> Option<RangeSpec> {
     let t = h.trim();
     if t.len() < 6 || !t[..6].eq_ignore_ascii_case("bytes=") {
@@ -449,9 +419,6 @@ fn parse_range_spec(h: &str) -> Option<RangeSpec> {
         Some(RangeSpec::FromTo(start, end))
     }
 }
-
-/// 边转边播：对仍在写入的分片 MP4（fragmented MP4）做 chunked 动态流式响应。
-/// 写失败立即中止（返回 Err，由连接线程回收），不 panic。
 fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str) -> std::io::Result<()> {
     use std::io::{Seek, SeekFrom};
     crate::video::mark_cache_access(path);
@@ -518,8 +485,6 @@ fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str
     let _ = stream.flush();
     Ok(())
 }
-
-/// 视频响应：支持 Range（206 Partial Content，含 suffix/越界 416）+ Accept-Ranges
 fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range: Option<&str>, head_only: bool) -> std::io::Result<()> {
     use std::io::{Seek, SeekFrom};
     crate::video::mark_cache_access(path);
@@ -584,7 +549,6 @@ fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range
     let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
-
 fn respond(stream: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::io::Result<()> {
     let reason = match code {
         200 => "OK",
@@ -611,7 +575,6 @@ fn respond(stream: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::
     let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
-
 fn percent_valid(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i = 0;
@@ -627,8 +590,6 @@ fn percent_valid(s: &str) -> bool {
     }
     true
 }
-
-/// 重复参数取首个；百分号解码安全（非法序列已在上游拒绝，这里仍容错）
 fn parse_query(q: &str) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     for pair in q.split('&') {
@@ -644,7 +605,6 @@ fn parse_query(q: &str) -> std::collections::HashMap<String, String> {
     }
     out
 }
-
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(b.len());
@@ -674,11 +634,9 @@ fn percent_decode(s: &str) -> String {
     }
     String::from_utf8_lossy(&out).to_string()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn range_parse_and_video_serve() {
         assert_eq!(parse_range("bytes=0-99"), Some((0, Some(99))));
@@ -703,7 +661,6 @@ mod tests {
         let (head2, body2) = http_get_raw(&url, None);
         assert!(head2.contains("200 OK"), "{}", head2);
         assert_eq!(body2.len(), 1000);
-        // 非视频扩展在 /video 被拒绝
         let png = dir.join("x.png");
         std::fs::write(&png, b"x").unwrap();
         allow_path(&png.to_string_lossy());
@@ -712,7 +669,6 @@ mod tests {
         srv.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
-
     fn http_get_raw(url: &str, range: Option<&str>) -> (String, Vec<u8>) {
         let rest = url.strip_prefix("http://").unwrap_or(url);
         let (host_port, path) = rest.split_once('/').unwrap();
@@ -731,7 +687,6 @@ mod tests {
         let body = all[(pos + 4).min(all.len())..].to_vec();
         (head, body)
     }
-
     #[test]
     fn query_and_decode() {
         let q = parse_query("p=C%3A%5Cpics%5Ca%20b.png&v=123&token=xyz");
@@ -739,17 +694,14 @@ mod tests {
         assert_eq!(q.get("token").unwrap(), "xyz");
         assert_eq!(percent_decode("a%2Bb+c"), "a+b c");
         assert_eq!(percent_decode("%E4%B8%AD.png"), "中.png");
-        // 重复参数取首个
         let dup = parse_query("a=1&a=2&b=x");
         assert_eq!(dup.get("a").map(|s| s.as_str()), Some("1"));
         assert_eq!(dup.get("b").map(|s| s.as_str()), Some("x"));
-        // percent 校验
         assert!(percent_valid("p=C%3A%5Ca.png&token=ok"));
         assert!(!percent_valid("p=C%3A%ZZ"));
         assert!(!percent_valid("p=%2"));
         assert!(!percent_valid("p=%"));
     }
-
     #[test]
     fn serves_local_file_with_cors() {
         let dir = std::env::temp_dir().join(format!("pot-srv-{}", std::process::id()));
@@ -764,13 +716,11 @@ mod tests {
         let text = http_get(&url);
         assert!(text.contains("200 OK"), "{}", text);
         assert!(text.contains("Access-Control-Allow-Origin: *"));
-        // 完整内容正确（64KB 流式写出）
         let (head, body) = http_get_raw(&url, None);
         assert!(head.contains("Content-Length: 200000"), "{}", head);
         assert_eq!(body.len(), 200000);
         assert_eq!(body[0], 0u8);
         assert_eq!(body[123456], (123456u32 % 251) as u8);
-        // HEAD /img 不返回 body
         let rest = url.strip_prefix("http://").unwrap();
         let (hp, path) = rest.split_once('/').unwrap();
         let mut st = std::net::TcpStream::connect(hp).unwrap();
@@ -781,15 +731,12 @@ mod tests {
         let txt = String::from_utf8_lossy(&all);
         assert!(txt.contains("200 OK") && txt.contains("Content-Length: 200000"), "{}", txt);
         assert!(txt.ends_with("\r\n\r\n"), "HEAD should have no body: {:?}", &txt[txt.len().saturating_sub(20)..]);
-        // 错误 token 被拒绝
         let bad = http_get(&format!("{}/img?token=wrong&p={}", srv.base, percent_encode(&f.to_string_lossy())));
         assert!(bad.contains("403"), "{}", bad);
-        // 非图片扩展被拒绝
         let txt = dir.join("a.txt");
         std::fs::write(&txt, b"x").unwrap();
         let r = http_get(&format!("{}/img?token={}&p={}", srv.base, srv.token, percent_encode(&txt.to_string_lossy())));
         assert!(r.contains("403"));
-        // 未登记路径 403（已登记类型）
         let unreg = dir.join("unregistered.png");
         std::fs::write(&unreg, b"x").unwrap();
         let r2 = http_get(&format!("{}/img?token={}&p={}", srv.base, srv.token, percent_encode(&unreg.to_string_lossy())));
@@ -797,7 +744,6 @@ mod tests {
         srv.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
-
     fn percent_encode(s: &str) -> String {
         let mut out = String::new();
         for b in s.as_bytes() {
@@ -808,7 +754,6 @@ mod tests {
         }
         out
     }
-
     fn http_get(url: &str) -> String {
         let rest = url.strip_prefix("http://").unwrap_or(url);
         let (host_port, path) = rest.split_once('/').unwrap();
@@ -830,7 +775,6 @@ mod tests {
         }
         buf
     }
-
     fn raw_send(host_port: &str, req: &[u8]) -> String {
         use std::io::Write as W;
         let mut st = std::net::TcpStream::connect(host_port).unwrap();
@@ -841,7 +785,6 @@ mod tests {
         let _ = st.read_to_end(&mut all);
         String::from_utf8_lossy(&all).to_string()
     }
-
     #[test]
     fn random_token_is_long_hex_and_unique() {
         let a = random_token();
@@ -850,7 +793,6 @@ mod tests {
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()), "hex only: {}", a);
         assert_ne!(a, b, "tokens must differ");
     }
-
     #[test]
     fn request_limits_and_bad_requests() {
         let srv = start().unwrap();
@@ -886,7 +828,6 @@ mod tests {
         assert!(r.contains("404"), "unknown endpoint: {}", &r[..r.len().min(100)]);
         srv.shutdown();
     }
-
     #[test]
     fn range_boundaries_and_suffix() {
         let dir = std::env::temp_dir().join(format!("pot-srv-range-{}", std::process::id()));
@@ -927,7 +868,6 @@ mod tests {
         srv.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
-
     #[test]
     fn concurrent_connection_limit_returns_503() {
         use std::io::Write as W;
@@ -956,7 +896,6 @@ mod tests {
         assert!(!r2.contains("503"), "limit released after connections closed: {}", &r2[..r2.len().min(100)]);
         srv.shutdown();
     }
-
     #[test]
     fn path_allowlist_lru_eviction() {
         let mut al = PathAllowlist::new(2);
@@ -971,7 +910,6 @@ mod tests {
         al.allow("");
         assert_eq!(al.len(), 2);
     }
-
     #[test]
     fn allowlist_lru_scale_and_batch() {
         let mut al = PathAllowlist::new(100);
@@ -1007,5 +945,4 @@ mod tests {
             assert_eq!(b1.is_allowed(&k), b2.is_allowed(&k), "{}", k);
         }
     }
-
 }

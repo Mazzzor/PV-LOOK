@@ -1,4 +1,3 @@
-//! 原生 mpv 播放内核：内嵌 mpv 资源、Win32 子窗口嵌入、named-pipe JSON IPC、状态缓存。
 use serde_json::{json, Value};
 use std::ffi::c_void;
 use tauri::Manager;
@@ -10,18 +9,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-
 const MPV_VER: &str = "v0.42.0-269-gafd386480";
 static MPV_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mpv.zst"));
 static MPV_DLL_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mpv_dll.zst"));
 static MPV_FONTS_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mpv_fonts.zst"));
-
 fn embedded_ok() -> bool {
     option_env!("POT_MPV_EMBEDDED").unwrap_or("0") == "1" && !MPV_ZST.is_empty()
 }
 fn mpv_hash() -> &'static str { option_env!("POT_MPV_HASH").unwrap_or("00000000") }
 fn expected_size() -> u64 { option_env!("POT_MPV_SIZE").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) }
-
 fn no_window(cmd: &mut Command) {
     #[cfg(windows)]
     {
@@ -29,7 +25,6 @@ fn no_window(cmd: &mut Command) {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 }
-
 fn decompress_to(zst: &[u8], dest: &Path) -> Result<(), String> {
     if let Some(dir) = dest.parent() { std::fs::create_dir_all(dir).map_err(|e| format!("创建 mpv 目录失败：{}", e))?; }
     let tmp = dest.with_extension(format!("{}.tmp", std::process::id()));
@@ -44,8 +39,6 @@ fn decompress_to(zst: &[u8], dest: &Path) -> Result<(), String> {
     std::fs::rename(&tmp, dest).map_err(|e| format!("安装 mpv 失败：{}", e))?;
     Ok(())
 }
-
-/// 解析 mpv.exe 路径：POT_MPV_PATH 外置优先；否则懒解压内嵌资源到 LOCALAPPDATA\PVLOOK\bin\mpv-<ver>-<hash>
 pub fn mpv_path() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("POT_MPV_PATH") {
         if !p.trim().is_empty() {
@@ -71,8 +64,6 @@ pub fn mpv_path() -> Result<PathBuf, String> {
     if !fonts.exists() || std::fs::metadata(&fonts).map(|m| m.len() < 50).unwrap_or(true) { decompress_to(MPV_FONTS_ZST, &fonts)?; }
     Ok(exe)
 }
-
-// ---------------------------------------------------------------- Win32 子窗口
 #[cfg(windows)]
 #[cfg(windows)]
 mod win_ps {
@@ -94,7 +85,6 @@ mod win_ps {
         pub fn K32GetProcessMemoryInfo(h: *mut c_void, pmc: *mut PMC, cb: u32) -> i32;
     }
 }
-
 fn child_stats(ctx: &Ctx) -> (Option<f64>, Option<f64>) {
     let pid = ctx.child.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.id()).unwrap_or(0);
     if pid == 0 { return (None, None); }
@@ -123,7 +113,6 @@ fn child_stats(ctx: &Ctx) -> (Option<f64>, Option<f64>) {
     #[cfg(not(windows))]
     { let _ = ctx; (None, None) }
 }
-
 #[cfg(windows)]
 mod win_kernel {
     use std::ffi::c_void;
@@ -147,8 +136,6 @@ mod win {
         pub fn IsWindow(hwnd: HWND) -> i32;
     }
 }
-
-
 fn create_child_window(parent: isize) -> Result<isize, String> {
     #[cfg(windows)]
     {
@@ -166,7 +153,6 @@ fn create_child_window(parent: isize) -> Result<isize, String> {
         Err("mpv 子窗口仅支持 Windows".into())
     }
 }
-
 fn show_child(hwnd: isize, visible: bool) {
     #[cfg(windows)]
     unsafe {
@@ -192,8 +178,6 @@ fn destroy_child(hwnd: isize) {
     if hwnd != 0 { unsafe { win::DestroyWindow(hwnd as win::HWND); } }
     #[cfg(not(windows))] { let _ = hwnd; }
 }
-
-// ---------------------------------------------------------------- 共享状态 / IPC
 #[derive(Default, Clone)]
 struct MState {
     loaded_path: String,
@@ -217,7 +201,6 @@ struct MState {
     error: String,
     tracks: Vec<Value>,
 }
-
 struct Ctx {
     state: Mutex<MState>,
     pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
@@ -230,7 +213,6 @@ struct Ctx {
     prop_names: Mutex<HashMap<u64, String>>,
     pipe_seq: AtomicU64,
 }
-
 static CTX: OnceLock<Arc<Ctx>> = OnceLock::new();
 fn ctx() -> &'static Arc<Ctx> {
     CTX.get_or_init(|| Arc::new(Ctx {
@@ -246,9 +228,7 @@ fn ctx() -> &'static Arc<Ctx> {
         pipe_seq: AtomicU64::new(1),
     }))
 }
-
 fn parse_num(v: &Value) -> Option<f64> { v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())) }
-
 fn apply_prop(ctx: &Ctx, name: &str, data: &Value) {
     let mut st = ctx.state.lock().unwrap_or_else(|e| e.into_inner());
     match name {
@@ -291,7 +271,6 @@ fn apply_prop(ctx: &Ctx, name: &str, data: &Value) {
         _ => {}
     }
 }
-
 fn spawn_reader(ctx: Arc<Ctx>, pipe: Arc<File>) {
     std::thread::spawn(move || {
         #[cfg(windows)]
@@ -352,7 +331,6 @@ fn spawn_reader(ctx: Arc<Ctx>, pipe: Arc<File>) {
         ctx.ipc_alive.store(false, Ordering::SeqCst);
     });
 }
-
 fn ipc_write(ctx: &Ctx, cmd: Value, wait: bool) -> Result<Option<Value>, String> {
     let mut obj = json!({ "command": cmd });
     let rx = if wait {
@@ -382,9 +360,7 @@ fn ipc_write(ctx: &Ctx, cmd: Value, wait: bool) -> Result<Option<Value>, String>
     }
     Ok(None)
 }
-
 fn cmd(ctx: &Ctx, c: Value) -> Result<(), String> { ipc_write(ctx, c, false).map(|_| ()) }
-
 fn setup_observers(ctx: &Ctx) -> Result<(), String> {
     let props = ["path", "pause", "time-pos", "duration", "width", "height", "video-codec", "audio-codec", "file-format", "hwdec-current", "volume", "mute", "speed", "eof-reached", "sub-text", "sub-visibility", "track-list"];
     for p in props {
@@ -394,7 +370,6 @@ fn setup_observers(ctx: &Ctx) -> Result<(), String> {
     }
     Ok(())
 }
-
 fn child_alive(ctx: &Ctx) -> bool {
     let mut g = ctx.child.lock().unwrap_or_else(|e| e.into_inner());
     match g.as_mut() {
@@ -402,7 +377,6 @@ fn child_alive(ctx: &Ctx) -> bool {
         None => false,
     }
 }
-
 fn ensure_mpv(ctx: &Arc<Ctx>, hwnd: isize) -> Result<(), String> {
     if child_alive(ctx) && ctx.ipc_alive.load(Ordering::SeqCst) && ctx.writer.lock().unwrap_or_else(|e| e.into_inner()).is_some() { return Ok(()); }
     /* 清理残留 */
@@ -453,7 +427,6 @@ fn ensure_mpv(ctx: &Arc<Ctx>, hwnd: isize) -> Result<(), String> {
     setup_observers(ctx)?;
     Ok(())
 }
-
 fn stop_process(ctx: &Ctx) {
     { *ctx.writer.lock().unwrap_or_else(|e| e.into_inner()) = None; }
     ctx.ipc_alive.store(false, Ordering::SeqCst);
@@ -464,8 +437,6 @@ fn stop_process(ctx: &Ctx) {
     }
     ctx.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
-
-// ---------------------------------------------------------------- 公开命令实现
 pub fn init(app: &tauri::AppHandle) -> Value {
     if std::env::var("POT_USE_MPV").map(|v| v == "0").unwrap_or(false) {
         return json!({ "ok": false, "error": "POT_USE_MPV=0", "disabled": true });
@@ -494,7 +465,6 @@ pub fn init(app: &tauri::AppHandle) -> Value {
         Err(e) => json!({ "ok": false, "error": e }),
     }
 }
-
 pub fn set_rect(scale: f64, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Value {
     let ctx = ctx();
     let hwnd = *ctx.hwnd.lock().unwrap_or_else(|e| e.into_inner());
@@ -512,7 +482,6 @@ pub fn set_rect(scale: f64, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Va
     }
     json!({ "ok": true, "x": px, "y": py, "w": pw, "h": ph, "visible": visible })
 }
-
 pub fn load(path: &str, start: f64, paused: bool, volume: f64, muted: bool, speed: f64) -> Value {
     let ctx = ctx();
     let hwnd = *ctx.hwnd.lock().unwrap_or_else(|e| e.into_inner());
@@ -542,7 +511,6 @@ pub fn load(path: &str, start: f64, paused: bool, volume: f64, muted: bool, spee
     let _ = cmd(ctx, json!(["set_property", "sub-visibility", true]));
     json!({ "ok": true })
 }
-
 pub fn play_pause() -> Value {
     let ctx = ctx();
     let paused = ctx.state.lock().unwrap_or_else(|e| e.into_inner()).paused;
@@ -595,7 +563,6 @@ pub fn set_speed(x: f64) -> Value {
     let x = x.max(0.1);
     match cmd(ctx, json!(["set_property", "speed", x])) { Ok(()) => { ctx.state.lock().unwrap_or_else(|e| e.into_inner()).speed = x; json!({"ok": true}) }, Err(e) => json!({"ok": false, "error": e}) }
 }
-
 pub fn set_subtitle(mode: &str, path: &str, sid: i64, delay_ms: i64, fontsize: f64, visible: bool) -> Value {
     let ctx = ctx();
     let res: Result<(), String> = (|| {
@@ -617,7 +584,6 @@ pub fn set_subtitle(mode: &str, path: &str, sid: i64, delay_ms: i64, fontsize: f
     })();
     match res { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
 }
-
 pub fn get_state() -> Value {
     let ctx = ctx();
     let alive = child_alive(ctx);
@@ -699,7 +665,6 @@ pub fn get_state() -> Value {
         "workingSetMB": ws_mb,
     })
 }
-
 pub fn stop() -> Value {
     let ctx = ctx();
     if ctx.ipc_alive.load(Ordering::SeqCst) { let _ = cmd(ctx, json!(["stop"])); }
@@ -711,7 +676,6 @@ pub fn stop() -> Value {
     }
     json!({ "ok": true })
 }
-
 pub fn screenshot(path: &str) -> Value {
     let ctx = ctx();
     let mut last_err = String::from("截图失败");
@@ -737,7 +701,6 @@ pub fn screenshot(path: &str) -> Value {
     }
     json!({ "ok": false, "error": last_err, "path": path })
 }
-
 pub fn shutdown() {
     let ctx = ctx();
     if ctx.ipc_alive.load(Ordering::SeqCst) { let _ = cmd(ctx, json!(["quit"])); std::thread::sleep(Duration::from_millis(60)); }
@@ -745,11 +708,9 @@ pub fn shutdown() {
     let mut hw = ctx.hwnd.lock().unwrap_or_else(|e| e.into_inner());
     if *hw != 0 { destroy_child(*hw); *hw = 0; }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn state_defaults_and_track_parse() {
         let st = MState { volume: 100.0, speed: 1.0, sub_visible: true, ..Default::default() };
@@ -759,12 +720,10 @@ mod tests {
         assert_eq!(s["ok"], true);
         assert!(s["tracks"].is_array());
     }
-
     #[test]
     fn mpv_embedded_meta() {
         assert!(option_env!("POT_MPV_HASH").is_some());
     }
-
     #[test]
     fn mpv_native_smoke() {
         let media = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("test").join(".data").join("media").join("02-clip.mp4");

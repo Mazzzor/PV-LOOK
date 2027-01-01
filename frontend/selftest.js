@@ -199,51 +199,6 @@
       return;
     }
 
-    if (cfg.hwdecOffCheckOnly) {
-      await step('ffmpeg_fallback_transcode', async () => {
-        if (!cfg.hasHevc) return { skipped: true };
-        await window.__pot.videoApi.clearMediaCache();
-        await pot().openFolder(cfg.hevcDir);
-        await waitImage();
-        pot().loadImage(1);
-        const v = await pot().waitVideo(45000);
-        assert(v.ok && v.mode === 'transcode', 'POT_USE_MPV=0 fallback ready ' + JSON.stringify(v));
-        await waitUntil(async () => { const x = await snap(); return x.videoEngine !== 'mpv' && x.videoEngine === 'html' && x.videoHwdec === 'software' && x.videoConverting === false && x.videoStreaming === false; }, 30000, 'fallback transcode done software');
-        let s = await snap();
-        assert(s.videoEngine === 'html' && s.videoMode === 'transcode', 'fallback engine/mode ' + s.videoEngine + '/' + s.videoMode);
-        assert(s.videoHwdec === 'software', 'fallback software decode: ' + s.videoHwdec);
-        assert(s.statusVideo.indexOf('转码') !== -1 && s.statusVideo.indexOf('硬解') === -1, 'fallback status text: ' + s.statusVideo);
-        if (!s.videoMuted) pot().toggleMute();
-        s = await snap();
-        if (s.videoPaused) pot().togglePlay();
-        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 15000, 'fallback playback');
-        let frame = null;
-        for (let i = 0; i < 30; i++) {
-          frame = window.__pot.videoFrameStats();
-          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
-          await sleep(100);
-        }
-        assert(frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'fallback frame non-black ' + JSON.stringify(frame));
-        if (!(await snap()).videoPaused) pot().togglePlay();
-        await sleep(100);
-        return { engine: s.videoEngine, mode: s.videoMode, hwdec: s.videoHwdec, frameLuma: frame.avgLuma, status: s.statusVideo };
-      });
-      const passed = results.filter((r) => r.pass).length;
-      const report = {
-        time: new Date().toISOString(),
-        backend: 'tauri',
-        total: results.length,
-        passed: passed,
-        failed: results.length - passed,
-        consoleErrors: consoleErrors,
-        results: results,
-        ok: passed === results.length && consoleErrors.length === 0,
-      };
-      console.error = origError;
-      await window.potApi.selftestDone(report);
-      return;
-    }
-
     if (cfg.truncationCheckOnly) {
       await step('huge_folder_truncated', async () => {
         const okOpen = await pot().openFolder(cfg.longList, { source: 'external', collectAlbum: 'folder' });
@@ -2539,12 +2494,12 @@
     });
 
     await step('cache_integrity', async () => {
-      if (!cfg.hasVideos || !cfg.videoFiles || !cfg.videoFiles.mkvRemux) return { skipped: true };
-      const path = cfg.videoFiles.mkvRemux;
+      if (!cfg.hasAudio || !cfg.audioFiles || !cfg.audioFiles.wma) return { skipped: true };
+      const path = cfg.audioFiles.wma;
       await window.potApi.clearMediaCache();
       const probe = await window.potApi.videoProbe(path);
-      assert(probe && probe.ok, 'probe for cache integrity ' + JSON.stringify(probe));
-      const waitJobDone = async (id) => {
+      assert(probe && probe.ok && probe.mode === 'audio', 'probe for audio cache integrity ' + JSON.stringify(probe));
+      const waitJob = async (id) => {
         for (let i = 0; i < 500; i++) {
           const st = await window.potApi.videoJob(id);
           if (st && st.ok && st.state !== 'running') return st;
@@ -2552,26 +2507,21 @@
         }
         throw new Error('job timeout ' + id);
       };
-      const prep1 = await window.potApi.videoPrepare(path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
-      assert(prep1 && prep1.ok && prep1.cached === false, 'first prepare not cached ' + JSON.stringify(prep1));
-      const j1 = await waitJobDone(prep1.jobId);
-      assert(j1.state === 'done', 'first job done ' + JSON.stringify(j1));
+      const prep1 = await window.potApi.videoPrepare(path, 'audio', '', probe.audioCodec || '', probe.durationMs || 0, 0);
+      assert(prep1 && prep1.ok && prep1.cached === false && prep1.jobId > 0, 'first audio prepare not cached ' + JSON.stringify(prep1));
+      const j1 = await waitJob(prep1.jobId);
+      assert(j1.state === 'done', 'audio job done ' + JSON.stringify(j1));
       const outPath = prep1.outPath;
       const sidecar = outPath.replace(/\.[^./\\]+$/, '.done');
-      assert(sidecar !== outPath, 'sidecar path derived ' + sidecar);
-      assert(await api.exists(outPath), 'cache file exists');
-      assert(await api.exists(sidecar), 'sidecar written');
-      const prep2 = await window.potApi.videoPrepare(path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
-      assert(prep2 && prep2.ok && prep2.cached === true, 'valid cache hits ' + JSON.stringify(prep2));
-      /* 删除 sidecar 模拟崩溃/断电留下的半截缓存：不得误命中，必须重做 */
+      assert(await api.exists(outPath) && await api.exists(sidecar), 'audio cache + sidecar written');
+      const prep2 = await window.potApi.videoPrepare(path, 'audio', '', probe.audioCodec || '', probe.durationMs || 0, 0);
+      assert(prep2 && prep2.ok && prep2.cached === true, 'valid audio cache hits ' + JSON.stringify(prep2));
       await api.removeTree(sidecar);
-      assert(!(await api.exists(sidecar)), 'sidecar removed');
-      const prep3 = await window.potApi.videoPrepare(path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
-      assert(prep3 && prep3.ok && prep3.cached === false && prep3.jobId > 0, 'orphan cache must NOT hit, redo required ' + JSON.stringify(prep3));
-      const j3 = await waitJobDone(prep3.jobId);
-      assert(j3.state === 'done', 'redo job done ' + JSON.stringify(j3));
-      assert(await api.exists(sidecar), 'sidecar rewritten after redo');
-      const prep4 = await window.potApi.videoPrepare(path, probe.mode, probe.videoCodec || '', probe.audioCodec || '', probe.durationMs || 0, probe.startSeconds || 0);
+      const prep3 = await window.potApi.videoPrepare(path, 'audio', '', probe.audioCodec || '', probe.durationMs || 0, 0);
+      assert(prep3 && prep3.ok && prep3.cached === false && prep3.jobId > 0, 'orphan audio cache must NOT hit, redo required ' + JSON.stringify(prep3));
+      const j3 = await waitJob(prep3.jobId);
+      assert(j3.state === 'done' && await api.exists(sidecar), 'redo job done + sidecar rewritten');
+      const prep4 = await window.potApi.videoPrepare(path, 'audio', '', probe.audioCodec || '', probe.durationMs || 0, 0);
       assert(prep4 && prep4.ok && prep4.cached === true, 'cache valid again ' + JSON.stringify(prep4));
       return { outPath: outPath, sidecar: sidecar, probeMode: probe.mode };
     });

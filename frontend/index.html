@@ -29,7 +29,6 @@
       <button class="tb-btn tb-close" id="btn-win-close" type="button" title="关闭">✕</button>
     </div>
   </header>
-
   <!-- 中间：主画面区 + 播放列表侧栏 -->
   <div id="main">
     <section id="stage-wrap">
@@ -37,7 +36,6 @@
         <!-- 渐进预览层：大图先显示低清预览，原图解码完成后无缝替换 -->
         <img id="preview" alt="" draggable="false">
         <img id="image" alt="" draggable="false">
-
         <!-- 视频播放层：只在当前项为视频时显示（懒加载，图片模式完全隐藏） -->
         <div id="video-layer" hidden>
           <video id="video" playsinline preload="auto" tabindex="-1" crossorigin="anonymous"></video>
@@ -46,7 +44,6 @@
           <div id="video-msg" class="video-msg" hidden></div>
           <div id="video-bigplay" class="video-bigplay" hidden data-icon="play"></div>
         </div>
-
         <!-- 音频播放层：封面 / 曲目信息（仅当前项为音频时显示） -->
         <div id="audio-layer" hidden>
           <div class="audio-card">
@@ -63,7 +60,6 @@
           </div>
           <div class="audio-bigplay" id="audio-bigplay" hidden data-icon="play"></div>
         </div>
-
         <div id="empty-state">
           <div class="empty-art" data-icon="empty"></div>
           <div class="empty-title" id="empty-title">打开图片或文件夹开始浏览</div>
@@ -73,21 +69,18 @@
             <button class="btn" id="empty-open-folder" data-icon-text="folder-open">打开文件夹</button>
           </div>
         </div>
-
         <div id="error-state" hidden>
           <div class="error-icon">!</div>
           <div class="error-title">无法显示该图片</div>
           <div class="error-sub">文件可能已损坏，或格式不受支持</div>
           <div class="error-name" id="error-name"></div>
         </div>
-
         <div id="drop-overlay" hidden>
           <div class="drop-box">
             <div class="drop-title">松开放下</div>
             <div class="drop-sub">打开图片或文件夹</div>
           </div>
         </div>
-
         <!-- 缩略图网格视图（虚拟滚动：只渲染可视区域内的缩略图） -->
         <div id="grid-view" hidden>
           <div class="grid-head">
@@ -103,7 +96,6 @@
         </div>
       </div>
     </section>
-
     <aside id="sidebar">
       <div class="side-head">
         <div class="side-title">
@@ -142,7 +134,6 @@
       </div>
     </aside>
   </div>
-
   <!-- 底部控制条 -->
   <footer id="controlbar">
     <div class="ctl-group ctl-transport">
@@ -158,7 +149,6 @@
         </select>
       </label>
     </div>
-
     <div class="ctl-progress" id="progress-wrap" title="点击或拖动跳转到对应图片">
       <div class="progress-track" id="progress-track">
         <div class="progress-buffered" id="progress-buffered"></div>
@@ -167,7 +157,6 @@
       </div>
       <span class="progress-text" id="progress-text">0 / 0</span>
     </div>
-
     <div class="ctl-group ctl-video" id="ctl-video">
       <button class="tb" id="btn-v-mute" type="button" data-icon="volume" title="静音 (M)"></button>
       <input type="range" id="video-volume" min="0" max="100" step="1" value="100" aria-label="音量" title="音量">
@@ -181,7 +170,6 @@
       </select>
       <button class="tb tb-text" id="btn-v-sub" type="button" title="字幕（V 开关 / 点击选择）">字幕</button>
     </div>
-
     <div class="ctl-group ctl-zoom">
       <button class="tb" id="btn-zoom-out" data-icon="zoom-out" title="缩小 (-)"></button>
       <button class="zoom-label" id="zoom-label" title="当前缩放比例，点击适应窗口 (0)">—</button>
@@ -192,7 +180,6 @@
       <button class="tb" id="btn-rotate-left" data-icon="rotate-left" title="向左旋转 90° (Shift+R)"></button>
       <button class="tb" id="btn-rotate-right" data-icon="rotate-right" title="向右旋转 90° (R)"></button>
     </div>
-
     <div class="ctl-group ctl-tools">
       <button class="tb" id="btn-grid" data-icon="grid" title="缩略图网格 (G)"></button>
       <button class="tb" id="btn-rename" data-icon="rename" title="重命名 (F2)"></button>
@@ -200,10 +187,8 @@
       <button class="tb" id="btn-fullscreen" data-icon="fullscreen" title="全屏 (F11 / 双击画面)"></button>
     </div>
   </footer>
-
   <div id="modal-root" hidden></div>
   <div id="toast" hidden></div>
-
   <script src="core.js"></script>
   <script src="bridge.js"></script>
   <script src="app.js"></script>

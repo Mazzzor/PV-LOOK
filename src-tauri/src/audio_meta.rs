@@ -1,11 +1,4 @@
-//! 音频元数据与封面解析（纯 Rust、零外部依赖、只读文件头/标签）：
-//! - MP3：ID3v2.2/2.3/2.4 文本帧（标题/歌手/专辑）+ APIC 封面；首帧 MPEG 头解析码率/采样率/声道
-//! - FLAC：STREAMINFO（采样率/声道/时长）+ VORBIS_COMMENT + PICTURE 封面
-//! - WAV：RIFF fmt/data（采样率/声道/码率/时长）
-//! 其他格式返回基础信息（格式名），标题/歌手为空时由前端回退到文件名。
-
 use serde_json::{json, Value};
-
 fn b64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
@@ -34,7 +27,6 @@ fn b64(data: &[u8]) -> String {
     }
     out
 }
-
 pub fn mime_from_cover(head: &[u8], declared: &str) -> String {
     if head.len() >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF {
         return "image/jpeg".into();
@@ -61,21 +53,18 @@ pub fn mime_from_cover(head: &[u8], declared: &str) -> String {
         "image/jpeg".into()
     }
 }
-
 fn decode_id3_text(enc: u8, body: &[u8]) -> String {
     if body.is_empty() {
         return String::new();
     }
     match enc {
         0 => {
-            // ISO-8859-1 / 常见被误标为 latin1 的 ASCII 或 GBK：先按 latin1，再尝试 UTF-8/GBK 兜底
             if let Ok(s) = std::str::from_utf8(body) {
                 if !s.contains('\u{FFFD}') {
                     return s.trim_end_matches('\0').trim().to_string();
                 }
             }
             let (cow, _, _) = encoding_rs::GB18030.decode(body);
-            // 若 GBK 解码出现大量替换符则回退 latin1
             if cow.contains('\u{FFFD}') {
                 body.iter().map(|&b| b as char).collect::<String>().trim_end_matches('\0').trim().to_string()
             } else {
@@ -83,7 +72,6 @@ fn decode_id3_text(enc: u8, body: &[u8]) -> String {
             }
         }
         1 => {
-            // UTF-16 with BOM
             if body.len() >= 2 {
                 let le = body[0] == 0xFF && body[1] == 0xFE;
                 let be = body[0] == 0xFE && body[1] == 0xFF;
@@ -108,19 +96,15 @@ fn decode_id3_text(enc: u8, body: &[u8]) -> String {
         }
     }
 }
-
 fn syncsafe(b: &[u8]) -> usize {
     ((b[0] as usize & 0x7F) << 21) | ((b[1] as usize & 0x7F) << 14) | ((b[2] as usize & 0x7F) << 7) | (b[3] as usize & 0x7F)
 }
-
 fn be32(b: &[u8]) -> usize {
     ((b[0] as usize) << 24) | ((b[1] as usize) << 16) | ((b[2] as usize) << 8) | (b[3] as usize)
 }
-
 fn le32(b: &[u8]) -> u32 {
     (b[0] as u32) | ((b[1] as u32) << 8) | ((b[2] as u32) << 16) | ((b[3] as u32) << 24)
 }
-
 #[derive(Debug, Clone, Default)]
 pub struct Id3Info {
     pub title: String,
@@ -129,8 +113,6 @@ pub struct Id3Info {
     pub cover: Option<(String, Vec<u8>)>, // (mime, data)
     pub tag_end: usize,
 }
-
-/// 解析 ID3v2 标签（纯函数，输入为文件起始若干字节）
 pub fn parse_id3v2(buf: &[u8]) -> Option<Id3Info> {
     if buf.len() < 10 || &buf[0..3] != b"ID3" {
         return None;
@@ -140,7 +122,6 @@ pub fn parse_id3v2(buf: &[u8]) -> Option<Id3Info> {
     let size = syncsafe(&buf[6..10]);
     let mut pos = 10usize;
     if major >= 3 && (flags & 0x40) != 0 {
-        // 扩展头：v2.3 为 4 字节大小，v2.4 为 synchsafe
         if pos + 4 <= buf.len() {
             let ext = if major == 4 { syncsafe(&buf[pos..pos + 4]) } else { be32(&buf[pos..pos + 4]) };
             pos += if major == 4 { ext } else { ext + 4 };
@@ -187,7 +168,6 @@ pub fn parse_id3v2(buf: &[u8]) -> Option<Id3Info> {
     }
     Some(info)
 }
-
 fn parse_apic(major: u8, body: &[u8]) -> Option<(String, Vec<u8>)> {
     if body.len() < 6 {
         return None;
@@ -196,7 +176,6 @@ fn parse_apic(major: u8, body: &[u8]) -> Option<(String, Vec<u8>)> {
     let mut p = 1usize;
     let declared: String;
     if major == 2 {
-        // PIC: encoding, image format(3 ascii: JPG/PNG), pic type, desc, data
         if p + 3 > body.len() {
             return None;
         }
@@ -204,7 +183,6 @@ fn parse_apic(major: u8, body: &[u8]) -> Option<(String, Vec<u8>)> {
         declared = if fmt.eq_ignore_ascii_case("png") { "image/png".into() } else { "image/jpeg".into() };
         p += 3;
     } else {
-        // mime 以 0 结尾
         let start = p;
         while p < body.len() && body[p] != 0 {
             p += 1;
@@ -218,7 +196,6 @@ fn parse_apic(major: u8, body: &[u8]) -> Option<(String, Vec<u8>)> {
         return None;
     }
     p += 1; // picture type
-    // description（按编码终止）
     if enc == 1 || enc == 2 {
         while p + 1 < body.len() && !(body[p] == 0 && body[p + 1] == 0) {
             p += 1;
@@ -239,8 +216,6 @@ fn parse_apic(major: u8, body: &[u8]) -> Option<(String, Vec<u8>)> {
     }
     Some((mime_from_cover(data, &declared), data.to_vec()))
 }
-
-/// 解析首个 MPEG 音频帧头：返回 (format, bitrate_kbps, sample_rate, channels, layer)
 pub fn parse_mpeg_frame_header(b: &[u8]) -> Option<(u32, u32, u32)> {
     if b.len() < 4 {
         return None;
@@ -282,7 +257,6 @@ pub fn parse_mpeg_frame_header(b: &[u8]) -> Option<(u32, u32, u32)> {
     let channels = if ch_mode == 3 { 1 } else { 2 };
     Some((bitrate, sample_rate, channels))
 }
-
 fn find_mpeg_frame(buf: &[u8], from: usize) -> Option<(u32, u32, u32)> {
     let mut i = from;
     while i + 4 <= buf.len() {
@@ -295,7 +269,6 @@ fn find_mpeg_frame(buf: &[u8], from: usize) -> Option<(u32, u32, u32)> {
     }
     None
 }
-
 fn parse_flac(buf: &[u8]) -> Option<Value> {
     if buf.len() < 8 || &buf[0..4] != b"fLaC" {
         return None;
@@ -319,7 +292,6 @@ fn parse_flac(buf: &[u8]) -> Option<Value> {
         let body = &buf[bs..be];
         match btype {
             0 if body.len() >= 18 => {
-                // STREAMINFO
                 let sr = ((body[10] as u32) << 12) | ((body[11] as u32) << 4) | ((body[12] as u32) >> 4);
                 let ch = ((body[12] >> 1) & 0x07) + 1;
                 let total = (((body[13] as u64 & 0x0F) << 32) | ((body[14] as u64) << 24) | ((body[15] as u64) << 16) | ((body[16] as u64) << 8) | (body[17] as u64)) as f64;
@@ -330,7 +302,6 @@ fn parse_flac(buf: &[u8]) -> Option<Value> {
                 }
             }
             4 => {
-                // VORBIS_COMMENT：小端 vendor_len + vendor + count + [len + "KEY=VAL"]
                 if body.len() >= 8 {
                     let mut p = 0usize;
                     let vlen = le32(&body[p..p + 4]) as usize;
@@ -362,7 +333,6 @@ fn parse_flac(buf: &[u8]) -> Option<Value> {
                 }
             }
             6 if body.len() >= 32 => {
-                // PICTURE: type(4) mimeLen(4) mime descLen(4) desc w h depth colors dataLen(4) data
                 let mut p = 4usize;
                 let mlen = be32(&body[p..p + 4]);
                 p += 4;
@@ -399,7 +369,6 @@ fn parse_flac(buf: &[u8]) -> Option<Value> {
     }
     Some(out)
 }
-
 fn parse_wav(buf: &[u8]) -> Option<Value> {
     if buf.len() < 12 || &buf[0..4] != b"RIFF" || &buf[8..12] != b"WAVE" {
         return None;
@@ -429,8 +398,6 @@ fn parse_wav(buf: &[u8]) -> Option<Value> {
     }
     Some(out)
 }
-
-/// 读取文件起始部分用于解析（最多 8MB，足够覆盖常见内嵌封面）
 fn read_head(path: &str, max: usize) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let lp = crate::fs_ops::long_path(path);
@@ -448,7 +415,6 @@ fn read_head(path: &str, max: usize) -> std::io::Result<Vec<u8>> {
     buf.truncate(n);
     Ok(buf)
 }
-
 pub fn read_meta(path: &str) -> Value {
     let ext = crate::natural::ext_of(path);
     let buf = match read_head(path, 8 * 1024 * 1024) {
@@ -461,7 +427,6 @@ pub fn read_meta(path: &str) -> Value {
     if let Some(v) = parse_wav(&buf) {
         return v;
     }
-    // MP3 / 带 ID3 的文件
     let mut out = json!({ "ok": true, "format": ext.to_uppercase() });
     let mut offset = 0usize;
     if let Some(tag) = parse_id3v2(&buf) {
@@ -481,16 +446,12 @@ pub fn read_meta(path: &str) -> Value {
             out["format"] = json!("MP3");
         }
     }
-    // 时长可由前端 <audio> 元素 duration 提供；此处仅补充粗略估算（CBR）
     out
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn build_id3() -> Vec<u8> {
-        // ID3v2.3: TIT2(UTF-16LE+BOM "测试标题") / TPE1(UTF-8 "歌手A") / APIC(JPEG 假数据)
         let mut frames: Vec<u8> = Vec::new();
         let mut tit: Vec<u8> = vec![1, 0xFF, 0xFE];
         for u in "测试标题".encode_utf16() {
@@ -521,12 +482,10 @@ mod tests {
         tag.extend_from_slice(&frames);
         tag
     }
-
     #[test]
     fn parses_id3v23_text_and_cover() {
         let mut buf = build_id3();
         let tag_len = buf.len();
-        // 追加 MPEG1 Layer3 128kbps 44.1kHz stereo 帧头
         buf.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
         let tag = parse_id3v2(&buf).unwrap();
         assert_eq!(tag.title, "测试标题");
@@ -539,22 +498,17 @@ mod tests {
         let (br, sr, ch) = find_mpeg_frame(&buf, tag.tag_end).unwrap();
         assert_eq!((br, sr, ch), (128, 44100, 2));
     }
-
     #[test]
     fn mpeg_header_variants() {
-        // MPEG2 Layer3 64kbps 24kHz mono：0xFF 0xF3 0x80 0xC0
         let h = parse_mpeg_frame_header(&[0xFF, 0xF3, 0x80, 0xC0]).unwrap();
         assert_eq!(h, (64, 22050, 1)); // MPEG2 Layer3 64kbps 22.05kHz mono
         let h1 = parse_mpeg_frame_header(&[0xFF, 0xFB, 0x90, 0x00]).unwrap();
         assert_eq!(h1, (128, 44100, 2)); // MPEG1 Layer3 128kbps 44.1kHz stereo
     }
-
     #[test]
     fn parses_flac_streaminfo_and_comments() {
         let mut b: Vec<u8> = b"fLaC".to_vec();
-        // STREAMINFO (34 bytes): 采样率 44100(0xAC44), 声道 2, total samples 88200
         let mut si = vec![0u8; 34];
-        // 采样率 20 bits: 44100 = 0x0AC44 → bytes10 high nibble = 0x0A, byte11=0xC4, byte12 high nibble=0x4
         si[10] = 0x0A;
         si[11] = 0xC4;
         si[12] = (0x40 | ((2u8 - 1) << 1)) as u8; // sr low nibble + channels-1
@@ -567,7 +521,6 @@ mod tests {
         b.push(0x00);
         b.extend_from_slice(&[0, 0, 34]);
         b.extend_from_slice(&si);
-        // VORBIS_COMMENT
         let mut vc: Vec<u8> = Vec::new();
         let vendor = b"test";
         vc.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
@@ -581,7 +534,6 @@ mod tests {
         b.push(0x04); // VORBIS_COMMENT (not last; PICTURE follows)
         b.extend_from_slice(&[(vc.len() >> 16) as u8, (vc.len() >> 8) as u8, vc.len() as u8]);
         b.extend_from_slice(&vc);
-        // PICTURE
         let img: Vec<u8> = [&[0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..], &[7u8; 24]].concat();
         let mut pic: Vec<u8> = Vec::new();
         pic.extend_from_slice(&3u32.to_be_bytes());
@@ -602,7 +554,6 @@ mod tests {
         assert_eq!(v["durationMs"], 2000);
         assert!(v["cover"].as_str().unwrap().starts_with("data:image/png;base64,"));
     }
-
     #[test]
     fn parses_wav_header() {
         let mut b: Vec<u8> = b"RIFF".to_vec();
@@ -622,7 +573,6 @@ mod tests {
         assert_eq!(v["bitrateKbps"], 1411);
         assert_eq!(v["durationMs"], 2000);
     }
-
     #[test]
     fn base64_matches_known_values() {
         assert_eq!(b64(b"Man"), "TWFu");

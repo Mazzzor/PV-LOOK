@@ -1,51 +1,35 @@
-//! 自然排序 / 排序模式 / 名称校验（与前端 core.js 保持一致的纯逻辑，可单元测试）
-
 use serde::Serialize;
-
-/// 图片扩展名白名单（Chromium/WebView2 可解码）
 pub const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "webp", "svg", "avif", "ico",
 ];
-
 pub fn ext_of(name: &str) -> String {
     match name.rfind('.') {
         Some(i) if i > 0 && i + 1 < name.len() => name[i + 1..].to_lowercase(),
         _ => String::new(),
     }
 }
-
 pub fn is_image_file(name: &str) -> bool {
     let e = ext_of(name);
     IMAGE_EXTENSIONS.contains(&e.as_str())
 }
-
-/// 视频扩展名白名单（原生可播 + 经内置 ffmpeg 转封装/转码后可播）
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "webm", "mov", "mkv", "avi", "flv", "wmv", "ts", "m2ts", "mts", "mpg", "mpeg", "ogv", "3gp", "3g2",
     "rmvb", "rm", "asf", "vob", "f4v", "divx", "mxf", "m2v",
 ];
-
 pub fn is_video_file(name: &str) -> bool {
     let e = ext_of(name);
     VIDEO_EXTENSIONS.contains(&e.as_str())
 }
-
-/// 音频扩展名白名单（mp3/flac/wav/m4a/aac/ogg/opus 等直连，其余如 wma 走内置 ffmpeg 解码为 mp3）
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "m4a", "m4b", "aac", "ogg", "oga", "opus", "weba", "wma", "ape", "aiff", "aif", "mka", "amr", "ac3", "dts", "mp2", "wv", "tak",
 ];
-
 pub fn is_audio_file(name: &str) -> bool {
     let e = ext_of(name);
     AUDIO_EXTENSIONS.contains(&e.as_str())
 }
-
-/// 图片、视频或音频（播放列表混排的媒体条目）
 pub fn is_media_file(name: &str) -> bool {
     is_image_file(name) || is_video_file(name) || is_audio_file(name)
 }
-
-/// 自然排序比较：数字段按数值比较，大小写不敏感，最后用原始字符串兜底
 pub fn natural_compare(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let al = a.to_lowercase();
@@ -98,7 +82,6 @@ pub fn natural_compare(a: &str, b: &str) -> std::cmp::Ordering {
     }
     a.cmp(b)
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SortMode {
@@ -107,7 +90,6 @@ pub enum SortMode {
     TimeDesc,
     TimeAsc,
 }
-
 impl SortMode {
     pub fn parse(s: &str) -> SortMode {
         match s {
@@ -142,8 +124,6 @@ impl SortMode {
         }
     }
 }
-
-/// 比较两个条目（name + mtimeMs）
 pub fn compare_by_sort_mode(name_a: &str, mtime_a: f64, name_b: &str, mtime_b: f64, mode: SortMode) -> std::cmp::Ordering {
     let name_cmp = natural_compare(name_a, name_b);
     match mode {
@@ -159,15 +139,12 @@ pub fn compare_by_sort_mode(name_a: &str, mtime_a: f64, name_b: &str, mtime_b: f
             .then(name_cmp),
     }
 }
-
 pub fn name_matches(name: &str, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
     name.to_lowercase().contains(&query.to_lowercase())
 }
-
-/// 重命名校验（与 core.js validateRename 对齐）
 pub fn validate_rename(old_name: &str, raw_new: &str) -> Result<String, String> {
     let new_name = raw_new.trim();
     if new_name.is_empty() {
@@ -207,11 +184,9 @@ pub fn validate_rename(old_name: &str, raw_new: &str) -> Result<String, String> 
     }
     Ok(new_name.to_string())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn image_ext_whitelist() {
         assert!(is_image_file("a.PNG"));
@@ -220,7 +195,6 @@ mod tests {
         assert!(!is_image_file(".png"));
         assert_eq!(ext_of("C:\\dir.x\\file.JPEG"), "jpeg");
     }
-
     #[test]
     fn video_and_media_ext_whitelist() {
         assert!(is_video_file("movie.MKV"));
@@ -245,20 +219,17 @@ mod tests {
         assert!(validate_rename("a.mkv", "b.avi").is_ok());
         assert!(validate_rename("a.png", "b.txt").is_err());
     }
-
     #[test]
     fn natural_order_numeric_segments() {
         assert_eq!(natural_compare("img2.png", "img10.png"), std::cmp::Ordering::Less);
         assert_eq!(natural_compare("numbered-10", "numbered-2"), std::cmp::Ordering::Greater);
         assert_eq!(natural_compare("B.png", "a.png"), std::cmp::Ordering::Greater);
         assert_eq!(natural_compare("same.png", "same.png"), std::cmp::Ordering::Equal);
-        // 大数不丢精度
         assert_eq!(
             natural_compare("x9007199254740993", "x9007199254740992"),
             std::cmp::Ordering::Greater
         );
     }
-
     #[test]
     fn sort_modes_cycle_and_compare() {
         assert_eq!(SortMode::parse("bogus"), SortMode::NameAsc);
@@ -281,7 +252,6 @@ mod tests {
             std::cmp::Ordering::Less
         );
     }
-
     #[test]
     fn name_matches_ci() {
         assert!(name_matches("01-日落山景.png", "日落"));
@@ -289,7 +259,6 @@ mod tests {
         assert!(!name_matches("Photo.JPG", "xyz"));
         assert!(name_matches("anything", ""));
     }
-
     #[test]
     fn rename_validation() {
         assert_eq!(validate_rename("a.png", " b.png ").unwrap(), "b.png");
@@ -303,7 +272,6 @@ mod tests {
         assert!(validate_rename("a.png", "dot.").is_err());
         assert!(validate_rename("a.png", &format!("{}|.png", "x".repeat(210))).is_err());
     }
-
     #[test]
     fn rename_validation_reserved_and_edges() {
         for bad in ["NUL.png", "nul.mp4", "AUX.mp3", "PRN.wav", "LPT1.png", "COM9.mkv", "con.JPG", "x.", "a<b.png", "a?b.png", "a|b.png", "a\u{1}b.png", "a\\b.png", "a\"b.png", "a:b.png"] {
@@ -317,5 +285,4 @@ mod tests {
         assert!(validate_rename("old.png", &format!("{}.png", "x".repeat(196))).is_ok(), "200 chars allowed");
         assert!(validate_rename("old.png", &format!("{}.png", "x".repeat(200))).is_err());
     }
-
 }
