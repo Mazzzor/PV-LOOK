@@ -197,30 +197,73 @@ pub fn pick_asset(release: &Value) -> Option<Value> {
         .or_else(|| find(&|low| low.ends_with(".exe")));
     best.cloned()
 }
+/* 0.x 新版本方案：release 对应的应用版本 = 附件 PVLOOK-Portable-<ver>.exe 里的 <ver>（不区分大小写），无匹配回退 tag */
+pub fn release_app_version(r: &Value) -> Option<String> {
+    if let Some(assets) = r.get("assets").and_then(|a| a.as_array()) {
+        for a in assets {
+            let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+            if let Some(ver) = name.strip_prefix("pvlook-portable-").and_then(|s| s.strip_suffix(".exe")) {
+                if ver.as_bytes().first().map(|c| c.is_ascii_digit()).unwrap_or(false) { return Some(ver.to_string()); }
+            }
+        }
+    }
+    let t = r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim().trim_start_matches(['v', 'V']);
+    if t.is_empty() { None } else { Some(t.to_string()) }
+}
+/* 新方案只认候选 major == 0 的正式版（忽略旧 2.x/3.x release），取候选最高者 */
+pub fn pick_v0_release(v: &Value) -> Option<(Value, String)> {
+    let mut best: Option<(Value, String, (u64, u64, u64))> = None;
+    for r in v.as_array()? {
+        let draft = r.get("draft").and_then(|x| x.as_bool()).unwrap_or(false); let pre = r.get("prerelease").and_then(|x| x.as_bool()).unwrap_or(false);
+        if draft || pre { continue; }
+        let Some(ver) = release_app_version(r) else { continue; };
+        let pv = parse_semver(&ver);
+        if pv.0 != 0 { continue; }
+        if best.as_ref().map(|b| pv > b.2).unwrap_or(true) { best = Some((r.clone(), ver, pv)); }
+    }
+    best.map(|(r, ver, _)| (r, ver))
+}
 pub fn check_update(proxy_pref: &str) -> Value {
     let (current, base, cands) = (current_version(), api_base(), proxy_candidates(proxy_pref));
     let mut tried: Vec<String> = Vec::new(); let tmp = tmp_probe_path();
+    let new_scheme = parse_semver(&current).0 == 0;
+    let tag_ver = |r: &Value| r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim_start_matches(['v', 'V']).to_string();
     for cand in &cands {
-        let key = route_key(cand); let latest_url = format!("{}/repos/{}/releases/latest", base, REPO);
-        let mut rel: Option<Value> = None; let mut err: Option<String> = None;
-        match fetch_json(&latest_url, cand, &tmp) {
-            Ok(v) => {
-                rel = pick_release(&v);
-                if rel.is_none() { err = Some("最新发布为预发布/草稿".into()); }
+        let key = route_key(cand);
+        let mut rel: Option<Value> = None; let mut latest = String::new(); let mut err: Option<String> = None;
+        if new_scheme {
+            /* 0.x 客户端：遍历 release 列表，按附件/ tag 解析应用版本，只认 major==0 的最高候选；无候选回退按最新正式 release 的 tag 比较 */
+            match fetch_json(&format!("{}/repos/{}/releases?per_page=15", base, REPO), cand, &tmp) {
+                Ok(v) => match pick_v0_release(&v) {
+                    Some((r, ver)) => { latest = ver; rel = Some(r); }
+                    None => match pick_release(&v) {
+                        Some(r) => { latest = tag_ver(&r); rel = Some(r); }
+                        None => err = Some("无可用正式版".into()),
+                    },
+                },
+                Err(e) => err = Some(e),
             }
-            Err(e) => err = Some(e),
-        }
-        if rel.is_none() {
-            let list_url = format!("{}/repos/{}/releases?per_page=15", base, REPO);
-            if let Ok(v) = fetch_json(&list_url, cand, &tmp) {
-                if let Some(r) = pick_release(&v) { rel = Some(r); err = None; }
+        } else {
+            let latest_url = format!("{}/repos/{}/releases/latest", base, REPO);
+            match fetch_json(&latest_url, cand, &tmp) {
+                Ok(v) => {
+                    rel = pick_release(&v);
+                    if rel.is_none() { err = Some("最新发布为预发布/草稿".into()); }
+                }
+                Err(e) => err = Some(e),
             }
+            if rel.is_none() {
+                let list_url = format!("{}/repos/{}/releases?per_page=15", base, REPO);
+                if let Ok(v) = fetch_json(&list_url, cand, &tmp) {
+                    if let Some(r) = pick_release(&v) { rel = Some(r); err = None; }
+                }
+            }
+            if let Some(r) = &rel { latest = tag_ver(r); }
         }
         let Some(r) = rel else {
             tried.push(format!("{}: {}", key, err.unwrap_or_else(|| "失败".into()))); continue;
         };
         mark_good(cand); let tag_raw = r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let latest = tag_raw.trim_start_matches(['v', 'V']).to_string();
         let status = match compare_versions(&current, &latest) {
             VerCmp::Newer => "update", VerCmp::Same => "latest", VerCmp::Older => "ahead",
         };

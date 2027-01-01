@@ -47,9 +47,9 @@
       if (phase === 'ui_flow') {
         let s = await openCheck();
         check('status_update', s.status === 'update', s);
-        check('title_new_version', s.modalTitle.indexOf('发现新版本') === 0 && s.modalText.indexOf('v9.9.9') !== -1, { title: s.modalTitle });
+        check('title_new_version', s.modalTitle.indexOf('发现新版本') === 0 && s.modalText.indexOf('v0.0.9') !== -1, { title: s.modalTitle });
         check('notes_shown', s.modalText.indexOf('测试更新说明') !== -1, s.modalText.slice(0, 200));
-        check('asset_info', s.modalText.indexOf('PVLOOK-Portable-9.9.9.exe') !== -1 && s.modalText.indexOf('SHA256') !== -1, s.modalText.slice(0, 260));
+        check('asset_info', s.modalText.indexOf('PVLOOK-Portable-0.0.9.exe') !== -1 && s.modalText.indexOf('SHA256') !== -1, s.modalText.slice(0, 260));
         check('buttons_offer', s.buttons.some((b) => b.id === 'upd-download') && s.buttons.some((b) => b.id === 'upd-release') && s.buttons.some((b) => b.id === 'upd-later'), s.buttons);
         /* 下载 → 取消 */
         click('upd-download');
@@ -94,17 +94,19 @@
         check('phase_latest', s.modalPhase === 'latest', s);
         check('text_is_latest', s.modalText.indexOf('已是最新版本') !== -1, s.modalText.slice(0, 200));
         check('status_flag', s.status === (phase === 'older' ? 'ahead' : 'latest'), s.status);
+        if (cfg.expectLatest) check('latest_value', s.latest === cfg.expectLatest, { latest: s.latest, expect: cfg.expectLatest });
+        if (cfg.expectTag) check('release_tag', !!s.release && s.release.tag === cfg.expectTag, s.release);
         click('upd-close');
         await waitUntil(() => st().modalOpen === false, 5000, 'closed');
-        await api.updateTestWrite({ ok: true, phase: phase, checks: checks, status: s.status, latest: s.latest });
+        await api.updateTestWrite({ ok: true, phase: phase, checks: checks, status: s.status, latest: s.latest, release: s.release });
         await api.quit();
         return;
       }
 
       if (phase === 'prerelease') {
         const s = await openCheck();
-        check('picks_stable', s.status === 'update' && s.latest === '9.9.8', { status: s.status, latest: s.latest });
-        check('asset_selected', !!s.asset && s.asset.name === 'PVLOOK-Portable-9.9.8.exe', s.asset);
+        check('picks_stable', s.status === 'update' && s.latest === '0.0.8', { status: s.status, latest: s.latest });
+        check('asset_selected', !!s.asset && s.asset.name === 'PVLOOK-Portable-0.0.8.exe', s.asset);
         click('upd-later');
         await waitUntil(() => st().modalOpen === false, 5000, 'closed');
         await api.updateTestWrite({ ok: true, phase: phase, checks: checks, latest: s.latest, asset: s.asset });
@@ -127,7 +129,7 @@
         /* 不手动触发：等待启动后的后台静默检查 */
         await waitUntil(() => st().status === 'update', 20000, 'background check found update');
         const s = st();
-        check('toast_shown', s.toastVisible === true && s.toastText.indexOf('v9.9.9') !== -1, s.toastText);
+        check('toast_shown', s.toastVisible === true && s.toastText.indexOf('v0.0.9') !== -1 && s.latest === '0.0.9', s.toastText);
         check('menu_badge', s.menuBadge === true, s);
         check('no_modal', s.modalOpen === false, s);
         await api.updateTestWrite({ ok: true, phase: phase, checks: checks, latest: s.latest });

@@ -39,31 +39,42 @@ const assetBytes = Buffer.alloc(ASSET_MB * 1024 * 1024);
 for (let i = 0; i < assetBytes.length; i++) assetBytes[i] = (i * 31 + 7) & 0xff;
 const assetSha = crypto.createHash('sha256').update(assetBytes).digest('hex');
 
+/* 新方案（0.x）：应用版本取附件 PVLOOK-Portable-<ver>.exe；release tag 可与应用版本不同（桥接 tag v3.0.1 携带 0.0.1 附件） */
+const mkRel = (tag, ver, extra) => Object.assign({
+  tag_name: tag, name: tag, prerelease: false, draft: false, body: '', published_at: '2026-12-28T10:00:00Z',
+  html_url: 'https://github.com/' + REPO + '/releases/tag/' + tag,
+  assets: ver ? [{ name: 'PVLOOK-Portable-' + ver + '.exe', size: assetBytes.length, digest: 'sha256:' + assetSha, browser_download_url: '__BASE__/assets/PVLOOK-Portable-' + ver + '.exe' }] : [],
+}, extra || {});
 const scenarios = {
   new: {
-    latest: {
-      tag_name: 'v9.9.9', name: 'v9.9.9', prerelease: false, draft: false,
-      body: '测试更新说明\n- 新增在线更新\n- 修复若干问题',
-      published_at: '2026-12-28T10:00:00Z',
-      html_url: 'https://github.com/' + REPO + '/releases/tag/v9.9.9',
-      assets: [{ name: 'PVLOOK-Portable-9.9.9.exe', size: assetBytes.length, digest: 'sha256:' + assetSha, browser_download_url: '__BASE__/assets/PVLOOK-Portable-9.9.9.exe' }],
-    },
+    list: [mkRel('v0.0.9', '0.0.9', { body: '测试更新说明\n- 新增在线更新\n- 修复若干问题' })],
   },
   badsha: {
-    latest: {
-      tag_name: 'v9.9.10', name: 'v9.9.10', prerelease: false, draft: false, body: '坏校验测试', published_at: '2026-12-28T10:00:00Z',
-      html_url: 'https://github.com/' + REPO + '/releases/tag/v9.9.10',
-      assets: [{ name: 'PVLOOK-Portable-9.9.10.exe', size: assetBytes.length, digest: 'sha256:' + '0'.repeat(64), browser_download_url: '__BASE__/assets/PVLOOK-Portable-9.9.10.exe' }],
-    },
+    list: [mkRel('v0.0.10', '0.0.10', { body: '坏校验测试', assets: [{ name: 'PVLOOK-Portable-0.0.10.exe', size: assetBytes.length, digest: 'sha256:' + '0'.repeat(64), browser_download_url: '__BASE__/assets/PVLOOK-Portable-0.0.10.exe' }] })],
   },
-  same: { latest: { tag_name: 'v' + APP_VERSION, prerelease: false, draft: false, body: 'same version', published_at: '2026-12-28T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v' + APP_VERSION, assets: [] } },
-  older: { latest: { tag_name: 'v2.0.0', prerelease: false, draft: false, body: '旧版本', published_at: '2026-01-01T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v2.0.0', assets: [] } },
+  /* 桥接发布：tag v3.0.1 携带 0.0.1 附件 → 当前 0.0.1 判定 latest；列表里的旧 3.0.0 / 2.12.3 release 必须被忽略 */
+  same: {
+    list: [
+      mkRel('v3.0.1', APP_VERSION, { body: 'same version' }),
+      mkRel('v3.0.0', '3.0.0', { body: '旧方案 3.0.0', published_at: '2026-01-01T00:00:00Z' }),
+      mkRel('v2.12.3', '2.12.3', { body: '旧方案 2.12.3', published_at: '2025-12-31T00:00:00Z' }),
+    ],
+  },
+  /* 更旧的候选：v0.0.0 附件 → ahead */
+  older: {
+    list: [
+      mkRel('v0.0.0', '0.0.0', { body: '旧版本', published_at: '2026-01-01T00:00:00Z' }),
+      mkRel('v2.0.0', '2.0.0', { body: '旧方案 2.0.0', published_at: '2026-01-01T00:00:00Z' }),
+    ],
+  },
+  /* 预发布/草稿忽略；旧方案 v9.9.8（major 9）忽略；稳定候选 v0.0.8 */
   prerelease: {
     latest404: true,
     list: [
-      { tag_name: 'v9.9.9-rc1', prerelease: true, draft: false, body: 'rc', published_at: '2026-12-27T00:00:00Z', html_url: '', assets: [] },
-      { tag_name: 'v10.0.0', prerelease: false, draft: true, body: 'draft', published_at: '2026-12-27T00:00:00Z', html_url: '', assets: [] },
-      { tag_name: 'v9.9.8', prerelease: false, draft: false, body: '稳定版', published_at: '2026-12-26T00:00:00Z', html_url: 'https://github.com/' + REPO + '/releases/tag/v9.9.8', assets: [{ name: 'PVLOOK-Portable-9.9.8.exe', size: assetBytes.length, digest: 'sha256:' + assetSha, browser_download_url: '__BASE__/assets/PVLOOK-Portable-9.9.8.exe' }] },
+      mkRel('v0.0.9-rc1', null, { prerelease: true, body: 'rc', published_at: '2026-12-27T00:00:00Z', html_url: '' }),
+      mkRel('v0.0.10', '0.0.10', { draft: true, body: 'draft', published_at: '2026-12-27T00:00:00Z', html_url: '' }),
+      mkRel('v9.9.8', '9.9.8', { body: '旧方案稳定版' }),
+      mkRel('v0.0.8', '0.0.8', { body: '稳定版', published_at: '2026-12-26T00:00:00Z' }),
     ],
   },
   fail500: { error500: true },
@@ -179,8 +190,8 @@ function shaOf(file) {
     const push = async (promise) => { const r = await promise; results.push(r); console.log('phase ' + r.phase + ' -> ' + (r.ok ? 'PASS' : 'FAIL') + ' (' + r.ms + 'ms)'); return r; };
     await push(runPhase(exe, { port, scenario: 'new', phase: 'ui_flow' }));
     await push(runPhase(exe, { port, scenario: 'badsha', phase: 'bad_digest' }));
-    await push(runPhase(exe, { port, scenario: 'same', phase: 'latest' }));
-    await push(runPhase(exe, { port, scenario: 'older', phase: 'older' }));
+    await push(runPhase(exe, { port, scenario: 'same', phase: 'latest', cfg: { expectLatest: APP_VERSION, expectTag: 'v3.0.1' } }));
+    await push(runPhase(exe, { port, scenario: 'older', phase: 'older', cfg: { expectLatest: '0.0.0' } }));
     await push(runPhase(exe, { port, scenario: 'prerelease', phase: 'prerelease' }));
     await push(runPhase(exe, { port, scenario: 'fail500', phase: 'net_fail' }));
     await push(runPhase(exe, { port, scenario: 'new', phase: 'startup_silent', cfg: { allowStartupCheck: true, startupDelayMs: 300 } }));

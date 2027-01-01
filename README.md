@@ -7,6 +7,8 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 > **版本号规则**：自 **v0.0.1** 起重新计数——小改动第三位 +0.0.1（如 0.0.9→0.0.10→0.0.11，不回进位；0.21.50 亦合法），大改动第二位 +0.1。更新比较沿用 `src-tauri/src/update.rs` 的 `parse_semver`（按数值逐段比较，支持多位段）。此前 v3.0.0 及更早的更新说明保留为历史记录。
 
+> **桥接发布说明**：本次 Release tag 为 **v3.0.1**，但附件是应用版本 **0.0.1** 的 `PVLOOK-Portable-0.0.1.exe`——保留旧版 v3.0.0 的更新通道（v3.0.0 客户端检查到 3.0.1 > 3.0.0 会提示更新，下载得到 0.0.1）。0.0.1 起的新版更新检查按 release 列表里的 `PVLOOK-Portable-<ver>.exe` 附件解析应用版本、只认 0.x 候选（忽略旧的 2.x/3.x release），因此 0.0.1 看到 v3.0.1 会判定为最新，不会重复提示；后续版本发布为 v0.0.2、v0.0.3……（附件 `PVLOOK-Portable-0.0.2.exe` …）。**仍在使用 v3.0.0 的用户请尽快通过应用内更新提示升级，或手动下载 `PVLOOK-Portable-0.0.1.exe` 替换。**
+
 **v3.0.0 更新（原生 mpv 视频播放内核：4K HEVC 10bit 直接硬解渲染，无转码/无缓存）**：
 - **视频播放层改为原生 mpv 子进程**：`src-tauri/src/mpv.rs` 新增 Win32 子窗口（`WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS`，`WS_EX_TRANSPARENT|WS_EX_NOACTIVATE` 鼠标穿透，位于 WebView 之上）与 mpv `--wid` 嵌入；`--vo=gpu-next --gpu-api=d3d11 --hwdec=d3d11va`（`POT_MPV_HWDEC` 覆盖 hwdec，如 `no`），named-pipe JSON IPC（`\.\pipe\pvlook-mpv-<pid>-<seq>`）实现 loadfile/seek/pause/volume/mute/speed/subtitle/screenshot/get_state/stop/quit；视频全程 **不转码、不写 `media-cache`**，按需解压内嵌 mpv 资源到 `%LOCALAPPDATA%\PVLOOK\bin\mpv-v0.42.0-269-gafd386480-<hash>\`（mpv.exe + `d3dcompiler_43.dll` + `mpv/fonts.conf`）；`POT_MPV_PATH` 可指定外置 mpv.exe。视频层在窗口/全屏/侧栏/控制条变化时由前端发送 rect（CSS→物理像素），停止/切图/切网格/音频模式隐藏子窗口。
 - **状态与交互**：~80ms 轮询 `mpv_get_state` 映射到现有 `state.video`（`mode='native'`、`engine='mpv'`、`ready/paused/currentTime/duration/width/height/hwdec/volume/muted/speed`），快照新增 `videoEngine`、`savedLastFolder/savedLastFile`；`#st-video` 显示如 `MP4 · H.264/AAC · 0:08 · 硬解 d3d11va`、`MKV · HEVC/DCA · 1:36:07 · 硬解 d3d11va`；播放/暂停、进度 seek（TS 起始 PTS 偏移自动校准）、音量/静音/M/滚轮、倍速、续播、上一张/下一张/首尾、全屏、右键、点击切换、V 字幕开关/字幕选择菜单、mkv 内嵌字幕与外挂模糊字幕（mpv 渲染 + `sub-text`/track-list 状态）、自动下一项全部接 mpv；音频（`kind='audio'`）保持原 HTML `<video>`/ffmpeg 路径不变；图片/网格/专辑/目录树/启动空状态/来源隔离不变。
@@ -212,7 +214,7 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-0.0.1.exe`（单文件，**87,962,112 字节 = 83.89 MB**，sha256 `e83dc6b8dd07d5e06752b25b040833f87f090dd3cd369c5dfcd86dfb7a9652a5`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-0.0.1.exe`（单文件，**87,965,184 字节 = 83.89 MB**，sha256 `ff09872413c31ea5f813671d982e14af308b9c779bfcddf2e554452627f81a6c`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
