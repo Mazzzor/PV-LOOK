@@ -291,26 +291,26 @@ fn window_border_offsets(ox: i32, oy: i32, ix: i32, iy: i32) -> (i32, i32) { ((i
 #[tauri::command] fn clear_media_cache() -> usize { video::clear_cache() }
 #[tauri::command] fn video_job(id: u32) -> Value { video::job_status(id) }
 #[tauri::command] fn video_cancel(id: u32) -> bool { video::cancel(id); true }
-#[tauri::command] fn mpv_init(app: AppHandle) -> Value { mpv::init(&app) }
-#[tauri::command] fn mpv_set_rect(app: AppHandle, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Value {
+#[tauri::command] async fn mpv_init(app: AppHandle) -> Value { mpv::init(&app) }
+#[tauri::command] async fn mpv_set_rect(app: AppHandle, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Value {
     let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
     mpv::set_rect(scale, x, y, w, h, visible)
 }
-#[tauri::command] fn mpv_load(path: String, start_seconds: f64, paused: bool, volume: f64, muted: bool, speed: f64) -> Value {
+#[tauri::command] async fn mpv_load(path: String, start_seconds: f64, paused: bool, volume: f64, muted: bool, speed: f64) -> Value {
     mpv::load(&path, start_seconds, paused, volume, muted, speed)
 }
-#[tauri::command] fn mpv_play_pause() -> Value { mpv::play_pause() }
-#[tauri::command] fn mpv_set_paused(paused: bool) -> Value { mpv::set_paused(paused) }
-#[tauri::command] fn mpv_seek(seconds: f64) -> Value { mpv::seek(seconds) }
-#[tauri::command] fn mpv_set_volume(volume: f64) -> Value { mpv::set_volume(volume) }
-#[tauri::command] fn mpv_set_muted(muted: bool) -> Value { mpv::set_muted(muted) }
-#[tauri::command] fn mpv_set_speed(speed: f64) -> Value { mpv::set_speed(speed) }
-#[tauri::command] fn mpv_set_subtitle(mode: String, path: String, sid: i64, delay_ms: i64, fontsize: f64, visible: bool) -> Value {
+#[tauri::command] async fn mpv_play_pause() -> Value { mpv::play_pause() }
+#[tauri::command] async fn mpv_set_paused(paused: bool) -> Value { mpv::set_paused(paused) }
+#[tauri::command] async fn mpv_seek(seconds: f64) -> Value { mpv::seek(seconds) }
+#[tauri::command] async fn mpv_set_volume(volume: f64) -> Value { mpv::set_volume(volume) }
+#[tauri::command] async fn mpv_set_muted(muted: bool) -> Value { mpv::set_muted(muted) }
+#[tauri::command] async fn mpv_set_speed(speed: f64) -> Value { mpv::set_speed(speed) }
+#[tauri::command] async fn mpv_set_subtitle(mode: String, path: String, sid: i64, delay_ms: i64, fontsize: f64, visible: bool) -> Value {
     mpv::set_subtitle(&mode, &path, sid, delay_ms, fontsize, visible)
 }
-#[tauri::command] fn mpv_get_state() -> Value { mpv::get_state() }
-#[tauri::command] fn mpv_stop() -> Value { mpv::stop() }
-#[tauri::command] fn mpv_screenshot(path: String) -> Value { imgserver::allow_path(&path); mpv::screenshot(&path) }
+#[tauri::command] async fn mpv_get_state() -> Value { mpv::get_state() }
+#[tauri::command] async fn mpv_stop() -> Value { mpv::stop() }
+#[tauri::command] async fn mpv_screenshot(path: String) -> Value { imgserver::allow_path(&path); mpv::screenshot(&path) }
 #[tauri::command] fn mpv_shutdown() -> Value { mpv::shutdown(); video::shutdown_all_jobs(); json!({ "ok": true }) }
 #[tauri::command] fn update_test_write(state: State<AppState>, report: Value) -> bool { exit_cleanup(); write_report(&state.update_out, &report) }
 fn finish_fail(report: Value, out: &Option<PathBuf>) {

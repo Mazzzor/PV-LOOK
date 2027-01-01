@@ -914,14 +914,35 @@
     }
     if (els.audioBigPlay) els.audioBigPlay.hidden = true; if (els.videoBigPlay) els.videoBigPlay.hidden = !show;
   }
-  let mpvToastShown = false, mpvSubLabelShown = '';
+  let mpvToastShown = false, mpvSubLabelShown = '', mpvPendingStop = null;
   function mpvActive() { return state.video.active && state.video.engine === 'mpv'; }
-  function syncMpvRect(visible) {
+  let mpvRectRaf = 0, mpvRectWant = false, mpvRectLast = '';
+  function flushMpvRect() {
     if (!api.mpvSetRect) return;
     const el = els.videoLayer || els.stage;
     if (!el) return;
+    const vis = !!mpvRectWant && mpvActive() && !els.videoLayer.hidden;
     const r = el.getBoundingClientRect();
-    try { api.mpvSetRect(r.left, r.top, r.width, r.height, !!visible && mpvActive() && !els.videoLayer.hidden); } catch (e) { /* ignore */ }
+    const key = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), vis ? 1 : 0].join(',');
+    if (key === mpvRectLast) return;
+    mpvRectLast = key;
+    try { api.mpvSetRect(r.left, r.top, r.width, r.height, vis); } catch (e) { /* ignore */ }
+  }
+  function cancelMpvRectRaf() {
+    if (!mpvRectRaf) return;
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(mpvRectRaf);
+    mpvRectRaf = 0;
+  }
+  function syncMpvRect(visible) {
+    if (!api.mpvSetRect) return;
+    mpvRectWant = !!visible;
+    if (mpvRectRaf) return;
+    const run = () => { mpvRectRaf = 0; flushMpvRect(); };
+    mpvRectRaf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 16);
+  }
+  function syncMpvRectNow(visible) {
+    if (!api.mpvSetRect) return;
+    cancelMpvRectRaf(); mpvRectWant = !!visible; flushMpvRect();
   }
   function mpvCodecShort(c) {
     const raw = String(c || '').split('/')[0].split('(')[0].trim().toLowerCase();
@@ -1021,10 +1042,11 @@
     const v = state.video;
     o = o || {};
     try {
+      if (mpvPendingStop) { try { await mpvPendingStop; } catch (e) { /* ignore */ } mpvPendingStop = null; }
       const init = await api.mpvInit();
       if (gen !== v.gen || !v.active) return true; if (!init || !init.ok) return false;
       Object.assign(v, { engine: 'mpv', mode: 'native', src: 'mpv:' + item.path, loading: true, ready: false, hwdec: '', eofHandled: false });
-      syncMpvRect(true); if (els.videoSubtitle) els.videoSubtitle.hidden = true;
+      syncMpvRectNow(true); if (els.videoSubtitle) els.videoSubtitle.hidden = true;
       let startAt = o.startAt || 0;
       if (!startAt && !o.noResume && o.autoplay !== false) {
         const saved = getSavedVideoPos(item.path);
@@ -1061,7 +1083,7 @@
     const v = state.video;
     if (!v.active) return;
     vdbg('stopVideo ' + (new Error().stack || '').split('\n').slice(2, 4).join(' | ')); v.gen++;
-    if (v.engine === 'mpv') { try { api.mpvStop(); } catch (e) { /* ignore */ } syncMpvRect(false); }
+    if (v.engine === 'mpv') { try { mpvPendingStop = Promise.resolve(api.mpvStop()).catch(() => null); } catch (e) { /* ignore */ } syncMpvRectNow(false); }
     if (v.jobId) { try { api.videoCancel(v.jobId); } catch (e) { /* ignore */ } }
     clearTimeout(videoPollTimer); clearTimeout(directWatchdog);
     try { videoEl.pause(); } catch (e) { /* ignore */ }
@@ -3402,13 +3424,15 @@
       if (ctxMenuEl) closeContextMenu(); if (openMenuKey && !scrollInMenu(e)) closeMenus();
     }, true);
     window.addEventListener('wheel', (e) => { if (openMenuKey && !scrollInMenu(e)) closeMenus(); }, { capture: true, passive: true });
-    window.addEventListener('resize', () => { if (openMenuKey) closeMenus(); relayout(); });
+    let relayoutRaf = 0;
+    const scheduleRelayout = () => {
+      if (relayoutRaf) return;
+      const run = () => { relayoutRaf = 0; relayout(); if (mpvRectRaf) { cancelMpvRectRaf(); flushMpvRect(); } };
+      relayoutRaf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 16);
+    };
+    window.addEventListener('resize', () => { if (openMenuKey) closeMenus(); scheduleRelayout(); });
     if (typeof ResizeObserver !== 'undefined') {
-      let roTimer = 0;
-      const ro = new ResizeObserver(() => {
-        if (roTimer) return;
-        roTimer = setTimeout(() => { roTimer = 0; relayout(); }, 0);
-      });
+      const ro = new ResizeObserver(scheduleRelayout);
       ro.observe(els.stage);
     }
   }

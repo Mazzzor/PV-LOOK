@@ -1,6 +1,6 @@
 [package]
 name = "pv-look"
-version = "0.0.1"
+version = "0.0.2"
 description = "PV LOOK —— 图片视频音频三合一查看器（Tauri 2，内置解码器）"
 authors = ["Mazzzor"]
 license = "MIT"

@@ -106,21 +106,36 @@ fn child_stats(ctx: &Ctx) -> (Option<f64>, Option<f64>) {
     extern "system" {
         pub fn CreateWindowExW(ex_style: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: HWND, menu: *mut c_void, inst: *mut c_void, param: *mut c_void) -> HWND;
         pub fn DestroyWindow(hwnd: HWND) -> i32; pub fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
-        pub fn MoveWindow(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, repaint: i32) -> i32;
         pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32; pub fn GetModuleHandleW(name: *const u16) -> *mut c_void;
         pub fn IsWindow(hwnd: HWND) -> i32;
+        pub fn GetMessageW(msg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> i32;
+        pub fn TranslateMessage(msg: *const MSG) -> i32;
+        pub fn DispatchMessageW(msg: *const MSG) -> isize;
     }
+    #[repr(C)]
+    pub struct MSG { pub hwnd: HWND, pub message: u32, pub wparam: usize, pub lparam: isize, pub time: u32, pub pt_x: i32, pub pt_y: i32, pub lprivate: u32 }
 }
 fn create_child_window(parent: isize) -> Result<isize, String> {
     #[cfg(windows)]
     {
-        use win::*;
-        let cls: Vec<u16> = "STATIC\0".encode_utf16().collect();
-        let ex = 0x0000_0020u32 | 0x0800_0000u32; // WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
-        let style = 0x4000_0000u32 | 0x0200_0000u32 | 0x0400_0000u32; // WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS
-        let h = unsafe { CreateWindowExW(ex, cls.as_ptr(), std::ptr::null(), style, 0, 0, 16, 16, parent as HWND, std::ptr::null_mut(), GetModuleHandleW(std::ptr::null()), std::ptr::null_mut()) };
-        if h.is_null() { return Err("创建 mpv 子窗口失败".into()); }
-        Ok(h as isize)
+        /* 子窗口由独立消息泵线程创建并持有：异步命令在线程池执行，跨线程 SetWindowPos/ShowWindow 的同步消息需要窗口线程持续抽消息 */
+        let (tx, rx) = mpsc::channel::<Result<isize, String>>();
+        std::thread::spawn(move || {
+            use win::*;
+            let cls: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let ex = 0x0000_0020u32 | 0x0800_0000u32; // WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
+            let style = 0x4000_0000u32 | 0x0200_0000u32 | 0x0400_0000u32; // WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS
+            let h = unsafe { CreateWindowExW(ex, cls.as_ptr(), std::ptr::null(), style, 0, 0, 16, 16, parent as HWND, std::ptr::null_mut(), GetModuleHandleW(std::ptr::null()), std::ptr::null_mut()) };
+            if h.is_null() { let _ = tx.send(Err("创建 mpv 子窗口失败".into())); return; }
+            let _ = tx.send(Ok(h as isize));
+            unsafe {
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg); DispatchMessageW(&msg);
+                }
+            }
+        });
+        rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "创建 mpv 子窗口超时".to_string())?
     }
     #[cfg(not(windows))]
     { let _ = parent; Err("mpv 子窗口仅支持 Windows".into()) }
@@ -139,8 +154,7 @@ fn move_child(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
     unsafe {
         use win::*;
         if hwnd == 0 { return; }
-        MoveWindow(hwnd as HWND, x, y, w.max(1), h.max(1), 1);
-        SetWindowPos(hwnd as HWND, std::ptr::null_mut(), x, y, w.max(1), h.max(1), 0x0010 | 0x0040); // NOACTIVATE|SHOWWINDOW
+        SetWindowPos(hwnd as HWND, std::ptr::null_mut(), x, y, w.max(1), h.max(1), 0x0010 | 0x0004); // NOACTIVATE|NOZORDER
     }
     #[cfg(not(windows))] { let _ = (hwnd, x, y, w, h); }
 }
@@ -157,15 +171,17 @@ fn destroy_child(hwnd: isize) {
 struct Ctx {
     state: Mutex<MState>, pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>, writer: Mutex<Option<Arc<File>>>,
     child: Mutex<Option<Child>>, hwnd: Mutex<isize>, ipc_alive: AtomicBool, rid: AtomicU64, prop_id: AtomicU64,
-    prop_names: Mutex<HashMap<u64, String>>, pipe_seq: AtomicU64,
+    prop_names: Mutex<HashMap<u64, String>>, pipe_seq: AtomicU64, last_visible: AtomicBool, write_lock: Mutex<()>,
 }
+/* mpv 命令在异步线程池执行：整体串行化，避免 stop/load/seek 等并发乱序或 IPC 写入交错 */
+static OP_LOCK: Mutex<()> = Mutex::new(());
 static CTX: OnceLock<Arc<Ctx>> = OnceLock::new();
 fn ctx() -> &'static Arc<Ctx> {
     CTX.get_or_init(|| Arc::new(Ctx {
         state: Mutex::new(MState { sub_visible: true, volume: 100.0, speed: 1.0, ..Default::default() }),
         pending: Mutex::new(HashMap::new()), writer: Mutex::new(None), child: Mutex::new(None), hwnd: Mutex::new(0),
         ipc_alive: AtomicBool::new(false), rid: AtomicU64::new(1), prop_id: AtomicU64::new(1),
-        prop_names: Mutex::new(HashMap::new()), pipe_seq: AtomicU64::new(1),
+        prop_names: Mutex::new(HashMap::new()), pipe_seq: AtomicU64::new(1), last_visible: AtomicBool::new(false), write_lock: Mutex::new(()),
     }))
 }
 fn parse_num(v: &Value) -> Option<f64> { v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())) }
@@ -267,6 +283,7 @@ fn ipc_write(ctx: &Ctx, cmd: Value, wait: bool) -> Result<Option<Value>, String>
     } else { None };
     let mut line = serde_json::to_string(&obj).map_err(|e| e.to_string())?; line.push('\n');
     {
+        let _wr = lk(&ctx.write_lock);
         let file = lk(&ctx.writer).as_ref().ok_or_else(|| "mpv IPC 未连接".to_string())?.clone();
         (&*file).write_all(line.as_bytes()).map_err(|e| format!("mpv IPC 写入失败：{} cmd={}", e, cmd))?; let _ = (&*file).flush();
     }
@@ -337,6 +354,7 @@ fn stop_process(ctx: &Ctx) {
     lk(&ctx.pending).clear();
 }
 pub fn init(app: &tauri::AppHandle) -> Value {
+    let _op = lk(&OP_LOCK);
     if std::env::var("POT_USE_MPV").map(|v| v == "0").unwrap_or(false) { return json!({ "ok": false, "error": "POT_USE_MPV=0", "disabled": true }); }
     let ctx = ctx();
     /* 获取主窗口 HWND */
@@ -348,7 +366,7 @@ pub fn init(app: &tauri::AppHandle) -> Value {
     let mut hw = lk(&ctx.hwnd);
     if *hw == 0 || unsafe { win::IsWindow(*hw as win::HWND) } == 0 {
         match create_child_window(parent) {
-            Ok(h) => { *hw = h; }
+            Ok(h) => { *hw = h; ctx.last_visible.store(false, Ordering::SeqCst); }
             Err(e) => return json!({ "ok": false, "error": e }),
         }
     }
@@ -362,17 +380,16 @@ pub fn init(app: &tauri::AppHandle) -> Value {
     }
 }
 pub fn set_rect(scale: f64, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx(); let hwnd = *lk(&ctx.hwnd);
     if hwnd == 0 { return json!({ "ok": false, "error": "子窗口未创建" }); }
     let s = if scale > 0.1 { scale } else { 1.0 }; let (px, py, pw, ph) = ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (h * s).round() as i32);
-    if visible {
-        move_child(hwnd, px, py, pw, ph); show_child(hwnd, true);
-    } else {
-        show_child(hwnd, false);
-    }
+    if visible { move_child(hwnd, px, py, pw, ph); }
+    if ctx.last_visible.swap(visible, Ordering::SeqCst) != visible { show_child(hwnd, visible); }
     json!({ "ok": true, "x": px, "y": py, "w": pw, "h": ph, "visible": visible })
 }
 pub fn load(path: &str, start: f64, paused: bool, volume: f64, muted: bool, speed: f64) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx(); let hwnd = *lk(&ctx.hwnd);
     if hwnd == 0 { return json!({ "ok": false, "error": "mpv 未初始化" }); }
     if let Err(e) = ensure_mpv(ctx, hwnd) { return json!({ "ok": false, "error": e }); }
@@ -398,6 +415,7 @@ pub fn play_pause() -> Value {
     set_paused(!paused)
 }
 pub fn set_paused(paused: bool) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx();
     match ipc_write(ctx, json!(["set_property", "pause", paused]), true) {
         Ok(_) => {
@@ -414,6 +432,7 @@ pub fn set_paused(paused: bool) -> Value {
     }
 }
 pub fn seek(seconds: f64) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx(); let target = seconds.max(0.0);
     match ipc_write(ctx, json!(["seek", target, "absolute+exact"]), false) {
         Ok(_) => {
@@ -424,6 +443,7 @@ pub fn seek(seconds: f64) -> Value {
     }
 }
 pub fn set_volume(v: f64) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx(); let v = v.clamp(0.0, 100.0);
     match cmd(ctx, json!(["set_property", "volume", v])) {
         Ok(()) => { lk(&ctx.state).volume = v; json!({"ok": true}) }
@@ -431,6 +451,7 @@ pub fn set_volume(v: f64) -> Value {
     }
 }
 pub fn set_muted(m: bool) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx();
     match cmd(ctx, json!(["set_property", "mute", m])) {
         Ok(()) => { lk(&ctx.state).muted = m; json!({"ok": true}) }
@@ -438,6 +459,7 @@ pub fn set_muted(m: bool) -> Value {
     }
 }
 pub fn set_speed(x: f64) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx(); let x = x.max(0.1);
     match cmd(ctx, json!(["set_property", "speed", x])) {
         Ok(()) => { lk(&ctx.state).speed = x; json!({"ok": true}) }
@@ -445,6 +467,7 @@ pub fn set_speed(x: f64) -> Value {
     }
 }
 pub fn set_subtitle(mode: &str, path: &str, sid: i64, delay_ms: i64, fontsize: f64, visible: bool) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx();
     let res: Result<(), String> = (|| {
         if mode == "file" && !path.is_empty() {
@@ -463,13 +486,10 @@ pub fn set_subtitle(mode: &str, path: &str, sid: i64, delay_ms: i64, fontsize: f
     match res { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
 }
 pub fn get_state() -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx(); let alive = child_alive(ctx); let mut st = lk(&ctx.state).clone();
-    if alive && !st.loaded_path.is_empty() && ctx.ipc_alive.load(Ordering::SeqCst) {
-        if let Ok(Some(v)) = ipc_write(ctx, json!(["get_property", "time-pos"]), true) {
-            if let Some(n) = v.get("data").and_then(parse_num) { st.position = n; lk(&ctx.state).position = n; }
-        }
-    }
     let ready = alive && !st.loaded_path.is_empty() && st.width > 0 && st.height > 0;
+    /* hwdec-current 变化事件通常晚于就绪；仅在尚未获得 hwdec 时同步补查一次，拿到后不再查询 */
     if alive && ready && st.hwdec.is_empty() && ctx.ipc_alive.load(Ordering::SeqCst) {
         if let Ok(Some(v)) = ipc_write(ctx, json!(["get_property", "hwdec-current"]), true) {
             if let Some(d) = v.get("data").and_then(|x| x.as_str()) {
@@ -515,15 +535,17 @@ pub fn get_state() -> Value {
     })
 }
 pub fn stop() -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx();
     if ctx.ipc_alive.load(Ordering::SeqCst) { let _ = cmd(ctx, json!(["stop"])); }
-    show_child(*lk(&ctx.hwnd), false);
+    if ctx.last_visible.swap(false, Ordering::SeqCst) { show_child(*lk(&ctx.hwnd), false); }
     {
         let mut st = lk(&ctx.state); *st = MState { sub_visible: true, volume: st.volume, muted: st.muted, speed: st.speed, tracks: Vec::new(), ..Default::default() };
     }
     json!({ "ok": true })
 }
 pub fn screenshot(path: &str) -> Value {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx(); let mut last_err = String::from("截图失败");
     for attempt in 0..12 {
         let _ = std::fs::remove_file(path);
@@ -548,10 +570,11 @@ pub fn screenshot(path: &str) -> Value {
     json!({ "ok": false, "error": last_err, "path": path })
 }
 pub fn shutdown() {
+    let _op = lk(&OP_LOCK);
     let ctx = ctx();
     if ctx.ipc_alive.load(Ordering::SeqCst) { let _ = cmd(ctx, json!(["quit"])); std::thread::sleep(Duration::from_millis(60)); }
     stop_process(ctx); let mut hw = lk(&ctx.hwnd);
-    if *hw != 0 { destroy_child(*hw); *hw = 0; }
+    if *hw != 0 { destroy_child(*hw); *hw = 0; ctx.last_visible.store(false, Ordering::SeqCst); }
 }
 #[cfg(test)]
 mod tests {
