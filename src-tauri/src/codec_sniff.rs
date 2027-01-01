@@ -10,8 +10,7 @@ fn be32(b: &[u8]) -> u64 { ((b[0] as u64) << 24) | ((b[1] as u64) << 16) | ((b[2
 fn be64(b: &[u8]) -> u64 { (be32(&b[0..4]) << 32) | be32(&b[4..8]) }
 fn box_header(data: &[u8], pos: usize) -> Option<(usize, [u8; 4], usize, usize)> {
     if pos + 8 > data.len() { return None; }
-    let size32 = be32(&data[pos..pos + 4]) as usize;
-    let mut typ = [0u8; 4];
+    let size32 = be32(&data[pos..pos + 4]) as usize; let mut typ = [0u8; 4];
     typ.copy_from_slice(&data[pos + 4..pos + 8]);
     let (size, hdr) = if size32 == 1 {
         if pos + 16 > data.len() { return None; }
@@ -48,13 +47,10 @@ pub fn parse_moov_tracks(moov: &[u8]) -> Tracks {
     let mut out = Tracks::default();
     each_child(moov, |t, trak| {
         if &t != b"trak" { return; }
-        let Some(mdia) = find_child(trak, b"mdia") else { return; };
-        let Some(hdlr) = find_child(mdia, b"hdlr") else { return; };
+        let Some(mdia) = find_child(trak, b"mdia") else { return; }; let Some(hdlr) = find_child(mdia, b"hdlr") else { return; };
         if hdlr.len() < 12 { return; }
-        let Some(minf) = find_child(mdia, b"minf") else { return; };
-        let Some(stbl) = find_child(minf, b"stbl") else { return; };
-        let Some(stsd) = find_child(stbl, b"stsd") else { return; };
-        let fmt = parse_stsd_format(stsd);
+        let Some(minf) = find_child(mdia, b"minf") else { return; }; let Some(stbl) = find_child(minf, b"stbl") else { return; };
+        let Some(stsd) = find_child(stbl, b"stsd") else { return; }; let fmt = parse_stsd_format(stsd);
         if fmt.is_empty() { return; }
         if &hdlr[8..12] == b"vide" && out.video.is_empty() { out.video = fmt; }
         else if &hdlr[8..12] == b"soun" && out.audio.is_empty() { out.audio = fmt; }
@@ -62,17 +58,14 @@ pub fn parse_moov_tracks(moov: &[u8]) -> Tracks {
     out
 }
 fn read_moov(path: &str) -> Option<Vec<u8>> {
-    let lp = crate::fs_ops::long_path(path);
-    let mut f = std::fs::File::open(&lp).ok()?;
-    let total = f.metadata().ok()?.len();
-    let (mut pos, mut guard) = (0u64, 0);
+    let lp = crate::fs_ops::long_path(path); let mut f = std::fs::File::open(&lp).ok()?;
+    let total = f.metadata().ok()?.len(); let (mut pos, mut guard) = (0u64, 0);
     let mut hdr = [0u8; 16];
     while pos + 8 <= total && guard < 256 {
         guard += 1;
         f.seek(SeekFrom::Start(pos)).ok()?;
         if f.read(&mut hdr[..8]).ok()? < 8 { break; }
-        let size32 = be32(&hdr[0..4]);
-        let typ = [hdr[4], hdr[5], hdr[6], hdr[7]];
+        let size32 = be32(&hdr[0..4]); let typ = [hdr[4], hdr[5], hdr[6], hdr[7]];
         let (size, hdr_len) = if size32 == 1 {
             if f.read(&mut hdr[8..16]).ok()? < 8 { break; }
             (be64(&hdr[8..16]), 16u64)

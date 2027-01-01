@@ -28,8 +28,7 @@ fn decompress_to(zst: &[u8], dest: &Path) -> Result<(), String> {
     if let Some(dir) = dest.parent() { std::fs::create_dir_all(dir).map_err(|e| format!("创建 mpv 目录失败：{}", e))?; }
     let tmp = dest.with_extension(format!("{}.tmp", std::process::id()));
     {
-        let f = File::create(&tmp).map_err(|e| format!("写入 mpv 临时文件失败：{}", e))?;
-        let mut w = std::io::BufWriter::new(f);
+        let f = File::create(&tmp).map_err(|e| format!("写入 mpv 临时文件失败：{}", e))?; let mut w = std::io::BufWriter::new(f);
         let mut dec = zstd::stream::read::Decoder::new(zst).map_err(|e| format!("mpv 解压初始化失败：{}", e))?;
         std::io::copy(&mut dec, &mut w).map_err(|e| format!("mpv 解压失败：{}", e))?;
         w.flush().map_err(|e| format!("写入 mpv 失败：{}", e))?;
@@ -47,10 +46,8 @@ pub fn mpv_path() -> Result<PathBuf, String> {
     }
     if !embedded_ok() { return Err("未内置 mpv 内核（构建时缺少 vendor/mpv/mpv.exe）".into()); }
     let dir = crate::video::base_cache_dir().join("bin").join(format!("mpv-{}-{}", MPV_VER, mpv_hash()));
-    let exe = dir.join("mpv.exe");
-    let dll = dir.join("d3dcompiler_43.dll");
-    let fonts = dir.join("mpv").join("fonts.conf");
-    let want = expected_size();
+    let exe = dir.join("mpv.exe"); let dll = dir.join("d3dcompiler_43.dll");
+    let fonts = dir.join("mpv").join("fonts.conf"); let want = expected_size();
     let ok_exe = std::fs::metadata(&exe).map(|m| m.is_file() && (want == 0 || m.len() == want)).unwrap_or(false);
     if !ok_exe {
         decompress_to(MPV_ZST, &exe)?;
@@ -330,10 +327,8 @@ fn ensure_mpv(ctx: &Arc<Ctx>, hwnd: isize) -> Result<(), String> {
     if child_alive(ctx) && ctx.ipc_alive.load(Ordering::SeqCst) && lk(&ctx.writer).is_some() { return Ok(()); }
     /* 清理残留 */
     stop_process(ctx);
-    let exe = mpv_path()?;
-    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let seq = ctx.pipe_seq.fetch_add(1, Ordering::SeqCst);
-    let pipe_name = format!("\\\\.\\pipe\\pvlook-mpv-{}-{}", std::process::id(), seq);
+    let exe = mpv_path()?; let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let seq = ctx.pipe_seq.fetch_add(1, Ordering::SeqCst); let pipe_name = format!("\\\\.\\pipe\\pvlook-mpv-{}-{}", std::process::id(), seq);
     let hwdec = std::env::var("POT_MPV_HWDEC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "d3d11va".into());
     let mut c = Command::new(&exe);
     c.current_dir(&dir);
@@ -377,8 +372,7 @@ fn stop_process(ctx: &Ctx) {
     *lk(&ctx.writer) = None;
     ctx.ipc_alive.store(false, Ordering::SeqCst);
     if let Some(mut c) = lk(&ctx.child).take() {
-        let _ = c.kill();
-        let _ = c.wait();
+        let _ = c.kill(); let _ = c.wait();
     }
     lk(&ctx.pending).clear();
 }
@@ -411,8 +405,7 @@ pub fn init(app: &tauri::AppHandle) -> Value {
     }
 }
 pub fn set_rect(scale: f64, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Value {
-    let ctx = ctx();
-    let hwnd = *lk(&ctx.hwnd);
+    let ctx = ctx(); let hwnd = *lk(&ctx.hwnd);
     if hwnd == 0 { return json!({ "ok": false, "error": "子窗口未创建" }); }
     let s = if scale > 0.1 { scale } else { 1.0 };
     let (px, py, pw, ph) = ((x * s).round() as i32, (y * s).round() as i32, (w * s).round() as i32, (h * s).round() as i32);
@@ -425,13 +418,11 @@ pub fn set_rect(scale: f64, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Va
     json!({ "ok": true, "x": px, "y": py, "w": pw, "h": ph, "visible": visible })
 }
 pub fn load(path: &str, start: f64, paused: bool, volume: f64, muted: bool, speed: f64) -> Value {
-    let ctx = ctx();
-    let hwnd = *lk(&ctx.hwnd);
+    let ctx = ctx(); let hwnd = *lk(&ctx.hwnd);
     if hwnd == 0 { return json!({ "ok": false, "error": "mpv 未初始化" }); }
     if let Err(e) = ensure_mpv(ctx, hwnd) { return json!({ "ok": false, "error": e }); }
     {
-        let mut st = lk(&ctx.state);
-        let keep_tracks = std::mem::take(&mut st.tracks);
+        let mut st = lk(&ctx.state); let keep_tracks = std::mem::take(&mut st.tracks);
         *st = MState {
             loaded_path: path.to_string(), ready: false, paused, position: if start > 0.0 { start } else { 0.0 },
             volume, muted, speed, sub_visible: true, tracks: keep_tracks, ..Default::default()
@@ -452,8 +443,7 @@ pub fn load(path: &str, start: f64, paused: bool, volume: f64, muted: bool, spee
     json!({ "ok": true })
 }
 pub fn play_pause() -> Value {
-    let ctx = ctx();
-    let paused = lk(&ctx.state).paused;
+    let ctx = ctx(); let paused = lk(&ctx.state).paused;
     set_paused(!paused)
 }
 pub fn set_paused(paused: bool) -> Value {
@@ -473,8 +463,7 @@ pub fn set_paused(paused: bool) -> Value {
     }
 }
 pub fn seek(seconds: f64) -> Value {
-    let ctx = ctx();
-    let target = seconds.max(0.0);
+    let ctx = ctx(); let target = seconds.max(0.0);
     match ipc_write(ctx, json!(["seek", target, "absolute+exact"]), false) {
         Ok(_) => {
             lk(&ctx.state).eof = false;
@@ -484,8 +473,7 @@ pub fn seek(seconds: f64) -> Value {
     }
 }
 pub fn set_volume(v: f64) -> Value {
-    let ctx = ctx();
-    let v = v.clamp(0.0, 100.0);
+    let ctx = ctx(); let v = v.clamp(0.0, 100.0);
     match cmd(ctx, json!(["set_property", "volume", v])) {
         Ok(()) => { lk(&ctx.state).volume = v; json!({"ok": true}) }
         Err(e) => json!({"ok": false, "error": e}),
@@ -499,8 +487,7 @@ pub fn set_muted(m: bool) -> Value {
     }
 }
 pub fn set_speed(x: f64) -> Value {
-    let ctx = ctx();
-    let x = x.max(0.1);
+    let ctx = ctx(); let x = x.max(0.1);
     match cmd(ctx, json!(["set_property", "speed", x])) {
         Ok(()) => { lk(&ctx.state).speed = x; json!({"ok": true}) }
         Err(e) => json!({"ok": false, "error": e}),
@@ -528,8 +515,7 @@ pub fn set_subtitle(mode: &str, path: &str, sid: i64, delay_ms: i64, fontsize: f
     match res { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
 }
 pub fn get_state() -> Value {
-    let ctx = ctx();
-    let alive = child_alive(ctx);
+    let ctx = ctx(); let alive = child_alive(ctx);
     let mut st = lk(&ctx.state).clone();
     if alive && !st.loaded_path.is_empty() && ctx.ipc_alive.load(Ordering::SeqCst) {
         if let Ok(Some(v)) = ipc_write(ctx, json!(["get_property", "time-pos"]), true) {
@@ -547,8 +533,7 @@ pub fn get_state() -> Value {
             }
         }
     }
-    let mut tracks = Vec::new();
-    let mut sub_count = 0usize;
+    let mut tracks = Vec::new(); let mut sub_count = 0usize;
     for t in &st.tracks {
         let ty = t.get("type").and_then(|x| x.as_str()).unwrap_or("");
         if ty == "sub" { sub_count += 1; }
@@ -582,8 +567,7 @@ pub fn get_state() -> Value {
         "width": st.width, "height": st.height, "videoCodec": st.video_codec, "audioCodec": st.audio_codec,
         "fileFormat": st.file_format, "hwdec": st.hwdec, "volume": st.volume, "muted": st.muted, "speed": st.speed,
         "eof": st.eof, "subtitleText": st.sub_text, "subtitleVisible": st.sub_visible, "subtitleLabel": sub_label,
-        "subtitleCount": sub_count, "tracks": tracks, "trackSeq": 0, "error": st.error,
-        "cpuSec": cpu_sec, "workingSetMB": ws_mb,
+        "subtitleCount": sub_count, "tracks": tracks, "trackSeq": 0, "error": st.error, "cpuSec": cpu_sec, "workingSetMB": ws_mb,
     })
 }
 pub fn stop() -> Value {
@@ -597,8 +581,7 @@ pub fn stop() -> Value {
     json!({ "ok": true })
 }
 pub fn screenshot(path: &str) -> Value {
-    let ctx = ctx();
-    let mut last_err = String::from("截图失败");
+    let ctx = ctx(); let mut last_err = String::from("截图失败");
     for attempt in 0..12 {
         let _ = std::fs::remove_file(path);
         if let Some(dir) = Path::new(path).parent() { let _ = std::fs::create_dir_all(dir); }

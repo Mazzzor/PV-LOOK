@@ -23,8 +23,7 @@ fn dirs_fallback() -> PathBuf {
 }
 pub fn settings_path() -> PathBuf { settings_dir().join("settings.json") }
 fn backup_corrupt(path: &std::path::Path) -> bool {
-    let bak = path.with_file_name("settings.json.bak");
-    let _ = std::fs::remove_file(&bak);
+    let bak = path.with_file_name("settings.json.bak"); let _ = std::fs::remove_file(&bak);
     std::fs::copy(path, &bak).is_ok()
 }
 pub fn load() -> Value {
@@ -125,8 +124,7 @@ pub fn sanitize(raw: &Value) -> Value {
     out
 }
 pub fn merge_patch(current: &mut Value, patch: &Value) {
-    let clean = sanitize(&json!({ "prefs": patch }));
-    let Some(src) = clean.get("prefs").and_then(|v| v.as_object()) else { return; };
+    let clean = sanitize(&json!({ "prefs": patch })); let Some(src) = clean.get("prefs").and_then(|v| v.as_object()) else { return; };
     let Some(keys) = patch.as_object().map(|o| o.keys().cloned().collect::<Vec<String>>()) else { return; };
     if let Some(dst) = current.get_mut("prefs").and_then(|p| p.as_object_mut()) {
         for k in keys {
@@ -155,11 +153,9 @@ pub fn write(current: &Value) -> std::io::Result<()> {
     }
     if std::fs::rename(&tmp, &path).is_ok() { return Ok(()); }
     /* 回退策略：先备份旧文件，再替换；失败时恢复备份并清理自己的 tmp，绝不在成功前删除唯一有效文件 */
-    let bak = path.with_file_name("settings.json.bak");
-    let had_old = path.exists();
+    let bak = path.with_file_name("settings.json.bak"); let had_old = path.exists();
     if had_old {
-        let _ = std::fs::remove_file(&bak);
-        let _ = std::fs::copy(&path, &bak);
+        let _ = std::fs::remove_file(&bak); let _ = std::fs::copy(&path, &bak);
     }
     match std::fs::rename(&tmp, &path) {
         Ok(()) => {

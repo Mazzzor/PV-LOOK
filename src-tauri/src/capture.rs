@@ -43,15 +43,13 @@ pub fn capture_window_png(hwnd: isize, out_path: &str) -> Result<(), String> {
     {
         use std::ffi::c_void;
         use win::*;
-        let h = hwnd as *mut c_void;
-        let mut rc = Rect { left: 0, top: 0, right: 0, bottom: 0 };
+        let h = hwnd as *mut c_void; let mut rc = Rect { left: 0, top: 0, right: 0, bottom: 0 };
         if unsafe { GetWindowRect(h, &mut rc) } == 0 { return Err("GetWindowRect 失败".into()); }
         let (w, hgt) = (rc.right - rc.left, rc.bottom - rc.top);
         if w <= 0 || hgt <= 0 || w > 16384 || hgt > 16384 { return Err(format!("窗口尺寸无效 {}x{}", w, hgt)); }
         let hdc_screen = unsafe { GetDC(std::ptr::null_mut()) };
         if hdc_screen.is_null() { return Err("GetDC 失败".into()); }
-        let hdc = unsafe { CreateCompatibleDC(hdc_screen) };
-        let hbmp = unsafe { CreateCompatibleBitmap(hdc_screen, w, hgt) };
+        let hdc = unsafe { CreateCompatibleDC(hdc_screen) }; let hbmp = unsafe { CreateCompatibleBitmap(hdc_screen, w, hgt) };
         if hdc.is_null() || hbmp.is_null() {
             unsafe { ReleaseDC(std::ptr::null_mut(), hdc_screen) };
             return Err("创建位图失败".into());
@@ -73,13 +71,11 @@ pub fn capture_window_png(hwnd: isize, out_path: &str) -> Result<(), String> {
             bi_size: 40, bi_width: w, bi_height: -hgt, bi_planes: 1, bi_bit_count: 32,
             bi_compression: 0, bi_size_image: 0, bi_x_pels: 0, bi_y_pels: 0, bi_clr_used: 0, bi_clr_important: 0,
         };
-        let stride = (w as usize) * 4;
-        let mut pixels = vec![0u8; stride * hgt as usize];
+        let stride = (w as usize) * 4; let mut pixels = vec![0u8; stride * hgt as usize];
         let got = unsafe { GetDIBits(hdc_screen, hbmp, 0, hgt as u32, pixels.as_mut_ptr() as *mut c_void, &mut info, 0) };
         cleanup(hdc, old, hbmp, hdc_screen);
         if got == 0 { return Err("GetDIBits 失败".into()); }
-        let row_bytes = (w as usize * 3 + 3) / 4 * 4;
-        let file_size = 14 + 40 + row_bytes * hgt as usize;
+        let row_bytes = (w as usize * 3 + 3) / 4 * 4; let file_size = 14 + 40 + row_bytes * hgt as usize;
         let mut bmp = Vec::with_capacity(file_size);
         bmp.extend_from_slice(b"BM");
         bmp.extend_from_slice(&(file_size as u32).to_le_bytes());

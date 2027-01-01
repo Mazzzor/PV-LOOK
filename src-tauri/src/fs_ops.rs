@@ -81,10 +81,8 @@ pub fn list_folder(cache: &FolderCache, dir: &str) -> Result<FolderData, (String
     list_folder_with_limit(cache, dir, folder_item_limit())
 }
 pub fn list_folder_with_limit(cache: &FolderCache, dir: &str, limit: usize) -> Result<FolderData, (String, String)> {
-    let limit = limit.max(1);
-    let abs = absolute(dir);
-    let key = cache_key(&abs);
-    let fs_dir = long_path(&abs);
+    let limit = limit.max(1); let abs = absolute(dir);
+    let key = cache_key(&abs); let fs_dir = long_path(&abs);
     let dir_meta = std::fs::metadata(&fs_dir).map_err(|e| describe_error(&e, "文件夹"))?;
     if !dir_meta.is_dir() { return Err((format!("{}不是文件夹", abs), "ENOTDIR".into())); }
     let dir_mtime = mtime_ms_of(&dir_meta);
@@ -116,8 +114,7 @@ pub fn list_folder_with_limit(cache: &FolderCache, dir: &str, limit: usize) -> R
     let truncated = image_names.len() > limit;
     if truncated { image_names.truncate(limit); }
     let stat_names = |names: &Vec<String>| -> Vec<Option<std::fs::Metadata>> {
-        let mut out: Vec<Option<std::fs::Metadata>> = vec![None; names.len()];
-        let chunks = names.chunks(64).zip(out.chunks_mut(64));
+        let mut out: Vec<Option<std::fs::Metadata>> = vec![None; names.len()]; let chunks = names.chunks(64).zip(out.chunks_mut(64));
         std::thread::scope(|s| {
             for (name_chunk, out_chunk) in chunks {
                 let abs2 = abs.clone();
@@ -130,8 +127,7 @@ pub fn list_folder_with_limit(cache: &FolderCache, dir: &str, limit: usize) -> R
         });
         out
     };
-    let img_meta = stat_names(&image_names);
-    let dir_meta_list = stat_names(&dir_names);
+    let img_meta = stat_names(&image_names); let dir_meta_list = stat_names(&dir_names);
     let mut items: Vec<FileItem> = Vec::new();
     for (i, n) in image_names.iter().enumerate() {
         if let Some(Some(md)) = img_meta.get(i) {
@@ -156,8 +152,7 @@ pub fn list_folder_with_limit(cache: &FolderCache, dir: &str, limit: usize) -> R
     };
     if let Ok(mut g) = cache.inner.lock() {
         g.tick = g.tick.wrapping_add(1);
-        let tick = g.tick;
-        let entries = data.items.len();
+        let tick = g.tick; let entries = data.items.len();
         if let Some(old) = g.map.remove(&key) { g.total_items = g.total_items.saturating_sub(old.entries); }
         g.map.insert(key, CacheEntry { mtime: dir_mtime, data: data.clone(), last_used: tick, entries });
         g.total_items = g.total_items.saturating_add(entries);
@@ -186,15 +181,13 @@ fn rename_err(err: String, code: Option<String>) -> RenameResult {
     RenameResult { ok: false, error: Some(err), code, item: None, old_path: None }
 }
 pub fn rename_image(cache: &FolderCache, old_path: &str, new_name: &str) -> RenameResult {
-    let abs = absolute(old_path);
-    let old_name = Path::new(&abs).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let abs = absolute(old_path); let old_name = Path::new(&abs).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let validated = match validate_rename(&old_name, new_name) {
         Ok(v) => v,
         Err(e) => return rename_err(e, None),
     };
     let parent = Path::new(&abs).parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let target = parent.join(&validated);
-    let target_str = target.to_string_lossy().to_string();
+    let target = parent.join(&validated); let target_str = target.to_string_lossy().to_string();
     let case_only = validated.to_lowercase() == old_name.to_lowercase();
     if !case_only {
         if let Ok(md) = std::fs::metadata(long_path(&target_str)) {
@@ -224,8 +217,7 @@ fn now_ms() -> f64 {
     std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
 }
 pub fn absolute(p: &str) -> String {
-    let path = Path::new(p);
-    let abs = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
+    let path = Path::new(p); let abs = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
     let trimmed = abs.to_string_lossy().trim_end_matches(['\\', '/']).to_string();
     if trimmed.len() == 2 && trimmed.ends_with(':') { format!("{}\\", trimmed) } else { trimmed }
 }
@@ -267,8 +259,7 @@ pub fn trash_file(cache: &FolderCache, path: &str) -> TrashResult {
             fflags: FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI,
             fanyoperationsaborted: &mut aborted as *mut i32, hnamemappings: core::ptr::null_mut(), lpszoperationtitle: core::ptr::null(),
         };
-        let hr = unsafe { CoInitializeEx(core::ptr::null_mut(), 0x2 | 0x4) };
-        let rc = unsafe { SHFileOperationW(&mut ops) };
+        let hr = unsafe { CoInitializeEx(core::ptr::null_mut(), 0x2 | 0x4) }; let rc = unsafe { SHFileOperationW(&mut ops) };
         if hr >= 0 { unsafe { CoUninitialize() }; }
         (rc, aborted)
     }).join().unwrap_or((-1, 1));

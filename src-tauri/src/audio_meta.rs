@@ -1,29 +1,18 @@
 use serde_json::{json, Value};
 fn b64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let ch = |n: u32| T[((n) >> 18 & 63) as usize] as char;
+    let ch = |n: u32| T[((n >> 18 & 63) as usize)] as char;
     let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
     let mut i = 0;
-    while i + 3 <= data.len() {
-        let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | (data[i + 2] as u32);
+    while i < data.len() {
+        let rem = data.len() - i;
+        let (b0, b1, b2) = (data[i] as u32, if rem > 1 { data[i + 1] as u32 } else { 0 }, if rem > 2 { data[i + 2] as u32 } else { 0 });
+        let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(ch(n));
         out.push(ch(n << 6));
-        out.push(ch(n << 12));
-        out.push(ch(n << 18));
+        if rem > 1 { out.push(ch(n << 12)); } else { out.push('='); }
+        if rem > 2 { out.push(ch(n << 18)); } else { out.push('='); }
         i += 3;
-    }
-    let rem = data.len() - i;
-    if rem == 1 {
-        let n = (data[i] as u32) << 16;
-        out.push(ch(n));
-        out.push(ch(n << 6));
-        out.push_str("==");
-    } else if rem == 2 {
-        let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8);
-        out.push(ch(n));
-        out.push(ch(n << 6));
-        out.push(ch(n << 12));
-        out.push('=');
     }
     out
 }
@@ -33,47 +22,34 @@ pub fn mime_from_cover(head: &[u8], declared: &str) -> String {
     if head.len() >= 12 && &head[0..4] == b"RIFF" && &head[8..12] == b"WEBP" { return "image/webp".into(); }
     if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") { return "image/gif".into(); }
     let d = declared.trim().to_lowercase();
-    if d.contains("png") { "image/png".into() }
-    else if d.contains("webp") { "image/webp".into() }
-    else if d.contains("gif") { "image/gif".into() }
-    else if d.contains("bmp") { "image/bmp".into() }
-    else { "image/jpeg".into() }
+    if d.contains("png") { "image/png".into() } else if d.contains("webp") { "image/webp".into() } else if d.contains("gif") { "image/gif".into() }
+    else if d.contains("bmp") { "image/bmp".into() } else { "image/jpeg".into() }
 }
 fn trim_nul(s: &str) -> String { s.trim_end_matches('\0').trim().to_string() }
 fn decode_id3_text(enc: u8, body: &[u8]) -> String {
     if body.is_empty() { return String::new(); }
     match enc {
         0 => {
-            if let Ok(s) = std::str::from_utf8(body) {
-                if !s.contains('\u{FFFD}') { return trim_nul(s); }
-            }
+            if let Ok(s) = std::str::from_utf8(body) { if !s.contains('\u{FFFD}') { return trim_nul(s); } }
             let (cow, _, _) = encoding_rs::GB18030.decode(body);
             if cow.contains('\u{FFFD}') { trim_nul(&body.iter().map(|&b| b as char).collect::<String>()) } else { trim_nul(&cow) }
         }
         1 => {
             if body.len() < 2 { return String::new(); }
-            let be = body[0] == 0xFE && body[1] == 0xFF;
-            let le = body[0] == 0xFF && body[1] == 0xFE;
-            let (start, enc) = if be { (2, encoding_rs::UTF_16BE) } else if le { (2, encoding_rs::UTF_16LE) } else { (0, encoding_rs::UTF_16LE) };
+            let (start, enc) = match (body[0], body[1]) {
+                (0xFE, 0xFF) => (2, encoding_rs::UTF_16BE), (0xFF, 0xFE) => (2, encoding_rs::UTF_16LE), _ => (0, encoding_rs::UTF_16LE),
+            };
             trim_nul(&enc.decode(&body[start..]).0)
         }
         2 => trim_nul(&encoding_rs::UTF_16BE.decode(body).0),
         _ => trim_nul(&String::from_utf8_lossy(body)),
     }
 }
-fn syncsafe(b: &[u8]) -> usize {
-    ((b[0] as usize & 0x7F) << 21) | ((b[1] as usize & 0x7F) << 14) | ((b[2] as usize & 0x7F) << 7) | (b[3] as usize & 0x7F)
-}
+fn syncsafe(b: &[u8]) -> usize { ((b[0] as usize & 0x7F) << 21) | ((b[1] as usize & 0x7F) << 14) | ((b[2] as usize & 0x7F) << 7) | (b[3] as usize & 0x7F) }
 fn be32(b: &[u8]) -> usize { ((b[0] as usize) << 24) | ((b[1] as usize) << 16) | ((b[2] as usize) << 8) | (b[3] as usize) }
 fn le32(b: &[u8]) -> u32 { (b[0] as u32) | ((b[1] as u32) << 8) | ((b[2] as u32) << 16) | ((b[3] as u32) << 24) }
 #[derive(Debug, Clone, Default)]
-pub struct Id3Info {
-    pub title: String,
-    pub artist: String,
-    pub album: String,
-    pub cover: Option<(String, Vec<u8>)>, // (mime, data)
-    pub tag_end: usize,
-}
+pub struct Id3Info { pub title: String, pub artist: String, pub album: String, pub cover: Option<(String, Vec<u8>)>, pub tag_end: usize }
 pub fn parse_id3v2(buf: &[u8]) -> Option<Id3Info> {
     if buf.len() < 10 || &buf[0..3] != b"ID3" { return None; }
     let (major, flags, size) = (buf[3], buf[5], syncsafe(&buf[6..10]));
@@ -88,26 +64,16 @@ pub fn parse_id3v2(buf: &[u8]) -> Option<Id3Info> {
     while pos + hdr_len <= end {
         let id = &buf[pos..pos + id_len];
         if id.iter().all(|&c| c == 0) { break; }
-        let fsize = if major == 2 {
-            ((buf[pos + 3] as usize) << 16) | ((buf[pos + 4] as usize) << 8) | (buf[pos + 5] as usize)
-        } else if major == 4 {
-            syncsafe(&buf[pos + 4..pos + 8])
-        } else {
-            be32(&buf[pos + 4..pos + 8])
-        };
+        let fsize = if major == 2 { ((buf[pos + 3] as usize) << 16) | ((buf[pos + 4] as usize) << 8) | (buf[pos + 5] as usize) }
+            else if major == 4 { syncsafe(&buf[pos + 4..pos + 8]) } else { be32(&buf[pos + 4..pos + 8]) };
         let (body_start, body_end) = (pos + hdr_len, (pos + hdr_len + fsize).min(end));
-        if body_end <= body_start {
-            pos = body_start;
-            continue;
-        }
+        if body_end <= body_start { pos = body_start; continue; }
         let body = &buf[body_start..body_end];
         match String::from_utf8_lossy(id).as_ref() {
             "TIT2" | "TT2" => info.title = decode_id3_text(body[0], &body[1..]),
             "TPE1" | "TP1" => info.artist = decode_id3_text(body[0], &body[1..]),
             "TALB" | "TAL" => info.album = decode_id3_text(body[0], &body[1..]),
-            "APIC" | "PIC" => {
-                if info.cover.is_none() { info.cover = parse_apic(major, body); }
-            }
+            "APIC" | "PIC" => if info.cover.is_none() { info.cover = parse_apic(major, body); },
             _ => {}
         }
         pos = body_end;
@@ -116,8 +82,7 @@ pub fn parse_id3v2(buf: &[u8]) -> Option<Id3Info> {
 }
 fn parse_apic(major: u8, body: &[u8]) -> Option<(String, Vec<u8>)> {
     if body.len() < 6 { return None; }
-    let enc = body[0];
-    let mut p = 1usize;
+    let (enc, mut p) = (body[0], 1usize);
     let declared: String;
     if major == 2 {
         if p + 3 > body.len() { return None; }
@@ -139,18 +104,12 @@ fn parse_apic(major: u8, body: &[u8]) -> Option<(String, Vec<u8>)> {
         while p < body.len() && body[p] != 0 { p += 1; }
         p = (p + 1).min(body.len());
     }
-    if p >= body.len() { return None; }
-    let data = &body[p..];
-    if data.len() < 16 { return None; }
-    Some((mime_from_cover(data, &declared), data.to_vec()))
+    if p >= body.len() || body.len() - p < 16 { return None; }
+    Some((mime_from_cover(&body[p..], &declared), body[p..].to_vec()))
 }
 pub fn parse_mpeg_frame_header(b: &[u8]) -> Option<(u32, u32, u32)> {
     if b.len() < 4 || b[0] != 0xFF || (b[1] & 0xE0) != 0xE0 { return None; }
-    let version = (b[1] >> 3) & 0x03; // 0=2.5, 2=2, 3=1
-    let layer = (b[1] >> 1) & 0x03; // 1=III, 2=II, 3=I
-    let br_idx = (b[2] >> 4) & 0x0F;
-    let sr_idx = (b[2] >> 2) & 0x03;
-    let ch_mode = (b[3] >> 6) & 0x03;
+    let (version, layer, br_idx, sr_idx, ch_mode) = ((b[1] >> 3) & 0x03, (b[1] >> 1) & 0x03, (b[2] >> 4) & 0x0F, (b[2] >> 2) & 0x03, (b[3] >> 6) & 0x03);
     if version == 1 || layer == 0 || br_idx == 0 || br_idx == 15 || sr_idx == 3 { return None; }
     const BR1_L1: [u32; 16] = [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0];
     const BR1_L2: [u32; 16] = [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0];
@@ -182,8 +141,7 @@ fn parse_flac(buf: &[u8]) -> Option<Value> {
         let hdr = buf[pos];
         let (last, btype) = ((hdr & 0x80) != 0, hdr & 0x7F);
         let size = ((buf[pos + 1] as usize) << 16) | ((buf[pos + 2] as usize) << 8) | (buf[pos + 3] as usize);
-        let bs = pos + 4;
-        let be = (bs + size).min(buf.len());
+        let (bs, be) = (pos + 4, (pos + 4 + size).min(buf.len()));
         if be <= bs { break; }
         let body = &buf[bs..be];
         match btype {
@@ -219,19 +177,16 @@ fn parse_flac(buf: &[u8]) -> Option<Value> {
                 }
             }
             6 if body.len() >= 32 => {
-                let mut p = 8usize;
                 let mlen = be32(&body[4..8]);
-                p += mlen;
                 let mime = String::from_utf8_lossy(&body[8..8 + mlen]).to_string();
+                let p = 8 + mlen;
                 if p + 4 <= body.len() {
-                    let dlen = be32(&body[p..p + 4]);
-                    p += 4 + dlen;
-                    if p + 20 <= body.len() {
-                        p += 16;
-                        let ilen = be32(&body[p..p + 4]);
-                        p += 4;
-                        if p + ilen <= body.len() && ilen >= 16 && cover.is_none() {
-                            cover = Some((mime_from_cover(&body[p..p + ilen], &mime), body[p..p + ilen].to_vec()));
+                    let q = p + 4 + be32(&body[p..p + 4]);
+                    if q + 20 <= body.len() {
+                        let ilen = be32(&body[q + 16..q + 20]);
+                        let start = q + 20;
+                        if start + ilen <= body.len() && ilen >= 16 && cover.is_none() {
+                            cover = Some((mime_from_cover(&body[start..start + ilen], &mime), body[start..start + ilen].to_vec()));
                         }
                     }
                 }
@@ -251,8 +206,7 @@ fn parse_wav(buf: &[u8]) -> Option<Value> {
     if buf.len() < 12 || &buf[0..4] != b"RIFF" || &buf[8..12] != b"WAVE" { return None; }
     let mut pos = 12usize;
     let mut out = json!({ "ok": true, "format": "WAV" });
-    let mut byte_rate = 0u32;
-    let mut data_size = 0u32;
+    let (mut byte_rate, mut data_size) = (0u32, 0u32);
     while pos + 8 <= buf.len() {
         let id = &buf[pos..pos + 4];
         let size = le32(&buf[pos + 4..pos + 8]);
@@ -273,8 +227,7 @@ fn parse_wav(buf: &[u8]) -> Option<Value> {
 }
 fn read_head(path: &str, max: usize) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
-    let lp = crate::fs_ops::long_path(path);
-    let mut f = std::fs::File::open(&lp)?;
+    let mut f = std::fs::File::open(&crate::fs_ops::long_path(path))?;
     let mut buf = vec![0u8; max];
     let mut n = 0usize;
     loop {

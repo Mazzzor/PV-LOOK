@@ -1,8 +1,7 @@
 (function () {
   'use strict';
   try { if (window.potApi && window.potApi.debug) window.potApi.debug('app.js start'); } catch (e) { /* ignore */ }
-  const core = window.PlayerCore;
-  const api = window.potApi;
+  const core = window.PlayerCore, api = window.potApi;
   const $ = (sel) => document.querySelector(sel);
   function mk(tag, cls, text) {
     const el = document.createElement(tag);
@@ -11,18 +10,23 @@
     return el;
   }
   const els = {};
-  'menubar stage-wrap stage preview image video-layer video video-subtitle video-spinner video-spinner-text video-msg video-bigplay audio-layer audio-cover-img audio-title audio-artist audio-album audio-file audio-bigplay empty-state empty-title empty-sub empty-open-file empty-open-folder error-state error-name drop-overlay grid-view grid-info grid-list grid-inner grid-empty sidebar side-title playlist-wrap playlist pl-sticky side-empty tab-album tab-tree album-badge album-wrap album-list album-empty btn-sidebar-close btn-tree-add btn-tree-remove btn-tree-sort tree-search btn-prev btn-slideshow btn-next interval-select ctl-video btn-v-mute video-volume video-speed btn-v-sub progress-buffered progress-wrap progress-track progress-fill progress-text btn-zoom-out zoom-label btn-zoom-in btn-fit btn-actual btn-rotate-left btn-rotate-right btn-grid btn-rename btn-delete btn-fullscreen st-name st-dims st-index st-zoom st-video modal-root toast'.split(' ').forEach((id) => { els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = document.getElementById(id); });
-  els.treePane = document.getElementById('side-tree-pane');
-  els.albumPane = document.getElementById('side-album-pane');
+  ('menubar stage-wrap stage preview image video-layer video video-subtitle video-spinner video-spinner-text video-msg video-bigplay ' +
+    'audio-layer audio-cover-img audio-title audio-artist audio-album audio-file audio-bigplay empty-state empty-title empty-sub empty-open-file ' +
+    'empty-open-folder error-state error-name drop-overlay grid-view grid-info grid-list grid-inner grid-empty sidebar side-title playlist-wrap ' +
+    'playlist pl-sticky side-empty tab-album tab-tree album-badge album-wrap album-list album-empty btn-sidebar-close btn-tree-add btn-tree-remove ' +
+    'btn-tree-sort tree-search btn-prev btn-slideshow btn-next interval-select ctl-video btn-v-mute video-volume video-speed btn-v-sub ' +
+    'progress-buffered progress-wrap progress-track progress-fill progress-text btn-zoom-out zoom-label btn-zoom-in btn-fit btn-actual ' +
+    'btn-rotate-left btn-rotate-right btn-grid btn-rename btn-delete btn-fullscreen st-name st-dims st-index st-zoom st-video modal-root toast')
+    .split(' ').forEach((id) => { els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = document.getElementById(id); });
+  Object.assign(els, { treePane: document.getElementById('side-tree-pane'), albumPane: document.getElementById('side-album-pane') });
   const LIMITS = {
     blobMaxBytes: 160 * 1024 * 1024, blobMaxEntries: 16, blobMaxSingleBytes: 48 * 1024 * 1024, prefetchMaxBlobBytes: 24 * 1024 * 1024,
     thumbMaxBytes: 48 * 1024 * 1024, thumbMaxEntries: 400, thumbConcurrency: 4, thumbWidth: 320, thumbMaxHeight: 480,
     previewMaxDim: 1600, probeCacheEntries: 600,
   };
-  const PERF_KEYS = ['fullLoads', 'fullFromCache', 'blobFetches', 'blobFetchBytes', 'blobCacheHits', 'blobCacheMisses', 'blobEvictions',
-    'previewShown', 'previewFromThumb', 'previewFromBlob', 'previewCancelled', 'previewFailed', 'thumbsRequested', 'thumbsDecoded',
-    'thumbsFailed', 'thumbsCanceled', 'thumbsCacheHits', 'thumbEvictions', 'prefetches', 'prefetchSkips', 'playlistWindows',
-    'gridWindows', 'playlistRowsRendered', 'playlistRowsTotal', 'gridCellsRendered'];
+  const PERF_KEYS = ('fullLoads fullFromCache blobFetches blobFetchBytes blobCacheHits blobCacheMisses blobEvictions previewShown previewFromThumb ' +
+    'previewFromBlob previewCancelled previewFailed thumbsRequested thumbsDecoded thumbsFailed thumbsCanceled thumbsCacheHits thumbEvictions ' +
+    'prefetches prefetchSkips playlistWindows gridWindows playlistRowsRendered playlistRowsTotal gridCellsRendered').split(' ');
   const perfStats = { lastFullLoadMs: null, lastFirstContentMs: null, lastBlobWaitMs: null, lastDecodeMs: null, errors: 0, searchRebuilds: 0, treeDataPurged: 0 };
   PERF_KEYS.forEach((k) => { perfStats[k] = 0; });
   const SVG_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">';
@@ -62,14 +66,12 @@
     return iconTemplates[name] ? iconTemplates[name].cloneNode(true) : document.createTextNode('');
   }
   function initIcons() {
-    const apply = (sel, attr, wrap) => {
+    for (const [sel, attr, wrap] of [['[data-icon]', 'data-icon', false], ['[data-icon-text]', 'data-icon-text', true]]) {
       document.querySelectorAll(sel).forEach((el) => {
         const svg = ICONS[el.getAttribute(attr)];
         if (svg) el.innerHTML = wrap ? svg + '<span>' + el.textContent + '</span>' : svg;
       });
-    };
-    apply('[data-icon]', 'data-icon', false);
-    apply('[data-icon-text]', 'data-icon-text', true);
+    }
   }
   const state = {
     folder: null, folderName: '', folderSource: null, folderSeq: 0, items: [], index: -1, view: 'single', gridSelected: -1,
@@ -84,8 +86,7 @@
       active: false, ready: false, loading: false, mode: '', engine: '', gen: 0, jobId: 0, converting: false, convertProgress: 0,
       convertMode: '', seekOffset: 0, seekPending: null, seekDeadline: 0, probe: null, fallbackTried: false, duration: 0,
       currentTime: 0, buffered: 0, width: 0, height: 0, paused: true, ended: false, error: null, src: '', lastSaveAt: 0, kind: '',
-      meta: null, streaming: false, streamProgress: 0, url: '', chunked: false, seekTarget: 0, cacheUrl: '', cacheDone: false,
-      streamJobId: 0, baseTime: 0, seekBusy: false, hwdec: '',
+      meta: null, hwdec: '',
     },
     sub: { enabled: true, size: 28, delayMs: 0, cues: [], label: '', lastText: '', items: [], activeSource: null },
     videoWaiters: [],
@@ -102,21 +103,16 @@
     lastRevealPath: '', lastCopyPath: '', drag: null, loadWaiters: [], contentWaiters: [],
   };
   let appInfo = null;
-  function samePath(a, b) {
-    return String(a || '').replace(/\//g, '\\').toLowerCase() === String(b || '').replace(/\//g, '\\').toLowerCase();
-  }
-  function fileUrl(p, v) { return api.fileUrl(p, v); }
-  function videoUrl(p, v) { return api.videoUrl ? api.videoUrl(p, v) : ''; }
-  function itemIsVideo(item) { return !!item && core.isVideoFile(item.name); }
-  function currentIsVideo() { return itemIsVideo(currentItem()); }
-  function itemIsAudio(item) { return !!item && core.isAudioFile(item.name); }
-  function currentIsPlayable() { return !!(state.video.active); }
-  function currentItem() { return state.index >= 0 && state.index < state.items.length ? state.items[state.index] : null; }
-  function effSize() { return core.effectiveSize(state.naturalW, state.naturalH, state.rotation); }
+  const samePath = (a, b) => String(a || '').replace(/\//g, '\\').toLowerCase() === String(b || '').replace(/\//g, '\\').toLowerCase();
+  const fileUrl = (p, v) => api.fileUrl(p, v);
+  const videoUrl = (p, v) => (api.videoUrl ? api.videoUrl(p, v) : '');
+  const itemIsVideo = (item) => !!item && core.isVideoFile(item.name), currentIsVideo = () => itemIsVideo(currentItem());
+  const itemIsAudio = (item) => !!item && core.isAudioFile(item.name), currentIsPlayable = () => !!state.video.active;
+  const currentItem = () => (state.index >= 0 && state.index < state.items.length ? state.items[state.index] : null);
+  const effSize = () => core.effectiveSize(state.naturalW, state.naturalH, state.rotation);
   let toastTimer = 0;
   function showToast(msg) {
-    els.toast.textContent = msg;
-    els.toast.hidden = false;
+    Object.assign(els.toast, { textContent: msg, hidden: false });
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { els.toast.hidden = true; }, 2200);
   }
@@ -134,44 +130,31 @@
   }
   function oldestKeyOf(map) {
     let oldestKey = null, oldest = Infinity;
-    for (const entry of map) {
-      if (entry[1].used < oldest) { oldest = entry[1].used; oldestKey = entry[0]; }
+    for (const [k, e] of map) {
+      if (e.used < oldest) { oldest = e.used; oldestKey = k; }
     }
     return oldestKey;
   }
-  function revokeUrl(url) { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }
-  function safeAbort(ctrl) { try { ctrl.abort(); } catch (e) { /* ignore */ } }
+  const revokeUrl = (url) => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } };
+  const safeAbort = (ctrl) => { try { ctrl.abort(); } catch (e) { /* ignore */ } };
+  const itemKey = (item) => item.path + '\u0000' + item.mtimeMs, thumbKey = itemKey;
   const probeCache = new Map();
-  function itemKey(item) { return item.path + '\u0000' + item.mtimeMs; }
-  function thumbKey(item) { return itemKey(item); }
   function probeCacheGet(item) {
-    const k = itemKey(item);
-    const v = probeCache.get(k);
+    const k = itemKey(item), v = probeCache.get(k);
     if (v) { probeCache.delete(k); probeCache.set(k, v); }
     return v || null;
   }
   function probeCacheSet(item, dims) {
-    const k = itemKey(item);
-    probeCache.set(k, dims);
-    while (probeCache.size > LIMITS.probeCacheEntries) {
-      probeCache.delete(probeCache.keys().next().value);
-    }
+    probeCache.set(itemKey(item), dims);
+    while (probeCache.size > LIMITS.probeCacheEntries) probeCache.delete(probeCache.keys().next().value);
   }
   const blobCache = new Map(); // key -> {blob, bytes, used, url}
-  let blobCacheBytes = 0;
-  let blobClock = 0;
+  let blobCacheBytes = 0, blobClock = 0;
   const blobInflight = new Map();
   function blobCacheGet(key) {
     const e = blobCache.get(key);
-    if (!e) return null;
-    e.used = ++blobClock;
-    return e;
-  }
-  function revokeEntryUrl(entry) {
-    if (entry && entry.url) {
-      revokeUrl(entry.url);
-      entry.url = null;
-    }
+    if (e) e.used = ++blobClock;
+    return e || null;
   }
   function blobEntryUrl(entry) {
     if (!entry.url) entry.url = URL.createObjectURL(entry.blob);
@@ -180,15 +163,15 @@
   function blobCacheSet(key, blob) {
     if (!blob || blob.size > LIMITS.blobMaxSingleBytes) return null;
     const old = blobCache.get(key);
-    if (old) { revokeEntryUrl(old); blobCacheBytes -= old.bytes; blobCache.delete(key); }
-    const entry = { blob: blob, bytes: blob.size, used: ++blobClock, url: null };
+    if (old) { revokeUrl(old.url); blobCacheBytes -= old.bytes; blobCache.delete(key); }
+    const entry = { blob, bytes: blob.size, used: ++blobClock, url: null };
     blobCache.set(key, entry);
     blobCacheBytes += blob.size;
     while (blobCache.size > LIMITS.blobMaxEntries || blobCacheBytes > LIMITS.blobMaxBytes) {
       const oldestKey = oldestKeyOf(blobCache);
       if (oldestKey == null) break;
       const victim = blobCache.get(oldestKey);
-      revokeEntryUrl(victim);
+      revokeUrl(victim.url);
       blobCacheBytes -= victim.bytes;
       blobCache.delete(oldestKey);
       perfStats.blobEvictions++;
@@ -196,8 +179,7 @@
     return entry;
   }
   async function getBlob(item) {
-    const key = itemKey(item);
-    const hit = blobCacheGet(key);
+    const key = itemKey(item), hit = blobCacheGet(key);
     if (hit) {
       perfStats.blobCacheHits++;
       return { blob: hit.blob, hit: true, entry: hit };
@@ -221,18 +203,14 @@
         }
       })();
       blobInflight.set(key, p);
-      const done = () => { blobInflight.delete(key); };
-      p.then(done, done);
+      p.then(() => blobInflight.delete(key), () => blobInflight.delete(key));
     }
     const blob = await p;
-    return { blob: blob, hit: false, entry: blobCacheGet(key) };
+    return { blob, hit: false, entry: blobCacheGet(key) };
   }
   const thumbCache = new Map(); // key -> {url, bytes, w, h, used}
-  let thumbCacheBytes = 0;
-  let thumbClock = 0;
-  const thumbQueue = []; // 待解码任务
-  const thumbActiveJobs = new Set();
-  const thumbJobsByKey = new Map(); // key -> job
+  let thumbCacheBytes = 0, thumbClock = 0;
+  const thumbQueue = [], thumbActiveJobs = new Set(), thumbJobsByKey = new Map();
   function thumbCacheGet(item) {
     const e = thumbCache.get(thumbKey(item));
     if (e) e.used = ++thumbClock;
@@ -240,7 +218,7 @@
   }
   function thumbCacheSet(key, url, bytes, w, h) {
     if (thumbCache.has(key)) return;
-    thumbCache.set(key, { url: url, bytes: bytes, w: w, h: h, used: ++thumbClock });
+    thumbCache.set(key, { url, bytes, w, h, used: ++thumbClock });
     thumbCacheBytes += bytes;
     while (thumbCache.size > LIMITS.thumbMaxEntries || thumbCacheBytes > LIMITS.thumbMaxBytes) {
       const oldestKey = oldestKeyOf(thumbCache);
@@ -251,6 +229,14 @@
       revokeUrl(e.url);
       perfStats.thumbEvictions++;
     }
+  }
+  function cancelThumbJob(job) {
+    if (job.cancelled) return;
+    job.cancelled = true;
+    const idx = thumbQueue.indexOf(job);
+    if (idx >= 0) thumbQueue.splice(idx, 1);
+    thumbJobsByKey.delete(job.key);
+    perfStats.thumbsCanceled++;
   }
   function clearThumbCache() {
     for (const job of thumbQueue.slice()) cancelThumbJob(job);
@@ -265,14 +251,6 @@
     thumbCache.clear();
     thumbCacheBytes = 0;
   }
-  function cancelThumbJob(job) {
-    if (job.cancelled) return;
-    job.cancelled = true;
-    const idx = thumbQueue.indexOf(job);
-    if (idx >= 0) thumbQueue.splice(idx, 1);
-    thumbJobsByKey.delete(job.key);
-    perfStats.thumbsCanceled++;
-  }
   function requestThumb(item, slot) {
     const key = thumbKey(item);
     slot.key = key;
@@ -285,7 +263,7 @@
     }
     let job = thumbJobsByKey.get(key);
     if (!job) {
-      job = { key: key, item: item, refs: new Set(), cancelled: false, controller: null, state: 'queued' };
+      job = { key, item, refs: new Set(), cancelled: false, controller: null, state: 'queued' };
       thumbJobsByKey.set(key, job);
       thumbQueue.push(job);
     }
@@ -295,8 +273,8 @@
     pumpThumbQueue();
   }
   function releaseThumb(slot) {
-    if (!slot || !slot.thumbJob) return;
-    const job = slot.thumbJob;
+    const job = slot && slot.thumbJob;
+    if (!job) return;
     slot.thumbJob = null;
     job.refs.delete(slot);
     if (job.refs.size !== 0) return;
@@ -329,14 +307,11 @@
     const url = URL.createObjectURL(blob);
     try {
       const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
+      Object.assign(img, { decoding: 'async', src: url });
       if (typeof img.decode === 'function') await img.decode();
       else await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(new Error('decode failed')); });
-      const w0 = img.naturalWidth || LIMITS.thumbWidth;
-      const h0 = img.naturalHeight || Math.round(LIMITS.thumbWidth * 0.75);
-      let tw = LIMITS.thumbWidth;
-      let th = Math.max(1, Math.round(tw * h0 / w0));
+      const w0 = img.naturalWidth || LIMITS.thumbWidth, h0 = img.naturalHeight || Math.round(LIMITS.thumbWidth * 0.75);
+      let tw = LIMITS.thumbWidth, th = Math.max(1, Math.round(tw * h0 / w0));
       if (th > LIMITS.thumbMaxHeight) { th = LIMITS.thumbMaxHeight; tw = Math.max(1, Math.round(th * w0 / h0)); }
       const cvs = new OffscreenCanvas(tw, th);
       cvs.getContext('2d').drawImage(img, 0, 0, tw, th);
@@ -346,13 +321,11 @@
     }
   }
   async function decodeThumbJob(job) {
-    const item = job.item;
-    const controller = new AbortController();
+    const item = job.item, controller = new AbortController();
     job.controller = controller;
     const thumbTimer = setTimeout(() => safeAbort(controller), 15000);
     try {
-      let res = null;
-      let lastErr = null;
+      let res = null, lastErr = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           res = await fetch(fileUrl(item.path, item.mtimeMs), { signal: controller.signal });
@@ -365,8 +338,7 @@
           break;
         } catch (err) {
           lastErr = err;
-          const aborted = !!(err && err.name === 'AbortError');
-          if (!core.thumbShouldRetry(attempt, aborted, job.cancelled)) throw err;
+          if (!core.thumbShouldRetry(attempt, !!(err && err.name === 'AbortError'), job.cancelled)) throw err;
           await new Promise((r) => setTimeout(r, 250));
           if (job.cancelled) throw err;
           res = null;
@@ -429,7 +401,7 @@
     }
   }
   function invalidatePath(p) {
-    deleteKeysByPath(blobCache, p, (e) => { revokeEntryUrl(e); blobCacheBytes -= e.bytes; });
+    deleteKeysByPath(blobCache, p, (e) => { revokeUrl(e.url); blobCacheBytes -= e.bytes; });
     deleteKeysByPath(thumbCache, p, (e) => { thumbCacheBytes -= e.bytes; revokeUrl(e.url); });
     deleteKeysByPath(probeCache, p, null);
     for (const job of thumbQueue.slice()) {
@@ -495,13 +467,11 @@
       { label: '关于 PV LOOK', cmd: 'about' },
     ],
   };
-  let openMenuKey = null;
-  let menuDropdownEl = null;
+  let openMenuKey = null, menuDropdownEl = null;
   function ensureMenuDropdown() {
     if (menuDropdownEl && menuDropdownEl.isConnected) return menuDropdownEl;
     const dd = mk('div', 'dropdown');
-    dd.id = 'menu-dropdown';
-    dd.hidden = true;
+    Object.assign(dd, { id: 'menu-dropdown', hidden: true });
     dd.addEventListener('click', (e) => e.stopPropagation());
     dd.addEventListener('contextmenu', (e) => e.preventDefault());
     document.body.appendChild(dd);
@@ -523,15 +493,11 @@
     ensureMenuDropdown();
   }
   function positionMenuDropdown(key, dd) {
-    const wrap = els.menubar.querySelector('.menu[data-menu="' + key + '"]');
-    const btn = wrap && wrap.querySelector('.menu-btn');
+    const wrap = els.menubar.querySelector('.menu[data-menu="' + key + '"]'), btn = wrap && wrap.querySelector('.menu-btn');
     if (!btn || !dd) return;
-    const r = btn.getBoundingClientRect();
-    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
-    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-    const margin = 4;
-    dd.style.left = '0px';
-    dd.style.top = '0px';
+    const r = btn.getBoundingClientRect(), vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0, margin = 4;
+    Object.assign(dd.style, { left: '0px', top: '0px' });
     const d = dd.getBoundingClientRect();
     let left = r.left;
     if (left + d.width > vw - margin) left = vw - d.width - margin;
@@ -539,8 +505,7 @@
     let top = r.bottom - 2;
     if (top + d.height > vh - margin) top = vh - d.height - margin;
     if (top < margin) top = margin;
-    dd.style.left = Math.round(left) + 'px';
-    dd.style.top = Math.round(top) + 'px';
+    Object.assign(dd.style, { left: Math.round(left) + 'px', top: Math.round(top) + 'px' });
   }
   function openMenu(key) {
     if (!MENUS[key]) return;
@@ -551,8 +516,7 @@
     });
     const dd = ensureMenuDropdown();
     fillDropdown(dd, MENUS[key]);
-    dd.hidden = false;
-    dd.scrollTop = 0;
+    Object.assign(dd, { hidden: false, scrollTop: 0 });
     positionMenuDropdown(key, dd);
   }
   function closeMenus() {
@@ -566,8 +530,7 @@
       if (it.sep) { dd.appendChild(mk('div', 'menu-sep')); return; }
       if (it.section) { dd.appendChild(mk('div', 'menu-section', it.section)); return; }
       const row = mk('button', 'menu-item');
-      row.type = 'button';
-      row.disabled = it.enabled ? !it.enabled() : false;
+      Object.assign(row, { type: 'button', disabled: it.enabled ? !it.enabled() : false });
       const check = mk('span', 'menu-check', it.check && it.check() ? '✓' : '');
       const label = mk('span', 'menu-label', it.label);
       const accel = mk('span', 'menu-accel', it.accel || '');
@@ -638,8 +601,7 @@
   }
   async function openFolder(folder, opts) {
     const options = opts || {};
-    const source = options.source || 'external';
-    const collectMode = (options.collectAlbum === 'folder' || options.collectAlbum === 'file') ? options.collectAlbum : false;
+    const source = options.source || 'external', collectMode = (options.collectAlbum === 'folder' || options.collectAlbum === 'file') ? options.collectAlbum : false;
     const seq = ++state.folderSeq;
     let res;
     if (options.prefetched) {
@@ -685,14 +647,9 @@
     state.albumSelectedKey = '';
     if (state.slideshow.active) pauseSlideshow();
     const folderChanged = !state.folder || !samePath(state.folder, res.folder);
-    state.folder = res.folder;
-    state.folderName = res.name || baseName(res.folder);
-    state.folderSource = source;
-    state.gridSelected = -1;
+    Object.assign(state, { folder: res.folder, folderName: res.name || baseName(res.folder), folderSource: source, gridSelected: -1 });
     state.prefs.lastFolder = res.folder;
-    if (folderChanged) {
-      clearThumbCache();
-    }
+    if (folderChanged) clearThumbCache();
     const dataForTree = { folder: res.folder, name: res.name || baseName(res.folder), items: res.items || [], dirs: res.dirs || [], mtimeMs: res.mtimeMs };
     const nodeForFolder = source === 'tree' ? state.tree.nodes.get(pathKey(res.folder)) : null;
     if (nodeForFolder) {
@@ -762,9 +719,7 @@
     ws.forEach((resolve) => resolve(info));
   }
   function waitContent() {
-    if (state.contentState !== 'pending') {
-      return Promise.resolve(state.lastContent || { kind: state.contentState, ms: 0 });
-    }
+    if (state.contentState !== 'pending') return Promise.resolve(state.lastContent || { kind: state.contentState, ms: 0 });
     return new Promise((resolve) => state.contentWaiters.push(resolve));
   }
   function releaseDisplayUrl() {
@@ -778,10 +733,7 @@
     if (state.previewOwnedUrl) {
       try { URL.revokeObjectURL(state.previewOwnedUrl); } catch (e) { /* ignore */ }
     }
-    state.previewOwnedUrl = null;
-    state.previewUrl = null;
-    state.previewVisible = false;
-    state.previewSource = '';
+    Object.assign(state, { previewOwnedUrl: null, previewUrl: null, previewVisible: false, previewSource: '' });
     els.preview.classList.remove('ready');
     if (els.preview.getAttribute('src')) els.preview.removeAttribute('src');
   }
@@ -795,15 +747,8 @@
       revokeUrl(state.previewOwnedUrl);
       state.previewOwnedUrl = null;
     }
-    state.previewUrl = url;
-    state.previewOwnedUrl = ownsUrl ? url : null;
-    state.previewSource = source;
-    state.previewLogicalW = logicalW || 0;
-    state.previewLogicalH = logicalH || 0;
-    if (!state.naturalW || !state.naturalH) {
-      state.naturalW = logicalW || 0;
-      state.naturalH = logicalH || 0;
-    }
+    Object.assign(state, { previewUrl: url, previewOwnedUrl: ownsUrl ? url : null, previewSource: source, previewLogicalW: logicalW || 0, previewLogicalH: logicalH || 0 });
+    if (!state.naturalW || !state.naturalH) Object.assign(state, { naturalW: logicalW || 0, naturalH: logicalH || 0 });
     if (!state.previewVisible) {
       state.previewVisible = true;
       perfStats.previewShown++;
@@ -827,13 +772,11 @@
     els.preview.src = url;
   }
   async function generatePreview(blob, dims, token) {
-    const mySeq = previewSeq;
-    const stale = () => mySeq !== previewSeq || token !== state.loadSeq;
+    const mySeq = previewSeq, stale = () => mySeq !== previewSeq || token !== state.loadSeq;
     try {
       const maxDim = LIMITS.previewMaxDim;
       let bmp;
-      const w = dims ? dims.width : 0;
-      const h = dims ? dims.height : 0;
+      const w = dims ? dims.width : 0, h = dims ? dims.height : 0;
       if (w && h) {
         bmp = w >= h
           ? await createImageBitmap(blob, { resizeWidth: Math.min(w, maxDim), resizeQuality: 'medium' })
@@ -847,8 +790,7 @@
         }
       }
       if (stale()) { bmp.close(); perfStats.previewCancelled++; return; }
-      const pw = bmp.width;
-      const ph = bmp.height;
+      const pw = bmp.width, ph = bmp.height;
       let outBlob = null;
       if (typeof OffscreenCanvas !== 'undefined') {
         const cvs = new OffscreenCanvas(pw, ph);
@@ -872,8 +814,7 @@
     const i = core.clamp(index, 0, state.items.length - 1);
     const prevItem = currentItem();
     if (state.video.active && prevItem) saveVideoPos(prevItem.path, state.video.engine === 'mpv' ? (state.video.currentTime || 0) : (videoEl.currentTime || 0), true);
-    state.index = i;
-    state.gridSelected = i;
+    Object.assign(state, { index: i, gridSelected: i });
     const item = state.items[i];
     if (itemIsVideo(item) || itemIsAudio(item)) { loadVideo(i, item); return; }
     stopVideo();
@@ -886,8 +827,7 @@
     hidePreview(true);
     els.errorState.hidden = true;
     els.emptyState.hidden = true;
-    els.image.style.left = '50%';
-    els.image.style.top = '50%';
+    Object.assign(els.image.style, { left: '50%', top: '50%' });
     els.image.style.transform = 'translate(-50%, -50%) scale(1) rotate(0deg)';
     state.slideshow.elapsedMs = 0;
     if (state.slideshow.active) { scheduleSlideshowTimer(); startProgressRaf(); }
@@ -899,8 +839,7 @@
   }
   const PROBE_WAIT_BYTES = 1536 * 1024; /* ≥1.5MB 的文件才等待文件头探测（用于大图判定）；小图直接出图 */
   async function runLoadPipeline(item, token) {
-    const bytes = item.size || 0;
-    const pipeStartAt = performance.now();
+    const bytes = item.size || 0, pipeStartAt = performance.now();
     let dims = probeCacheGet(item);
     if (!dims && bytes >= PROBE_WAIT_BYTES) {
       try { dims = await api.probeImage(item.path); } catch (e) { dims = null; }
@@ -908,15 +847,13 @@
       if (token !== state.loadSeq) return;
     }
     if (dims && state.imageState === 'loading' && (!state.naturalW || !state.naturalH)) {
-      state.naturalW = dims.width;
-      state.naturalH = dims.height;
+      Object.assign(state, { naturalW: dims.width, naturalH: dims.height });
       updateStatus();
     }
     const stale = () => token !== state.loadSeq;
     const failDecode = (err) => { if (!stale()) failLoad(token, (err && err.message) || '解码失败'); };
     if (core.needsProgressivePreview({ width: dims ? dims.width : 0, height: dims ? dims.height : 0, bytes: bytes })) {
-      const key = itemKey(item);
-      const cached = blobCacheGet(key);
+      const key = itemKey(item), cached = blobCacheGet(key);
       const thumb = dims ? thumbCacheGet(item) : null;
       if (thumb && dims) showPreview(thumb.url, dims.width, dims.height, 'thumb', false);
       if (cached) {
@@ -963,9 +900,7 @@
   }
   function failLoad(token, message) {
     if (token !== state.loadSeq) return;
-    state.imageState = 'error';
-    state.naturalW = 0;
-    state.naturalH = 0;
+    Object.assign(state, { imageState: 'error', naturalW: 0, naturalH: 0 });
     els.image.classList.remove('ready');
     hidePreview(true);
     releaseDisplayUrl();
@@ -978,14 +913,11 @@
   }
   function onImageLoad() {
     if (!els.image.getAttribute('src')) return;
-    const w = els.image.naturalWidth || 0;
-    const h = els.image.naturalHeight || 0;
+    const w = els.image.naturalWidth || 0, h = els.image.naturalHeight || 0;
     if (!w || !h) { onImageError(); return; }
     const ms = performance.now() - state.loadStartedAt;
     perfStats.lastFullLoadMs = +ms.toFixed(1);
-    state.naturalW = w;
-    state.naturalH = h;
-    state.imageState = 'ready';
+    Object.assign(state, { naturalW: w, naturalH: h, imageState: 'ready' });
     els.errorState.hidden = true;
     els.emptyState.hidden = true;
     els.image.classList.add('ready');
@@ -1008,9 +940,7 @@
   }
   function onImageError() {
     if (!els.image.getAttribute('src')) return;
-    state.imageState = 'error';
-    state.naturalW = 0;
-    state.naturalH = 0;
+    Object.assign(state, { imageState: 'error', naturalW: 0, naturalH: 0 });
     els.image.classList.remove('ready');
     hidePreview(true);
     els.errorState.hidden = false;
@@ -1027,8 +957,7 @@
   }
   async function prefetchNeighbors(onlyNext) {
     if (!state.items.length) return;
-    const targets = [];
-    const total = state.items.length;
+    const targets = [], total = state.items.length;
     const steps = onlyNext ? [1] : (state.slideshow.active ? [1, 2, -1] : [1, -1, 2]);
     for (const d of steps) {
       const idx = core.nextIndex(state.index, total, d, true);
@@ -1046,16 +975,12 @@
     }
   }
   function renderTransform() {
-    const left = (els.stage.clientWidth / 2 + state.panX) + 'px';
-    const top = (els.stage.clientHeight / 2 + state.panY) + 'px';
-    els.image.style.left = left;
-    els.image.style.top = top;
+    const left = (els.stage.clientWidth / 2 + state.panX) + 'px', top = (els.stage.clientHeight / 2 + state.panY) + 'px';
+    Object.assign(els.image.style, { left: left, top: top });
     els.image.style.transform = 'translate(-50%, -50%) scale(' + state.scale + ') rotate(' + state.rotation + 'deg)';
     if (state.previewVisible && els.preview.getAttribute('src')) {
-      const pw = els.preview.naturalWidth || 0;
-      const base = (pw && state.naturalW && state.naturalW > pw) ? state.naturalW / pw : 1;
-      els.preview.style.left = left;
-      els.preview.style.top = top;
+      const pw = els.preview.naturalWidth || 0, base = (pw && state.naturalW && state.naturalW > pw) ? state.naturalW / pw : 1;
+      Object.assign(els.preview.style, { left: left, top: top });
       els.preview.style.transform = 'translate(-50%, -50%) scale(' + (state.scale * base) + ') rotate(' + state.rotation + 'deg)';
     }
     els.stage.classList.toggle('pannable', canPan());
@@ -1069,24 +994,19 @@
   function clampPanNow() {
     const eff = effSize();
     const p = core.clampPan(state.panX, state.panY, eff.width, eff.height, state.scale, els.stage.clientWidth, els.stage.clientHeight);
-    state.panX = p.x;
-    state.panY = p.y;
+    Object.assign(state, { panX: p.x, panY: p.y });
   }
   function applyFit() {
     if (state.imageState !== 'ready') return;
     state.zoomMode = 'fit';
     state.scale = core.fitScale(state.naturalW, state.naturalH, els.stage.clientWidth, els.stage.clientHeight, state.rotation);
-    state.panX = 0;
-    state.panY = 0;
+    Object.assign(state, { panX: 0, panY: 0 });
     renderTransform();
     updateZoomLabel();
   }
   function setActualSize() {
     if (state.imageState !== 'ready') return;
-    state.zoomMode = 'manual';
-    state.scale = 1;
-    state.panX = 0;
-    state.panY = 0;
+    Object.assign(state, { zoomMode: 'manual', scale: 1, panX: 0, panY: 0 });
     clampPanNow();
     renderTransform();
     updateZoomLabel();
@@ -1098,10 +1018,7 @@
       { scale: state.scale, panX: state.panX, panY: state.panY },
       state.scale * factor, 0, 0, eff.width, eff.height, els.stage.clientWidth, els.stage.clientHeight
     );
-    state.zoomMode = 'manual';
-    state.scale = next.scale;
-    state.panX = next.panX;
-    state.panY = next.panY;
+    Object.assign(state, { zoomMode: 'manual', scale: next.scale, panX: next.panX, panY: next.panY });
     renderTransform();
     updateZoomLabel();
   }
@@ -1117,8 +1034,7 @@
     updateChrome();
   }
   function applyResponsiveLayout() {
-    const vw = window.innerWidth || document.documentElement.clientWidth || 1200;
-    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1200, vh = window.innerHeight || document.documentElement.clientHeight || 800;
     const cls = document.body.classList;
     cls.toggle('narrow', vw < 660);
     cls.toggle('tiny', vw < 470);
@@ -1140,14 +1056,9 @@
     }
   }
   const videoEl = els.video;
-  let videoPollTimer = 0;
-  let directWatchdog = 0;
+  let videoPollTimer = 0, directWatchdog = 0;
   const codecSniffCache = new Map();
-  let pendingNoResume = false;
-  let pendingHashSeek = null;
-  let pendingPauseAfterSeek = false;
-  let pendingAutoplay = true;
-  let pendingStartAt = 0;
+  let pendingAutoplay = true, pendingStartAt = 0;
   function getSavedVideoPos(p) {
     const v = (state.prefs.videoPositions || {})[pathKey(p)];
     return typeof v === 'number' && isFinite(v) && v > 0 ? v : 0;
@@ -1158,10 +1069,9 @@
     if (!force && now - state.video.lastSaveAt < 1000) return;
     state.video.lastSaveAt = now;
     const m = Object.assign({}, state.prefs.videoPositions || {});
-    const k = pathKey(p);
-    const dur = state.video.duration || 0;
-    let changed = false;
+    const k = pathKey(p), dur = state.video.duration || 0;
     const tail = dur > 12 ? 3 : Math.max(1.5, dur * 0.15);
+    let changed = false;
     if (t > 3 && (!dur || t < dur - tail)) {
       const v = Math.round(t * 10) / 10;
       if (m[k] !== v) { m[k] = v; changed = true; }
@@ -1176,8 +1086,7 @@
     savePrefs({ videoPositions: m });
   }
   function showMediaLayer(kind) {
-    const video = kind === 'video';
-    const audio = kind === 'audio';
+    const video = kind === 'video', audio = kind === 'audio';
     document.body.classList.toggle('video-mode', video);
     document.body.classList.toggle('audio-mode', audio);
     if (els.videoLayer) els.videoLayer.hidden = !video;
@@ -1196,53 +1105,43 @@
     const v = state.video;
     let meta = null;
     try { meta = await api.audioMeta(item.path); } catch (e) { meta = null; }
-    if (gen !== state.video.gen || !v.active) return;
-    const probe = v.probe || null;
+    if (gen !== v.gen || !v.active) return;
+    const pr = v.probe || {};
     const m = {
       title: (meta && meta.title) || '', artist: (meta && meta.artist) || '', album: (meta && meta.album) || '',
       format: (meta && meta.format) || core.extOf(item.name).toUpperCase(),
-      bitrateKbps: (meta && meta.bitrateKbps) || (probe && probe.bitrateKbps) || 0,
-      sampleRate: (meta && meta.sampleRate) || (probe && probe.sampleRate) || 0,
-      channels: (meta && meta.channels) || (probe && probe.channels) || 0,
-      cover: (meta && meta.cover) || '',
+      bitrateKbps: (meta && meta.bitrateKbps) || pr.bitrateKbps || 0, sampleRate: (meta && meta.sampleRate) || pr.sampleRate || 0,
+      channels: (meta && meta.channels) || pr.channels || 0, cover: (meta && meta.cover) || '',
     };
     v.meta = m;
     setText(els.audioTitle, m.title || baseName(item.name));
     setText(els.audioArtist, m.artist);
     setText(els.audioAlbum, m.album);
     setText(els.audioFile, item.name + (m.format ? ' · ' + m.format : ''));
-    if (m.cover && els.audioCoverImg) {
-      els.audioCoverImg.src = m.cover;
-      els.audioCoverImg.hidden = false;
-    }
+    if (m.cover && els.audioCoverImg) { els.audioCoverImg.src = m.cover; els.audioCoverImg.hidden = false; }
     updateStatus();
   }
   function setVideoSpinner(text) {
     if (!els.videoSpinner) return;
-    if (text == null) { els.videoSpinner.hidden = true; return; }
-    els.videoSpinner.hidden = false;
-    setText(els.videoSpinnerText, text);
+    els.videoSpinner.hidden = text == null;
+    if (text != null) setText(els.videoSpinnerText, text);
   }
   function showVideoMessage(msg) {
     if (!els.videoMsg) return;
     if (!msg) { els.videoMsg.hidden = true; return; }
-    els.videoMsg.textContent = msg;
-    els.videoMsg.hidden = false;
+    Object.assign(els.videoMsg, { textContent: msg, hidden: false });
   }
   function updateVideoBigPlay() {
-    const v = state.video;
-    const show = v.active && v.ready && v.paused && !v.ended && !v.error;
+    const v = state.video, show = v.active && v.ready && v.paused && !v.ended && !v.error;
     if (v.kind === 'audio') {
       if (els.videoBigPlay) els.videoBigPlay.hidden = true;
       if (els.audioBigPlay) els.audioBigPlay.hidden = !show;
       return;
     }
     if (els.audioBigPlay) els.audioBigPlay.hidden = true;
-    if (!els.videoBigPlay) return;
-    els.videoBigPlay.hidden = !show;
+    if (els.videoBigPlay) els.videoBigPlay.hidden = !show;
   }
-  let mpvToastShown = false;
-  let mpvSubLabelShown = '';
+  let mpvToastShown = false, mpvSubLabelShown = '';
   function mpvActive() { return state.video.active && state.video.engine === 'mpv'; }
   function syncMpvRect(visible) {
     if (!api.mpvSetRect) return;
@@ -1252,7 +1151,7 @@
     try { api.mpvSetRect(r.left, r.top, r.width, r.height, !!visible && mpvActive() && !els.videoLayer.hidden); } catch (e) { /* ignore */ }
   }
   function mpvCodecShort(c) {
-    let raw = String(c || '').split('/')[0].split('(')[0].trim().toLowerCase();
+    const raw = String(c || '').split('/')[0].split('(')[0].trim().toLowerCase();
     if (/hevc|h\.?265/.test(raw)) return 'HEVC';
     if (/h\.?264|avc/.test(raw)) return 'H.264';
     if (/aac/.test(raw)) return 'AAC';
@@ -1265,42 +1164,29 @@
     return map[ext] || ext.toUpperCase();
   }
   function mpvSubName(t, idx, embeddedIndex) {
-    const title = (t && t.title) ? String(t.title) : '';
-    const ef = (t && t.externalFilename) ? String(t.externalFilename) : '';
+    const title = (t && t.title) ? String(t.title) : '', ef = (t && t.externalFilename) ? String(t.externalFilename) : '';
     if (t && t.external && ef) return baseName(ef);
     if (title) return title;
     if (ef) return baseName(ef);
     return '内嵌字幕 #' + (embeddedIndex != null ? embeddedIndex + 1 : (idx + 1));
   }
   function applyMpvSubtitles(st, item) {
-    const v = state.video;
-    const tracks = (st && Array.isArray(st.tracks)) ? st.tracks : [];
-    const subs = tracks.filter((t) => t && t.type === 'sub');
-    let embIdx = 0;
-    const items = [];
-    let selected = null;
-    for (let i = 0; i < subs.length; i++) {
-      const t = subs[i];
-      const isEmb = !t.external;
-      const eidx = isEmb ? embIdx++ : null;
-      const itemObj = { name: mpvSubName(t, i, eidx), path: t.externalFilename || ('emb:' + (eidx == null ? i : eidx)), format: t.codec || '', mpvId: t.id, external: !!t.external, embedded: isEmb, embeddedIndex: eidx };
-      items.push(itemObj);
-      if (t.selected && !selected) selected = itemObj;
-    }
-    state.sub.items = items;
+    const v = state.video, subs = ((st && Array.isArray(st.tracks)) ? st.tracks : []).filter((t) => t && t.type === 'sub');
+    let embIdx = 0, selected = null;
+    state.sub.items = subs.map((t, i) => {
+      const isEmb = !t.external, eidx = isEmb ? embIdx++ : null;
+      const it = { name: mpvSubName(t, i, eidx), path: t.externalFilename || ('emb:' + (eidx == null ? i : eidx)), format: t.codec || '', mpvId: t.id, external: !!t.external, embedded: isEmb, embeddedIndex: eidx };
+      if (t.selected && !selected) selected = it;
+      return it;
+    });
     if (selected && state.sub.enabled !== false) {
-      state.sub.label = selected.name;
-      state.sub.activeSource = Object.assign({ kind: 'mpv', itemPath: item ? item.path : '' }, selected);
       const txt = st.subtitleText || '';
+      Object.assign(state.sub, { label: selected.name, activeSource: Object.assign({ kind: 'mpv', itemPath: item ? item.path : '' }, selected), lastText: txt });
       if (!state.sub.cues.length) state.sub.cues = [{ start: 0, end: 1e9, text: txt }];
       else state.sub.cues[0].text = txt;
-      state.sub.lastText = txt;
       v.subVisible = st.subtitleVisible !== false && !!txt;
     } else {
-      state.sub.label = '';
-      state.sub.cues = [];
-      state.sub.lastText = '';
-      state.sub.activeSource = null;
+      Object.assign(state.sub, { label: '', cues: [], lastText: '', activeSource: null });
       v.subVisible = false;
     }
     if (els.videoSubtitle) { els.videoSubtitle.hidden = true; els.videoSubtitle.textContent = ''; }
@@ -1312,8 +1198,7 @@
   }
   function finishVideoEnded(item) {
     const v = state.video;
-    v.ended = true;
-    v.paused = true;
+    Object.assign(v, { ended: true, paused: true });
     if (item) saveVideoPos(item.path, v.duration, true);
     updateVideoUI();
     if (state.items.length === 1) {
@@ -1334,15 +1219,12 @@
     const v = state.video;
     if (!v.active || v.engine !== 'mpv' || !st || !st.ok) return;
     const item = currentItem();
-    v.mode = 'native';
-    v.streaming = false;
-    v.converting = false;
-    v.cacheDone = true;
+    Object.assign(v, { mode: 'native', converting: false });
     if (st.duration && isFinite(st.duration)) v.duration = st.duration;
     if (st.width) v.width = st.width;
     if (st.height) v.height = st.height;
     if (typeof st.position === 'number' && isFinite(st.position)) {
-      let pos = st.position;
+      const pos = st.position;
       if (v.seekPending != null) {
         const delta = pos - v.seekPending;
         if (Math.abs(delta) <= 0.15) { v.seekOffset = 0; v.seekPending = null; }
@@ -1351,24 +1233,18 @@
       }
       v.currentTime = Math.max(0, pos - (v.seekOffset || 0));
     }
-    v.paused = !!st.paused;
-    v.ended = !!st.eof;
+    Object.assign(v, { paused: !!st.paused, ended: !!st.eof });
     if (st.hwdec) v.hwdec = st.hwdec;
-    if (item) {
-      v.probe = { ok: true, format: mpvFormatLabel(item), videoCodec: mpvCodecShort(st.videoCodec), audioCodec: mpvCodecShort(st.audioCodec), durationMs: Math.round((st.duration || 0) * 1000), width: st.width || 0, height: st.height || 0, subs: [] };
-    }
+    if (item) v.probe = { ok: true, format: mpvFormatLabel(item), videoCodec: mpvCodecShort(st.videoCodec), audioCodec: mpvCodecShort(st.audioCodec), durationMs: Math.round((st.duration || 0) * 1000), width: st.width || 0, height: st.height || 0, subs: [] };
     if (st.error && !v.ready) {
-      v.error = st.error;
-      v.loading = false;
+      Object.assign(v, { error: st.error, loading: false });
       showVideoError(st.error);
       resolveVideoWaiters({ ok: false, state: 'error', error: st.error });
       return;
     }
     if (st.ready) {
       if (!v.ready) {
-        v.ready = true;
-        v.loading = false;
-        v.error = null;
+        Object.assign(v, { ready: true, loading: false, error: null });
         setVideoSpinner(null);
         showVideoMessage(null);
         resolveVideoWaiters({ ok: true, state: 'ready', width: v.width, height: v.height, duration: v.duration, mode: 'native', src: v.src || 'mpv', engine: 'mpv', hwdec: v.hwdec || '' });
@@ -1403,27 +1279,23 @@
       syncMpvRect(true);
       if (els.videoSubtitle) els.videoSubtitle.hidden = true;
       let startAt = o.startAt || 0;
-      const noResume = o.noResume || o.autoplay === false;
-      if (!startAt && !noResume) {
+      if (!startAt && !o.noResume && o.autoplay !== false) {
         const saved = getSavedVideoPos(item.path);
         if (saved > 3) startAt = saved;
       }
       const p = state.prefs;
-      const volume = p.videoVolume == null ? 100 : p.videoVolume;
-      const muted = !!p.videoMuted;
-      const speed = clampSpeed(Number(p.videoSpeed) || 1);
-      try { videoEl.volume = core.clamp(volume / 100, 0, 1); videoEl.muted = muted; videoEl.playbackRate = speed; } catch (e) { /* ignore */ }
+      const volume = p.videoVolume == null ? 100 : p.videoVolume, muted = !!p.videoMuted, speed = clampSpeed(Number(p.videoSpeed) || 1);
+      try { Object.assign(videoEl, { volume: core.clamp(volume / 100, 0, 1), muted, playbackRate: speed }); } catch (e) { /* ignore */ }
       const paused = o.autoplay === false;
       const r = await api.mpvLoad(item.path, startAt, paused, volume, muted, speed);
       if (gen !== v.gen || !v.active) { try { api.mpvStop(); } catch (e) { /* ignore */ } return true; }
       if (!r || !r.ok) {
         vdbg('mpv load failed ' + JSON.stringify(r));
         try { api.mpvStop(); } catch (e) { /* ignore */ }
-        v.engine = '';
-        v.mode = '';
+        Object.assign(v, { engine: '', mode: '' });
         return false;
       }
-      Object.assign(v, { currentTime: startAt, paused: paused, ended: false, streaming: false, converting: false, cacheDone: true, seekOffset: 0, seekPending: startAt > 0 ? startAt : null, seekDeadline: Date.now() + 2500 });
+      Object.assign(v, { currentTime: startAt, paused, ended: false, converting: false, seekOffset: 0, seekPending: startAt > 0 ? startAt : null, seekDeadline: Date.now() + 2500 });
       mpvToastShown = startAt > 3;
       mpvSubLabelShown = '';
       if (startAt > 3) showToast('已从 ' + core.formatTime(startAt) + ' 续播');
@@ -1434,8 +1306,7 @@
     } catch (e) {
       vdbg('mpv start error ' + ((e && e.message) || String(e)));
       try { api.mpvStop(); } catch (e2) { /* ignore */ }
-      v.engine = '';
-      v.mode = '';
+      Object.assign(v, { engine: '', mode: '' });
       return false;
     }
   }
@@ -1443,9 +1314,7 @@
     Object.assign(state.video, {
       active: !!active, loading: !!loading, ready: false, mode: '', error: null, duration: 0, currentTime: 0, buffered: 0,
       width: 0, height: 0, paused: true, ended: false, probe: null, fallbackTried: false, jobId: 0, src: '', kind: kind || '',
-      meta: null, streaming: false, streamProgress: 0, url: '', chunked: false, seekTarget: 0, cacheUrl: '', cacheDone: false,
-      streamJobId: 0, baseTime: 0, seekBusy: false, hwdec: '', engine: '', subVisible: false, seekOffset: 0, seekPending: null,
-      seekDeadline: 0, converting: false, convertProgress: 0, convertMode: '',
+      meta: null, hwdec: '', engine: '', subVisible: false, seekOffset: 0, seekPending: null, seekDeadline: 0, converting: false, convertProgress: 0, convertMode: '',
     });
   }
   function stopVideo() {
@@ -1454,22 +1323,16 @@
     vdbg('stopVideo ' + (new Error().stack || '').split('\n').slice(2, 4).join(' | '));
     v.gen++;
     if (v.engine === 'mpv') { try { api.mpvStop(); } catch (e) { /* ignore */ } syncMpvRect(false); }
-    if (v.jobId) { try { api.videoCancel(v.jobId); } catch (e) { /* ignore */ } v.jobId = 0; }
-    if (v.streamJobId && v.streamJobId !== v.jobId) { try { api.videoCancel(v.streamJobId); } catch (e) { /* ignore */ } }
-    if (v.chunked && api.cleanupSeekTemps) { try { api.cleanupSeekTemps(); } catch (e) { /* ignore */ } }
+    if (v.jobId) { try { api.videoCancel(v.jobId); } catch (e) { /* ignore */ } }
     clearTimeout(videoPollTimer);
     clearTimeout(directWatchdog);
     try { videoEl.pause(); } catch (e) { /* ignore */ }
     try { videoEl.removeAttribute('src'); videoEl.load(); } catch (e) { /* ignore */ }
     resetVideoState(false, false, '');
-    pendingNoResume = false;
-    pendingHashSeek = null;
-    pendingPauseAfterSeek = false;
     if (els.audioCoverImg) { els.audioCoverImg.hidden = true; els.audioCoverImg.removeAttribute('src'); }
     if (els.audioBigPlay) els.audioBigPlay.hidden = true;
     clearSubtitleCues('');
-    state.sub.items = [];
-    state.sub.activeSource = null;
+    Object.assign(state.sub, { items: [], activeSource: null });
     updateSubtitleButton();
     showMediaLayer('');
     setVideoSpinner(null);
@@ -1479,15 +1342,13 @@
     resolveVideoWaiters({ ok: false, state: 'inactive' });
   }
   function applyVideoPrefs() {
-    const p = state.prefs;
-    try { videoEl.volume = core.clamp((p.videoVolume == null ? 100 : p.videoVolume) / 100, 0, 1); } catch (e) { /* ignore */ }
+    const p = state.prefs, vol = p.videoVolume == null ? 100 : p.videoVolume;
+    try { videoEl.volume = core.clamp(vol / 100, 0, 1); } catch (e) { /* ignore */ }
     videoEl.muted = !!p.videoMuted;
     try { videoEl.playbackRate = clampSpeed(Number(p.videoSpeed) || 1); } catch (e) { /* ignore */ }
-    if (els.videoVolume) els.videoVolume.value = String(p.videoVolume == null ? 100 : p.videoVolume);
+    if (els.videoVolume) els.videoVolume.value = String(vol);
     if (els.videoSpeed) els.videoSpeed.value = String(Number(p.videoSpeed) || 1);
-    state.sub.enabled = p.subtitleEnabled !== false;
-    state.sub.size = p.subtitleSize || 28;
-    state.sub.delayMs = p.subtitleDelayMs || 0;
+    Object.assign(state.sub, { enabled: p.subtitleEnabled !== false, size: p.subtitleSize || 28, delayMs: p.subtitleDelayMs || 0 });
     updateVolumeUI();
   }
   function clampSpeed(x) { return core.VIDEO_SPEEDS.indexOf(x) !== -1 ? x : 1; }
@@ -1520,10 +1381,7 @@
     const val = core.clamp(Math.round(v), 0, 100);
     videoEl.volume = val / 100;
     state.prefs.videoVolume = val;
-    if (val > 0 && videoEl.muted) {
-      videoEl.muted = false;
-      state.prefs.videoMuted = false;
-    }
+    if (val > 0 && videoEl.muted) { videoEl.muted = false; state.prefs.videoMuted = false; }
     if (mpvActive()) {
       try { api.mpvSetVolume(val); } catch (e) { /* ignore */ }
       if (!videoEl.muted) { try { api.mpvSetMuted(false); } catch (e) { /* ignore */ } }
@@ -1544,25 +1402,21 @@
   function stepSpeed(dir) {
     if (!state.video.active) return;
     const cur = clampSpeed(Number(state.prefs.videoSpeed) || 1);
-    const i = core.clamp(core.VIDEO_SPEEDS.indexOf(cur) + dir, 0, core.VIDEO_SPEEDS.length - 1);
-    setVideoSpeed(core.VIDEO_SPEEDS[i]);
+    setVideoSpeed(core.VIDEO_SPEEDS[core.clamp(core.VIDEO_SPEEDS.indexOf(cur) + dir, 0, core.VIDEO_SPEEDS.length - 1)]);
   }
   function videoSeek(sec) {
     if (!state.video.active || !state.video.ready) return false;
-    const v = state.video;
-    const d = v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0);
+    const v = state.video, d = v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0);
     if (!d) return false;
     const t = core.clamp(Number(sec) || 0, 0, Math.max(0, d - 0.05));
     if (v.engine === 'mpv') {
-      v.seekPending = t;
-      v.seekDeadline = Date.now() + 1500;
+      Object.assign(v, { seekPending: t, seekDeadline: Date.now() + 1500 });
       try { api.mpvSeek(t).catch(() => {}); } catch (e) { return false; }
       v.ended = false;
       return true;
     }
     try { videoEl.currentTime = t; } catch (e) { return false; }
-    v.currentTime = t;
-    v.ended = false;
+    Object.assign(v, { currentTime: t, ended: false });
     updateVideoProgressBar();
     return true;
   }
@@ -1602,15 +1456,15 @@
     });
   }
   function videoStateInfo() {
-    const v = state.video;
-    const isMpv = v.engine === 'mpv';
+    const v = state.video, isMpv = v.engine === 'mpv';
+    const vol = state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume;
     return {
       active: v.active, ready: v.ready, mode: v.mode, engine: v.engine || 'html', converting: v.converting, convertProgress: v.convertProgress,
       paused: v.active ? (isMpv ? !!v.paused : !!videoEl.paused) : true,
       currentTime: v.active ? +(isMpv ? (v.currentTime || 0) : (videoEl.currentTime || 0)).toFixed(3) : 0,
       duration: v.active ? +((v.duration || (isMpv ? 0 : (isFinite(videoEl.duration) ? videoEl.duration : 0))) || 0).toFixed(3) : 0,
       width: v.width, height: v.height, error: v.error, src: v.src || '', hwdec: v.hwdec || '',
-      muted: isMpv ? !!state.prefs.videoMuted : !!videoEl.muted, volume: isMpv ? Math.round(state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume) : Math.round((videoEl.volume || 0) * 100),
+      muted: isMpv ? !!state.prefs.videoMuted : !!videoEl.muted, volume: isMpv ? Math.round(vol) : Math.round((videoEl.volume || 0) * 100),
       speed: isMpv ? clampSpeed(Number(state.prefs.videoSpeed) || 1) : (videoEl.playbackRate || 1),
       buffered: v.buffered || 0, readyState: isMpv ? (v.ready ? 4 : 0) : (v.active ? videoEl.readyState : 0),
       pausedProp: v.active ? (isMpv ? !!v.paused : videoEl.paused) : true, ended: v.active ? (isMpv ? !!v.ended : videoEl.ended) : false,
@@ -1621,11 +1475,7 @@
   }
   function showVideoError(msg) {
     const v = state.video;
-    v.error = msg || '无法播放该视频';
-    v.loading = false;
-    v.converting = false;
-    v.ready = false;
-    v.paused = true;
+    Object.assign(v, { error: msg || '无法播放该视频', loading: false, converting: false, ready: false, paused: true });
     setVideoSpinner(null);
     showVideoMessage(v.error);
     resolveVideoWaiters({ ok: false, state: 'error', error: v.error });
@@ -1635,7 +1485,7 @@
   async function sniffCodecs(item) {
     if (!api.mediaCodecs) return null;
     const ext = core.extOf(item.name);
-    if (!(ext === 'mp4' || ext === 'm4v' || ext === 'mov' || ext === 'm4a' || ext === 'm4b')) return null;
+    if (!['mp4', 'm4v', 'mov', 'm4a', 'm4b'].includes(ext)) return null;
     const key = item.path + '|' + item.mtimeMs;
     if (codecSniffCache.has(key)) return codecSniffCache.get(key);
     let r = null;
@@ -1664,11 +1514,9 @@
     clearTimeout(directWatchdog);
     directWatchdog = setTimeout(() => {
       const v = state.video;
-      if (!v.active || v.gen !== gen) return;
-      if (v.mode !== 'direct' || v.fallbackTried || v.ready || v.error) return;
+      if (!v.active || v.gen !== gen || v.mode !== 'direct' || v.fallbackTried || v.ready || v.error) return;
       const item = currentItem();
-      if (!item) return;
-      fallbackFromDirect(item, 'watchdog:no-metadata-' + kind);
+      if (item) fallbackFromDirect(item, 'watchdog:no-metadata-' + kind);
     }, kind === 'audio' ? 8000 : 6000);
   }
   async function loadVideo(i, item, opts) {
@@ -1676,22 +1524,9 @@
     vdbg('loadVideo index=' + i + ' name=' + item.name);
     stopVideo();
     state.video.gen++;
-    const gen = state.video.gen;
-    const v = state.video;
-    const isAudio = itemIsAudio(item);
+    const gen = state.video.gen, v = state.video, isAudio = itemIsAudio(item);
     resetVideoState(true, true, isAudio ? 'audio' : 'video');
-    pendingNoResume = false;
-    pendingHashSeek = null;
-    pendingPauseAfterSeek = false;
-    state.imageState = 'video';
-    state.contentState = 'pending';
-    state.lastContent = null;
-    state.naturalW = 0;
-    state.naturalH = 0;
-    state.rotation = 0;
-    state.zoomMode = 'fit';
-    state.panX = 0;
-    state.panY = 0;
+    Object.assign(state, { imageState: 'video', contentState: 'pending', lastContent: null, naturalW: 0, naturalH: 0, rotation: 0, zoomMode: 'fit', panX: 0, panY: 0 });
     els.image.classList.remove('ready');
     els.image.removeAttribute('src');
     releaseDisplayUrl();
@@ -1711,36 +1546,30 @@
     updateChrome();
     if (currentRowIndexNow() < 0 && state.folder && state.folderSource === 'tree' && !state.searchQuery) scheduleRevealCurrentFolder();
     if (!isAudio) {
-      const handled = await startMpvVideo(item, gen, o);
-      if (handled) return;
-      if (gen !== state.video.gen || !v.active) return;
+      if (await startMpvVideo(item, gen, o)) return;
+      if (gen !== v.gen || !v.active) return;
       showVideoError('无法启动视频播放内核（mpv）');
       return;
     }
     let direct = core.isDirectAudio(item.name);
     if (direct) {
       const sniff = await sniffCodecs(item);
-      if (gen !== state.video.gen || !v.active) return;
+      if (gen !== v.gen || !v.active) return;
       if (sniff && sniff.ok && sniff.audioCodec && !core.audioCodecIsDirect(sniff.audioCodec)) {
         vdbg('sniff ' + item.name + ' audioCodec=' + sniff.audioCodec + ' -> 音频转码');
         direct = false;
       }
     }
-    if (gen !== state.video.gen || !v.active) return;
+    if (gen !== v.gen || !v.active) return;
     if (direct) attachVideo(item, videoUrl(item.path, item.mtimeMs), gen, 'direct', o);
     else await prepareAndPlay(item, gen, o);
   }
   function attachVideo(item, src, gen, mode, o) {
     const v = state.video;
-    vdbg('attachVideo name=' + item.name + ' mode=' + mode + ' gen=' + gen + '/' + v.gen + ' active=' + v.active + ' chunked=' + !!o.chunked);
-    if (gen !== v.gen || !v.active) return;
     o = o || {};
-    v.mode = mode;
-    v.src = src;
-    v.url = src;
-    v.chunked = !!o.chunked;
-    v.loading = true;
-    v.ready = false;
+    vdbg('attachVideo name=' + item.name + ' mode=' + mode + ' gen=' + gen + '/' + v.gen + ' active=' + v.active);
+    if (gen !== v.gen || !v.active) return;
+    Object.assign(v, { mode, src, loading: true, ready: false });
     if (mode === 'direct') armDirectWatchdog(gen, v.kind || 'video');
     else clearTimeout(directWatchdog);
     pendingAutoplay = o.autoplay !== false;
@@ -1761,20 +1590,14 @@
       const prep = await api.videoPrepare(item.path, 'audio', '', probe.audioCodec || '', probe.durationMs || 0, 0);
       if (gen !== v.gen || !v.active) { if (prep && prep.jobId) { try { api.videoCancel(prep.jobId); } catch (e) { /* ignore */ } } return; }
       if (!prep || !prep.ok) { showVideoError((prep && prep.error) || '无法准备音频'); return; }
-      v.cacheUrl = videoUrl(prep.outPath, 'c1');
-      if (prep.cached || prep.state === 'done') { v.cacheDone = true; attachVideo(item, v.cacheUrl, gen, 'audio', o); return; }
-      v.jobId = prep.jobId;
-      v.converting = true;
-      v.convertProgress = 0;
-      v.convertMode = 'audio';
+      const cacheUrl = videoUrl(prep.outPath, 'c1');
+      if (prep.cached || prep.state === 'done') { attachVideo(item, cacheUrl, gen, 'audio', o); return; }
+      Object.assign(v, { jobId: prep.jobId, converting: true, convertProgress: 0, convertMode: 'audio' });
       updateProgress();
       const finish = (err) => {
-        v.converting = false;
-        v.jobId = 0;
-        v.convertProgress = 1;
+        Object.assign(v, { converting: false, jobId: 0, convertProgress: 1 });
         if (err) { showVideoError(err); return; }
-        v.cacheDone = true;
-        attachVideo(item, v.cacheUrl, gen, 'audio', o);
+        attachVideo(item, cacheUrl, gen, 'audio', o);
       };
       const tick = async () => {
         if (gen !== v.gen || !v.active || !v.jobId) return;
@@ -1789,7 +1612,7 @@
           updateStatus();
           videoPollTimer = setTimeout(tick, 80);
         } else if (st.state === 'done') finish(null);
-        else if (st.state === 'cancelled') { v.converting = false; v.jobId = 0; }
+        else if (st.state === 'cancelled') Object.assign(v, { converting: false, jobId: 0 });
         else finish(st.error || '音频转码失败');
       };
       setVideoSpinner('正在转码音频…');
@@ -1804,48 +1627,26 @@
     if (!v.active) return;
     const item = currentItem();
     if (!item) return;
-    const isAudio = v.kind === 'audio';
-    if (!isAudio && !(videoEl.videoWidth > 0 && videoEl.videoHeight > 0)) {
-      if (v.mode === 'direct' && !v.fallbackTried) { fallbackFromDirect(item, 'no-video-frame(w=0,h=0)'); return; }
-      showVideoError('无法解码该视频的画面（编码不受支持或文件已损坏）');
-      return;
-    }
     clearTimeout(directWatchdog);
-    v.ready = true;
-    v.loading = false;
-    if (!v.chunked && isFinite(videoEl.duration) && videoEl.duration > 0) v.duration = videoEl.duration;
-    if (videoEl.videoWidth) { v.width = videoEl.videoWidth; v.height = videoEl.videoHeight; }
+    Object.assign(v, { ready: true, loading: false });
+    if (isFinite(videoEl.duration) && videoEl.duration > 0) v.duration = videoEl.duration;
     setVideoSpinner(null);
     showVideoMessage(null);
     applyVideoPrefs();
     let startAt = pendingStartAt;
     pendingStartAt = 0;
-    const hashSeek = pendingHashSeek;
-    pendingHashSeek = null;
-    const noResume = pendingNoResume || hashSeek != null || v.baseTime > 0;
-    pendingNoResume = false;
-    if (v.baseTime > 0) {
-      v.currentTime = v.baseTime + (videoEl.currentTime || 0);
-      v.seekTarget = v.baseTime;
-      pendingPauseAfterSeek = false;
-    } else if (hashSeek != null) {
-      v.currentTime = hashSeek;
-      v.seekTarget = hashSeek;
-      if (!pendingAutoplay) pendingPauseAfterSeek = true;
-    } else if (!startAt && !noResume) {
+    if (!startAt) {
       const saved = getSavedVideoPos(item.path);
       const resTail = v.duration > 12 ? 3 : Math.max(1.5, v.duration * 0.15);
       if (saved > 3 && (!v.duration || saved < v.duration - resTail)) startAt = saved;
     }
-    if (hashSeek == null && v.baseTime <= 0 && startAt > 0.2) {
+    if (startAt > 0.2) {
       try { videoEl.currentTime = startAt; } catch (e) { /* ignore */ }
-      if (startAt > 3 && !noResume) showToast('已从 ' + core.formatTime(startAt) + ' 续播');
+      if (startAt > 3) showToast('已从 ' + core.formatTime(startAt) + ' 续播');
     }
-    if (isAudio) {
-      clearSubtitleCues('');
-      updateSubtitleButton();
-      loadAudioMeta(item, v.gen);
-    }
+    clearSubtitleCues('');
+    updateSubtitleButton();
+    loadAudioMeta(item, v.gen);
     if (pendingAutoplay) tryPlayVideo();
     updateVideoUI();
     updateChrome();
@@ -1856,8 +1657,7 @@
     if (!state.video.active) return;
     const v = state.video;
     vdbg('event ' + (videoEl.paused ? 'pause' : 'play') + ' t=' + (videoEl.currentTime || 0).toFixed(2) + ' ss=' + state.slideshow.active);
-    v.paused = videoEl.paused;
-    v.ended = videoEl.ended;
+    Object.assign(v, { paused: videoEl.paused, ended: videoEl.ended });
     if (!videoEl.paused) { v.error = null; showVideoMessage(null); }
     updateVideoUI();
     updateSlideshowUI();
@@ -1865,13 +1665,8 @@
   function onVideoTimeUpdate() {
     const v = state.video;
     if (!v.active) return;
-    v.currentTime = (v.baseTime || 0) + (videoEl.currentTime || 0);
-    if (!v.chunked && isFinite(videoEl.duration) && videoEl.duration > 0) v.duration = videoEl.duration;
-    if (pendingPauseAfterSeek && !videoEl.paused && v.currentTime >= v.seekTarget - 0.12) {
-      vdbg('pause-after-seek reached t=' + v.currentTime.toFixed(2) + ' target=' + v.seekTarget);
-      pendingPauseAfterSeek = false;
-      try { videoEl.pause(); } catch (e) { /* ignore */ }
-    }
+    v.currentTime = videoEl.currentTime || 0;
+    if (isFinite(videoEl.duration) && videoEl.duration > 0) v.duration = videoEl.duration;
     updateVideoUI();
     const item = currentItem();
     if (item) saveVideoPos(item.path, v.currentTime, false);
@@ -1879,9 +1674,7 @@
   function onVideoProgress() {
     const v = state.video;
     if (!v.active) return;
-    try {
-      if (videoEl.buffered && videoEl.buffered.length) v.buffered = (v.baseTime || 0) + videoEl.buffered.end(videoEl.buffered.length - 1);
-    } catch (e) { /* ignore */ }
+    try { if (videoEl.buffered && videoEl.buffered.length) v.buffered = videoEl.buffered.end(videoEl.buffered.length - 1); } catch (e) { /* ignore */ }
     updateVideoProgressBar();
   }
   function onVideoError() {
@@ -1891,14 +1684,10 @@
     if (!item) return;
     if (v.mode === 'direct' && !v.fallbackTried) { fallbackFromDirect(item, 'error-code-' + (videoEl.error ? videoEl.error.code : 0)); return; }
     if (v.converting) return; /* 转换期间 src 为空触发的错误忽略 */
-    const code = videoEl.error ? videoEl.error.code : 0;
-    const detail = code === 4 ? '格式或编码不受支持' : (code === 3 ? '解码失败' : (code === 2 ? '读取文件失败' : '未知错误'));
+    const code = videoEl.error ? videoEl.error.code : 0, detail = code === 4 ? '格式或编码不受支持' : (code === 3 ? '解码失败' : (code === 2 ? '读取文件失败' : '未知错误'));
     showVideoError('无法播放该视频：' + detail);
   }
-  function onVideoEnded() {
-    if (!state.video.active) return;
-    finishVideoEnded(currentItem());
-  }
+  function onVideoEnded() { if (state.video.active) finishVideoEnded(currentItem()); }
   function updateVideoProgressBar() {
     const v = state.video;
     if (!v.active) return;
@@ -1909,12 +1698,9 @@
       setText(els.progressText, (v.convertMode === 'remux' ? '转封装 ' : '转码 ') + Math.round(p * 100) + '%');
       return;
     }
-    const d = v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0);
-    const cur = v.currentTime || 0;
-    const frac = d > 0 ? core.clamp(cur / d, 0, 1) : 0;
-    setStyleWidth(els.progressFill, (frac * 100).toFixed(2) + '%');
-    const bf = d > 0 ? core.clamp((v.buffered || 0) / d, 0, 1) : 0;
-    setStyleWidth(els.progressBuffered, (bf * 100).toFixed(2) + '%');
+    const d = v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0), cur = v.currentTime || 0;
+    setStyleWidth(els.progressFill, ((d > 0 ? core.clamp(cur / d, 0, 1) : 0) * 100).toFixed(2) + '%');
+    setStyleWidth(els.progressBuffered, ((d > 0 ? core.clamp((v.buffered || 0) / d, 0, 1) : 0) * 100).toFixed(2) + '%');
     setText(els.progressText, core.formatTime(cur) + ' / ' + core.formatTime(d));
   }
   function updateVideoUI() {
@@ -1924,7 +1710,7 @@
     const playing = v.ready && (mpvActive() ? (!v.paused && !v.ended) : (!videoEl.paused && !videoEl.ended));
     if (!mpvActive()) v.paused = !playing;
     const active = state.slideshow.active || playing;
-    if (els.progressFill.classList.contains('playing') !== playing) els.progressFill.classList.toggle('playing', playing);
+    setPlaying(els.progressFill, playing);
     els.btnSlideshow.innerHTML = active ? ICONS.pause : ICONS.play;
     els.btnSlideshow.classList.toggle('active', active);
     els.btnSlideshow.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -1935,17 +1721,14 @@
     updateZoomLabel();
   }
   function clearSubtitleCues(label) {
-    state.sub.cues = [];
-    state.sub.label = label || '';
-    state.sub.lastText = '';
+    Object.assign(state.sub, { cues: [], label: label || '', lastText: '' });
     if (els.videoSubtitle) { els.videoSubtitle.hidden = true; els.videoSubtitle.textContent = ''; }
   }
   function updateSubtitleButton() {
     if (!els.btnVSub) return;
     const has = state.sub.cues.length > 0;
     els.btnVSub.classList.toggle('active', has && state.sub.enabled);
-    els.btnVSub.textContent = has ? (state.sub.enabled ? '字幕 开' : '字幕 关') : '字幕';
-    els.btnVSub.title = has ? ('字幕：' + state.sub.label + '（V 开关，点击选择）') : '字幕（点击选择外挂或内嵌字幕）';
+    Object.assign(els.btnVSub, { textContent: has ? (state.sub.enabled ? '字幕 开' : '字幕 关') : '字幕', title: has ? ('字幕：' + state.sub.label + '（V 开关，点击选择）') : '字幕（点击选择外挂或内嵌字幕）' });
   }
   async function chooseSubtitleItem(key) {
     const v = state.video;
@@ -1957,26 +1740,20 @@
       state.sub.enabled = false;
       savePrefs({ subtitleEnabled: false });
       await apply('off', null, -1);
-      state.sub.cues = [];
-      state.sub.label = '';
-      state.sub.lastText = '';
-      state.sub.activeSource = null;
+      Object.assign(state.sub, { cues: [], label: '', lastText: '', activeSource: null });
       v.subVisible = false;
       updateSubtitleButton();
       return true;
     }
     if (key.indexOf('ext:') === 0 || key.indexOf('emb:') === 0) {
-      const pth = key.slice(4);
-      let s = (state.sub.items || []).find((x) => x.path === pth || x.name === pth);
-      if (!s && key.indexOf('emb:') === 0) s = (state.sub.items || []).filter((x) => x.embedded)[Number(pth)] || (state.sub.items || [])[Number(pth)];
+      const pth = key.slice(4), list = state.sub.items || [];
+      let s = list.find((x) => x.path === pth || x.name === pth);
+      if (!s && key.indexOf('emb:') === 0) s = list.filter((x) => x.embedded)[Number(pth)] || list[Number(pth)];
       if (!s) { showToast('未找到该字幕轨'); return false; }
       state.sub.enabled = true;
       savePrefs({ subtitleEnabled: true });
       await apply('sid', null, s.mpvId);
-      state.sub.label = s.name;
-      state.sub.activeSource = Object.assign({ kind: 'mpv', itemPath: currentItem() ? currentItem().path : '' }, s);
-      state.sub.cues = [{ start: 0, end: 1e9, text: state.sub.lastText || '' }];
-      state.sub.lastText = '';
+      Object.assign(state.sub, { label: s.name, activeSource: Object.assign({ kind: 'mpv', itemPath: currentItem() ? currentItem().path : '' }, s), cues: [{ start: 0, end: 1e9, text: state.sub.lastText || '' }], lastText: '' });
       updateSubtitleButton();
       showToast('已加载字幕：' + s.name);
       return true;
@@ -1986,18 +1763,16 @@
   async function openSubtitleMenu() {
     const item = currentItem();
     if (!item || !itemIsVideo(item)) { showToast('当前不是视频'); return; }
-    const entries = [{ key: 'off', label: '关闭字幕' }];
-    for (const s of state.sub.items || []) entries.push({ key: (s.embedded ? 'emb:' : 'ext:') + (s.embedded ? s.embeddedIndex : s.path), label: (s.embedded ? '内嵌字幕：' : '外挂字幕：') + s.name });
+    const entries = [{ key: 'off', label: '关闭字幕' }].concat((state.sub.items || []).map((s) => ({
+      key: (s.embedded ? 'emb:' : 'ext:') + (s.embedded ? s.embeddedIndex : s.path), label: (s.embedded ? '内嵌字幕：' : '外挂字幕：') + s.name,
+    })));
     if (entries.length === 1) { showToast('未找到外挂或内嵌字幕'); return; }
-    const content = document.createElement('div');
-    content.className = 'sub-menu';
+    const content = mk('div', 'sub-menu');
     let closeModal = null;
     for (const it of entries) {
-      const b = document.createElement('button');
+      const b = mk('button', 'btn sub-item', it.label);
       b.type = 'button';
-      b.className = 'btn sub-item';
       b.dataset.subKey = it.key;
-      b.textContent = it.label;
       b.addEventListener('click', () => { if (closeModal) closeModal(undefined); chooseSubtitleItem(it.key); });
       content.appendChild(b);
     }
@@ -2055,12 +1830,10 @@
   function toggleSidebar() {
     const cls = document.body.classList;
     if (cls.contains('auto-narrow') && !state.sidebarOverride) {
-      state.sidebarOverride = true;
-      state.sidebarVisible = true;
+      Object.assign(state, { sidebarOverride: true, sidebarVisible: true });
       cls.remove('auto-narrow');
     } else {
-      state.sidebarOverride = true;
-      state.sidebarVisible = !state.sidebarVisible;
+      Object.assign(state, { sidebarOverride: true, sidebarVisible: !state.sidebarVisible });
     }
     cls.toggle('no-sidebar', !state.sidebarVisible);
     savePrefs({ sidebarVisible: state.sidebarVisible });
@@ -2098,17 +1871,14 @@
     return n.slice(0, i);
   }
   function isPathInsideOrEqual(child, parent) {
-    const c = normPath(child);
-    const p = normPath(parent);
+    const c = normPath(child), p = normPath(parent);
     if (!c || !p) return false;
     return c === p || c.indexOf(p + '\\') === 0;
   }
   const PL = { rowH: 28, padTop: 4, padBottom: 6, overscan: 6 };
   const plRows = new Map(); // flatIndex -> li
-  let plScrollTimer = 0;
-  let revealPending = false;
-  let searchAutoLoading = false;
-  let plStickyKey = null;
+  let plScrollTimer = 0, revealPending = false;
+  let searchAutoLoading = false, plStickyKey = null;
   let plStickyRows = [];
   function applyStickyHighlight() {
     for (const entry of plStickyRows) {
@@ -2129,14 +1899,12 @@
     plStickyRows = [];
     if (!chain.length) {
       host.hidden = true;
-      host.style.height = '0px';
-      host.style.marginBottom = '0px';
+      Object.assign(host.style, { height: '0px', marginBottom: '0px' });
       return;
     }
     const h = chain.length * PL.rowH;
     host.hidden = false;
-    host.style.height = h + 'px';
-    host.style.marginBottom = (-h) + 'px';
+    Object.assign(host.style, { height: h + 'px', marginBottom: (-h) + 'px' });
     const frag = document.createDocumentFragment();
     chain.forEach((rowIdx, k) => {
       const li = createPlaylistRow(rowIdx, { sticky: true, stickyTop: k * PL.rowH });
@@ -2147,8 +1915,7 @@
     applyStickyHighlight();
   }
   function currentFolderKey() { return state.folder ? pathKey(state.folder) : ''; }
-  let treeAccessTick = 0;
-  let treeDataMaxNodes = 400;
+  let treeAccessTick = 0, treeDataMaxNodes = 400;
   function touchTreeNode(node) {
     if (!node) return;
     treeAccessTick++;
@@ -2167,8 +1934,7 @@
   }
   function pruneTreeData() {
     if (!state.tree.nodes.size) return 0;
-    const chain = currentFolderChainKeys();
-    const entries = [];
+    const chain = currentFolderChainKeys(), entries = [];
     for (const node of state.tree.nodes.values()) {
       entries.push({
         key: node.key, loaded: !!node.loaded, expanded: !!node.expanded, inCurrentChain: chain.has(node.key),
@@ -2201,9 +1967,7 @@
     if (!node) {
       node = createTreeNode(dirEntry.path, dirEntry.name, false, parentKey, dirEntry.mtimeMs || 0);
       state.tree.nodes.set(key, node);
-    } else if (!node.parentKey && state.tree.roots.indexOf(key) < 0) {
-      node.parentKey = parentKey;
-    }
+    } else if (!node.parentKey && state.tree.roots.indexOf(key) < 0) node.parentKey = parentKey;
     return node;
   }
   function sortTreeNodeChildren(node) {
@@ -2214,8 +1978,7 @@
   function sortTreeRoots() {
     const rootsCopy = state.tree.roots.slice();
     rootsCopy.sort((ka, kb) => {
-      const na = state.tree.nodes.get(ka);
-      const nb = state.tree.nodes.get(kb);
+      const na = state.tree.nodes.get(ka), nb = state.tree.nodes.get(kb);
       if (!na || !nb) return 0;
       return core.compareBySortMode({ name: na.name, mtimeMs: na.mtimeMs }, { name: nb.name, mtimeMs: nb.mtimeMs }, state.sortMode);
     });
@@ -2229,30 +1992,19 @@
     if (!node || !data) return;
     if (data.name) node.name = data.name;
     if (typeof data.mtimeMs === 'number') node.mtimeMs = data.mtimeMs;
-    node.loaded = true;
-    node.loading = false;
-    node.error = null;
-    node.errorCode = null;
-    node.dirs = sortItemsForMode(data.dirs || []);
-    node.images = sortItemsForMode(data.items || []);
+    Object.assign(node, { loaded: true, loading: false, error: null, errorCode: null, dirs: sortItemsForMode(data.dirs || []), images: sortItemsForMode(data.items || []) });
   }
   async function loadTreeChildren(node) {
     if (!node) return false;
     touchTreeNode(node);
     if (node._loadPromise) return node._loadPromise;
-    node.loading = true;
-    node.error = null;
+    Object.assign(node, { loading: true, error: null });
     node._loadPromise = (async () => {
       let res = null;
       try { res = await api.listChildren(node.path); } catch (err) { res = { error: '无法读取文件夹：' + ((err && err.message) || String(err)) }; }
-      node.loading = false;
-      node._loadPromise = null;
+      Object.assign(node, { loading: false, _loadPromise: null });
       if (!res || res.error) {
-        node.loaded = true;
-        node.error = (res && res.error) || '无法读取文件夹';
-        node.errorCode = res && res.code;
-        node.dirs = [];
-        node.images = [];
+        Object.assign(node, { loaded: true, error: (res && res.error) || '无法读取文件夹', errorCode: res && res.code, dirs: [], images: [] });
         return false;
       }
       node.errorCode = null;
@@ -2270,8 +2022,7 @@
   }
   async function ensureRootInTree(folder, data) {
     if (!folder) return { added: false };
-    const key = pathKey(folder);
-    const wasHidden = state.tree.hiddenFolders.has(key);
+    const key = pathKey(folder), wasHidden = state.tree.hiddenFolders.has(key);
     if (wasHidden) { state.tree.hiddenFolders.delete(key); saveTreePrefs(); }
     if (state.tree.roots.indexOf(key) >= 0) {
       let node = state.tree.nodes.get(key);
@@ -2280,9 +2031,7 @@
         state.tree.nodes.set(key, node);
       }
       if (data && Array.isArray(data.dirs)) applyDataToNode(node, data);
-      node.isRoot = true;
-      node.parentKey = null;
-      node.expanded = true;
+      Object.assign(node, { isRoot: true, parentKey: null, expanded: true });
       sortTreeRoots();
       return { added: false, revealed: wasHidden };
     }
@@ -2298,9 +2047,7 @@
       node = createTreeNode(folder, data && data.name, true, null, data && data.mtimeMs);
       state.tree.nodes.set(key, node);
     }
-    node.isRoot = true;
-    node.parentKey = null;
-    node.expanded = true;
+    Object.assign(node, { isRoot: true, parentKey: null, expanded: true });
     if (data && Array.isArray(data.dirs)) applyDataToNode(node, data);
     else if (!node.loaded) await loadTreeChildren(node);
     state.tree.roots.push(key);
@@ -2334,17 +2081,13 @@
     }
   }
   function rebuildTreeFlat() {
-    const flat = [];
-    const q = state.searchQuery ? state.searchQuery.toLowerCase() : '';
-    const visited = new Set();
-    const currentKey = currentFolderKey();
+    const flat = [], q = state.searchQuery ? state.searchQuery.toLowerCase() : '';
+    const visited = new Set(), currentKey = currentFolderKey();
     const selKey = state.treeSelected ? state.treeSelected.key : null;
     let currentRowIndex = -1;
     const currentRowMap = new Map(); // dataIndex -> flatRowIndex（当前目录的图片行）
     const curIndexByPath = new Map();
-    if (state.folder && state.items.length) {
-      for (let i = 0; i < state.items.length; i++) curIndexByPath.set(pathKey(state.items[i].path), i);
-    }
+    if (state.folder && state.items.length) for (let i = 0; i < state.items.length; i++) curIndexByPath.set(pathKey(state.items[i].path), i);
     const matchMemo = new Map();
     function folderMatches(key) {
       if (!q) return true;
@@ -2372,8 +2115,7 @@
       const node = state.tree.nodes.get(key);
       if (!node) return;
       visited.add(key);
-      const searching = !!q;
-      const isRoot = state.tree.roots.indexOf(key) >= 0;
+      const searching = !!q, isRoot = state.tree.roots.indexOf(key) >= 0;
       const expanded = searching ? true : !!node.expanded;
       flat.push({
         kind: 'folder', key: key, path: node.path, name: node.name, depth: depth, expanded: expanded,
@@ -2419,12 +2161,8 @@
       if (q && !folderMatches(rk)) continue;
       pushNode(rk, 0);
     }
-    if (q && flat.length === 0) {
-      flat.push({ kind: 'note', key: 'nomatch', name: state.tree.roots.length ? '没有匹配的目录或图片' : '点击下方「添加」选择目录', depth: 0 });
-    }
-    state.treeFlat = flat;
-    state.currentRowMap = currentRowMap;
-    state.currentRowIndex = currentRowIndex;
+    if (q && flat.length === 0) flat.push({ kind: 'note', key: 'nomatch', name: state.tree.roots.length ? '没有匹配的目录或图片' : '点击下方「添加」选择目录', depth: 0 });
+    Object.assign(state, { treeFlat: flat, currentRowMap: currentRowMap, currentRowIndex: currentRowIndex });
     perfStats.playlistRowsTotal = flat.length;
     pruneTreeData();
   }
@@ -2489,9 +2227,7 @@
   function makeRowEl(cls, row, top, height, padLeft) {
     const li = mk('li', cls);
     li.dataset.row = String(row);
-    li.style.top = top + 'px';
-    li.style.height = height + 'px';
-    li.style.paddingLeft = padLeft + 'px';
+    Object.assign(li.style, { top: top + 'px', height: height + 'px', paddingLeft: padLeft + 'px' });
     return li;
   }
   function appendLeaf(li, kind, name) {
@@ -2524,14 +2260,12 @@
   }
   function createPlaylistRow(i, opts) {
     const o = opts || {};
-    const sticky = !!o.sticky;
-    const row = state.treeFlat[i];
+    const sticky = !!o.sticky, row = state.treeFlat[i];
     const li = makeRowEl('pl-item pl-' + row.kind + (sticky ? ' pl-sticky-row' : ''), i, sticky ? (o.stickyTop || 0) : (PL.padTop + i * PL.rowH), PL.rowH, 4 + (row.depth || 0) * 14);
     li.dataset.kind = row.kind;
     if (sticky) li.dataset.stickyRow = String(i);
     if (row.kind === 'folder') {
-      li.dataset.path = row.path;
-      li.dataset.key = row.key;
+      Object.assign(li.dataset, { path: row.path, key: row.key });
       li.title = row.path;
       const arrow = mk('span', 'pl-arrow' + (row.expanded ? ' expanded' : ''));
       arrow.title = row.expanded ? '折叠' : '展开';
@@ -2541,8 +2275,7 @@
       li.append(arrow, icon, mk('span', 'pl-name', row.name));
       if (row.selected) li.classList.add('selected');
     } else if (row.kind === 'image') {
-      li.dataset.path = row.path;
-      li.dataset.key = row.key;
+      Object.assign(li.dataset, { path: row.path, key: row.key });
       li.title = row.path;
       if (row.currentFolder && row.dataIndex >= 0) li.dataset.index = String(row.dataIndex);
       appendLeaf(li, row.isVideo ? 'video' : (row.isAudio ? 'audio' : 'image'), row.name);
@@ -2554,15 +2287,11 @@
     }
     return li;
   }
-  function ensurePlaylistHeight() {
-    els.playlist.style.height = (PL.padTop + state.treeFlat.length * PL.rowH + PL.padBottom) + 'px';
-  }
+  function ensurePlaylistHeight() { els.playlist.style.height = (PL.padTop + state.treeFlat.length * PL.rowH + PL.padBottom) + 'px'; }
   function resetStickyHost() {
     if (!els.plSticky) return;
-    els.plSticky.innerHTML = '';
-    els.plSticky.hidden = true;
-    els.plSticky.style.height = '0px';
-    els.plSticky.style.marginBottom = '0px';
+    Object.assign(els.plSticky, { innerHTML: '', hidden: true });
+    Object.assign(els.plSticky.style, { height: '0px', marginBottom: '0px' });
   }
   function resetPlaylistWindow(keepScroll) {
     if (plScrollTimer) { clearTimeout(plScrollTimer); plScrollTimer = 0; }
@@ -2612,8 +2341,7 @@
     const node = state.tree.nodes.get(currentFolderKey());
     if (!node) return;
     const chain = [];
-    let cur = node;
-    let attached = false;
+    let cur = node, attached = false;
     while (cur) {
       chain.unshift(cur);
       if (state.tree.roots.indexOf(cur.key) >= 0) { attached = true; break; }
@@ -2660,8 +2388,7 @@
   }
   const ALBUM = { rowH: 28, padTop: 4, padBottom: 6, overscan: 6 };
   const albumRows = new Map(); // viewIndex -> li
-  let albumScrollTimer = 0;
-  let albumView = [];
+  let albumScrollTimer = 0, albumView = [];
   let lastAlbumScrollKey = '';
   function updateAlbumBadge() { if (els.albumBadge) els.albumBadge.textContent = String(state.album.length); }
   function refreshAlbumView() { albumView = core.albumFilter(state.album, state.albumSearchQuery); }
@@ -2669,15 +2396,11 @@
     const it = currentItem();
     return it ? core.albumKey(it.path) : '';
   }
-  function ensureAlbumHeight() {
-    if (els.albumList) els.albumList.style.height = (ALBUM.padTop + albumView.length * ALBUM.rowH + ALBUM.padBottom) + 'px';
-  }
+  function ensureAlbumHeight() { if (els.albumList) els.albumList.style.height = (ALBUM.padTop + albumView.length * ALBUM.rowH + ALBUM.padBottom) + 'px'; }
   function createAlbumRow(i) {
-    const item = albumView[i];
-    const kind = mediaKindOf(item);
+    const item = albumView[i], kind = mediaKindOf(item);
     const li = makeRowEl('pl-item pl-album-item pl-album-' + kind, i, ALBUM.padTop + i * ALBUM.rowH, ALBUM.rowH, 4);
-    li.dataset.path = item.path || '';
-    li.dataset.key = 'album:' + core.albumKey(item.path);
+    Object.assign(li.dataset, { path: item.path || '', key: 'album:' + core.albumKey(item.path) });
     li.title = item.path || item.name || '';
     appendLeaf(li, kind, item.name);
     const curKey = albumCurrentKey();
@@ -2711,8 +2434,7 @@
   function updateAlbumHighlight(scrollIntoView) {
     const curKey = albumCurrentKey();
     for (const entry of albumRows) {
-      const item = albumView[entry[0]];
-      const k = item ? core.albumKey(item.path) : '';
+      const item = albumView[entry[0]], k = item ? core.albumKey(item.path) : '';
       entry[1].classList.toggle('current', !!curKey && k === curKey);
       entry[1].classList.toggle('selected', !!state.albumSelectedKey && k === state.albumSelectedKey);
     }
@@ -2832,8 +2554,7 @@
     if (p) await openFolder(p, { source: 'external', collectAlbum: 'folder' });
   }
   function cmdAlbumRemove() {
-    let targetKey = state.albumSelectedKey;
-    let targetName = '';
+    let targetKey = state.albumSelectedKey, targetName = '';
     if (targetKey) {
       const it = state.album.find((x) => core.albumKey(x.path) === targetKey);
       targetName = it ? it.name : '';
@@ -2864,8 +2585,7 @@
     updateAlbumHighlight(false);
     showToast('排序：' + core.sortModeLabel(state.sortMode));
   }
-  let sideSearchTimer = 0;
-  let sideSearchPendingTab = null;
+  let sideSearchTimer = 0, sideSearchPendingTab = null;
   function onAlbumSearchInput() {
     state.albumSearchQuery = String(els.treeSearch.value || '').trim();
     perfStats.searchRebuilds++;
@@ -2906,9 +2626,7 @@
       const ok = await loadTreeChildren(node);
       if (ok) sortTreeNodeChildren(node);
       refreshTreeUi();
-    } else if (forceExpand) {
-      refreshTreeUi();
-    }
+    } else if (forceExpand) refreshTreeUi();
   }
   async function onTreeArrowClick(row) {
     const node = state.tree.nodes.get(row.key);
@@ -2925,8 +2643,7 @@
     touchTreeNode(node);
     node.expanded = true;
     state.treeSelected = { kind: 'folder', key: node.key, path: node.path };
-    const needLoad = !node.loaded && !node.loading;
-    const prefetched = prefetchedForNode(node);
+    const needLoad = !node.loaded && !node.loading, prefetched = prefetchedForNode(node);
     const loadP = needLoad
       ? loadTreeChildren(node).then((ok) => { if (ok) sortTreeNodeChildren(node); renderTree(); updateChrome(); })
       : Promise.resolve();
@@ -2980,8 +2697,7 @@
       showToast(res && res.error ? res.error : '无法读取文件夹');
       return false;
     }
-    const key = pathKey(res.folder);
-    const existed = state.tree.roots.indexOf(key) >= 0;
+    const key = pathKey(res.folder), existed = state.tree.roots.indexOf(key) >= 0;
     const r = await ensureRootInTree(res.folder, res);
     if (!state.folder) {
       await openFolder(res.folder, { source: 'tree', collectAlbum: false, prefetched: res });
@@ -3007,12 +2723,7 @@
   }
   function clearViewer(title, sub) {
     if (state.slideshow.active) pauseSlideshow();
-    state.folder = null;
-    state.folderName = '';
-    state.folderSource = null;
-    state.items = [];
-    state.index = -1;
-    state.gridSelected = -1;
+    Object.assign(state, { folder: null, folderName: '', folderSource: null, items: [], index: -1, gridSelected: -1 });
     clearThumbCache();
     savePrefs({ lastFolder: null, lastFile: null });
     if (state.view === 'grid') renderGrid();
@@ -3025,12 +2736,9 @@
     let target = null;
     if (state.treeSelected && (state.treeSelected.kind === 'folder' || state.treeSelected.kind === 'image')) {
       target = state.treeSelected.kind === 'folder' ? state.treeSelected.path : dirNameOf(state.treeSelected.path);
-    } else if (state.folder) {
-      target = state.folder;
-    }
+    } else if (state.folder) target = state.folder;
     if (!target) { showToast('请先在播放列表中选中要移除的目录'); return false; }
-    const key = pathKey(target);
-    const rootIdx = state.tree.roots.indexOf(key);
+    const key = pathKey(target), rootIdx = state.tree.roots.indexOf(key);
     const node = state.tree.nodes.get(key);
     let removed = false;
     if (rootIdx >= 0) {
@@ -3132,8 +2840,7 @@
   const gridLayoutState = { cols: 1, rows: 0, cellW: 164, totalH: 0, winStart: -1, winEnd: -1 };
   let gridScrollTimer = 0;
   function gridLayout() {
-    const total = state.items.length;
-    const list = els.gridList;
+    const total = state.items.length, list = els.gridList;
     const listW = list.clientWidth || (list.getBoundingClientRect().width) || 800;
     if (listW < 380) { GRID.minCellW = 92; GRID.cellH = 98; GRID.padX = 8; GRID.gap = 8; }
     else if (listW < 560) { GRID.minCellW = 118; GRID.cellH = 122; GRID.padX = 12; GRID.gap = 10; }
@@ -3141,17 +2848,12 @@
     const scrollbarW = Math.max(0, list.offsetWidth - list.clientWidth);
     const innerW = Math.max(160, listW - scrollbarW - GRID.padX * 2);
     const cols = Math.max(1, Math.floor((innerW + GRID.gap) / (GRID.minCellW + GRID.gap)));
-    const cellW = (innerW - (cols - 1) * GRID.gap) / cols;
-    const rows = Math.ceil(total / cols);
-    gridLayoutState.cols = cols;
-    gridLayoutState.rows = rows;
-    gridLayoutState.cellW = cellW;
-    gridLayoutState.totalH = total ? (GRID.padTop + rows * GRID.cellH + (rows - 1) * GRID.gap + GRID.padBottom) : 0;
+    const cellW = (innerW - (cols - 1) * GRID.gap) / cols, rows = Math.ceil(total / cols);
+    Object.assign(gridLayoutState, { cols: cols, rows: rows, cellW: cellW, totalH: total ? (GRID.padTop + rows * GRID.cellH + (rows - 1) * GRID.gap + GRID.padBottom) : 0 });
     els.gridInner.style.height = gridLayoutState.totalH + 'px';
   }
   function createGridCell(i) {
-    const item = state.items[i];
-    const col = i % gridLayoutState.cols;
+    const item = state.items[i], col = i % gridLayoutState.cols;
     const row = Math.floor(i / gridLayoutState.cols);
     const cell = mk('button', 'grid-cell');
     cell.type = 'button';
@@ -3160,9 +2862,7 @@
     cell.dataset.index = String(i);
     cell.title = item.name;
     cell.style.left = (GRID.padX + col * (gridLayoutState.cellW + GRID.gap)) + 'px';
-    cell.style.top = (GRID.padTop + row * (GRID.cellH + GRID.gap)) + 'px';
-    cell.style.width = gridLayoutState.cellW + 'px';
-    cell.style.height = GRID.cellH + 'px';
+    Object.assign(cell.style, { top: (GRID.padTop + row * (GRID.cellH + GRID.gap)) + 'px', width: gridLayoutState.cellW + 'px', height: GRID.cellH + 'px' });
     const thumb = mk('div', 'grid-thumb');
     const kind = mediaKindOf(item);
     const idx = mk('span', 'grid-idx', String(i + 1));
@@ -3176,9 +2876,7 @@
       return cell;
     }
     const img = mk('img');
-    img.decoding = 'async';
-    img.draggable = false;
-    img.alt = item.name;
+    Object.assign(img, { decoding: 'async', draggable: false, alt: item.name });
     img.addEventListener('load', () => {
       if (!thumb.classList.contains('broken') && img.naturalWidth > 0) img.classList.add('thumb-ready');
     });
@@ -3201,8 +2899,7 @@
   function clearGridDom() {
     for (const entry of gridRows) destroyGridCell(entry[1]);
     gridRows.clear();
-    gridLayoutState.winStart = -1;
-    gridLayoutState.winEnd = -1;
+    Object.assign(gridLayoutState, { winStart: -1, winEnd: -1 });
   }
   function renderGrid() {
     if (gridScrollTimer) { clearTimeout(gridScrollTimer); gridScrollTimer = 0; }
@@ -3211,8 +2908,7 @@
     els.gridEmpty.hidden = state.items.length > 0;
     gridLayout();
     if (state.items.length && state.index >= 0) {
-      const row = Math.floor(state.index / gridLayoutState.cols);
-      const vh = els.gridList.clientHeight || 600;
+      const row = Math.floor(state.index / gridLayoutState.cols), vh = els.gridList.clientHeight || 600;
       const top = GRID.padTop + row * (GRID.cellH + GRID.gap);
       let st = els.gridList.scrollTop;
       if (top < st) st = top;
@@ -3225,8 +2921,7 @@
   function renderGridWindow(force) {
     const total = state.items.length;
     if (!total) return;
-    const list = els.gridList;
-    const cols = gridLayoutState.cols;
+    const list = els.gridList, cols = gridLayoutState.cols;
     const win = core.virtualWindow({
       total: gridLayoutState.rows, scrollTop: Math.max(0, list.scrollTop - GRID.padTop),
       viewH: list.clientHeight || 600, rowH: GRID.cellH + GRID.gap, overscan: GRID.overscanRows,
@@ -3236,18 +2931,15 @@
     if (!force && start === gridLayoutState.winStart && end === gridLayoutState.winEnd) return;
     const res = syncWindowRows(gridRows, start, end, (i) => createGridCell(i), destroyGridCell);
     if (res.added) els.gridInner.appendChild(res.frag);
-    gridLayoutState.winStart = start;
-    gridLayoutState.winEnd = end;
+    Object.assign(gridLayoutState, { winStart: start, winEnd: end });
     perfStats.gridCellsRendered = gridRows.size;
     perfStats.gridWindows++;
     els.gridEmpty.hidden = total > 0;
   }
   function ensureGridCellVisible(i) {
     if (i < 0 || i >= state.items.length) return;
-    const list = els.gridList;
-    const row = Math.floor(i / gridLayoutState.cols);
-    const vh = list.clientHeight || 600;
-    const top = GRID.padTop + row * (GRID.cellH + GRID.gap);
+    const list = els.gridList, row = Math.floor(i / gridLayoutState.cols);
+    const vh = list.clientHeight || 600, top = GRID.padTop + row * (GRID.cellH + GRID.gap);
     let st = list.scrollTop;
     if (top < st) st = top;
     else if (top + GRID.cellH > st + vh) st = top + GRID.cellH - vh;
@@ -3336,8 +3028,7 @@
     if (state.view === 'grid') setView('single');
     if (ss.active) return;
     if (state.video.active) {
-      ss.active = true;
-      ss.elapsedMs = 0;
+      Object.assign(ss, { active: true, elapsedMs: 0 });
       clearTimeout(ss.timerId);
       ss.timerId = 0;
       stopProgressRaf();
@@ -3398,8 +3089,7 @@
   function updateProgress() {
     if (state.video.active) {
       updateVideoProgressBar();
-      const v = state.video;
-      const playing = v.ready && (mpvActive() ? !v.paused : !videoEl.paused) && !v.converting;
+      const v = state.video, playing = v.ready && (mpvActive() ? !v.paused : !videoEl.paused) && !v.converting;
       setPlaying(els.progressFill, playing);
       setAria(els.progressWrap, 'aria-valuenow', String(v.error ? 0 : Math.round((v.currentTime || 0) * 100)));
       return;
@@ -3414,8 +3104,7 @@
   let seeking = false;
   function seekFromEvent(e) {
     if (state.video.active) {
-      const v = state.video;
-      const d = v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0);
+      const v = state.video, d = v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0);
       if (!d || !v.ready) return;
       const rect = els.progressTrack.getBoundingClientRect();
       if (!rect.width) return;
@@ -3504,12 +3193,10 @@
       setText(els.stZoom, '');
       const fmt = (v.probe && v.probe.format) ? String(v.probe.format).toUpperCase() : core.extOf(item.name).toUpperCase();
       const vc = v.probe && v.probe.videoCodec ? String(v.probe.videoCodec).toUpperCase() : '';
-      const ac = v.probe && v.probe.audioCodec ? String(v.probe.audioCodec).toUpperCase() : '';
-      const codecs = vc ? vc + (ac ? '/' + ac : '') : ac;
+      const ac = v.probe && v.probe.audioCodec ? String(v.probe.audioCodec).toUpperCase() : '', codecs = vc ? vc + (ac ? '/' + ac : '') : ac;
       let modeTxt = v.engine === 'mpv' ? '' : (v.mode === 'transcode' ? '转码' : (v.mode === 'remux' ? '转封装' : (v.mode === 'direct' ? '直连' : '')));
       if (v.converting) modeTxt = (v.convertMode === 'remux' ? '转封装中 ' : '转码中 ') + Math.round((v.convertProgress || 0) * 100) + '%';
-      const hwOn = !!(v.hwdec && v.hwdec !== 'software' && v.hwdec !== 'pending' && v.hwdec !== 'auto');
-      const parts = [];
+      const hwOn = !!(v.hwdec && v.hwdec !== 'software' && v.hwdec !== 'pending' && v.hwdec !== 'auto'), parts = [];
       if (fmt) parts.push(fmt);
       if (codecs) parts.push(codecs);
       parts.push(core.formatTime(v.duration));
@@ -3542,8 +3229,7 @@
     els.btnSlideshow.title = active ? '幻灯片播放中，点击暂停 (空格)' : '幻灯片播放 (空格)';
   }
   function updateChrome() {
-    const has = state.items.length > 0 && state.index >= 0;
-    const ready = state.imageState === 'ready';
+    const has = state.items.length > 0 && state.index >= 0, ready = state.imageState === 'ready';
     for (const el of [els.btnPrev, els.btnNext, els.btnSlideshow, els.btnDelete, els.btnRename]) el.disabled = !has;
     els.btnGrid.disabled = !state.items.length;
     for (const el of [els.btnZoomIn, els.btnZoomOut, els.btnFit, els.btnActual, els.btnRotateLeft, els.btnRotateRight]) el.disabled = !ready;
@@ -3583,13 +3269,11 @@
       const body = mk('div', 'modal-body');
       if (opts.content instanceof Node) body.appendChild(opts.content);
       const foot = mk('div', 'modal-foot');
-      let done = false;
-      let primaryBtn = null;
+      let done = false, primaryBtn = null;
       const close = (val) => {
         if (done) return;
         done = true;
-        root.hidden = true;
-        root.innerHTML = '';
+        Object.assign(root, { hidden: true, innerHTML: '' });
         document.removeEventListener('keydown', onRootKey, true);
         resolve(val);
       };
@@ -3605,9 +3289,7 @@
           if (r && typeof r.then === 'function') {
             btn.disabled = true;
             r.then((v) => { btn.disabled = false; if (v !== undefined) close(v); }, () => { btn.disabled = false; });
-          } else if (r !== undefined) {
-            close(r);
-          }
+          } else if (r !== undefined) close(r);
         });
         foot.appendChild(btn);
       });
@@ -3694,8 +3376,7 @@
     const wasCurrent = i === state.index;
     state.items.splice(i, 1);
     if (!state.items.length) {
-      state.index = -1;
-      state.gridSelected = -1;
+      Object.assign(state, { index: -1, gridSelected: -1 });
       if (state.slideshow.active) pauseSlideshow();
       renderTree();
       if (state.view === 'grid') renderGrid();
@@ -3737,8 +3418,7 @@
     state.items = core.sortByMode(state.items, state.sortMode);
     const newIndex = state.items.findIndex((it) => samePath(it.path, newItem.path));
     if (newIndex < 0) return false;
-    state.index = newIndex;
-    state.gridSelected = newIndex;
+    Object.assign(state, { index: newIndex, gridSelected: newIndex });
     renderTree();
     if (state.view === 'grid') renderGrid();
     if (wasCurrent) {
@@ -3752,8 +3432,7 @@
   function cmdRename() {
     const item = currentItem();
     if (!item) return;
-    const oldName = item.name;
-    const content = mk('div');
+    const oldName = item.name, content = mk('div');
     const input = mk('input', 'modal-input');
     Object.assign(input, { id: 'rename-input', type: 'text', value: oldName, spellcheck: false, autocomplete: 'off' });
     const hint = mk('div', 'modal-hint', '输入新文件名（需保留扩展名，如 .png / .jpg / .mp4）');
@@ -3782,8 +3461,7 @@
       ],
       onMount: () => {
         const refresh = () => {
-          const okBtn = document.getElementById('rename-ok');
-          const raw = input.value;
+          const okBtn = document.getElementById('rename-ok'), raw = input.value;
           if (raw.trim() === oldName) {
             err.textContent = '';
             if (okBtn) okBtn.disabled = true;
@@ -3850,8 +3528,7 @@
       trS.appendChild(tdS);
       table.appendChild(trS);
       items.forEach(([keys, desc]) => {
-        const tr = mk('tr');
-        const td1 = mk('td');
+        const tr = mk('tr'), td1 = mk('td');
         keys.split(' / ').forEach((k, idx) => {
           if (idx > 0) td1.append(document.createTextNode(' / '));
           td1.appendChild(mk('span', 'kbd', k));
@@ -3901,13 +3578,11 @@
     let el = document.getElementById('update-toast');
     if (!el) {
       el = mk('button', 'update-toast');
-      el.id = 'update-toast';
-      el.type = 'button';
+      Object.assign(el, { id: 'update-toast', type: 'button' });
       el.addEventListener('click', () => { hideUpdateToast(); openUpdateModal('offer'); });
       document.body.appendChild(el);
     }
-    el.textContent = '发现新版本 v' + u.latest + ' · 点击查看';
-    el.hidden = false;
+    Object.assign(el, { textContent: '发现新版本 v' + u.latest + ' · 点击查看', hidden: false });
     clearTimeout(showUpdateToast._t);
     showUpdateToast._t = setTimeout(() => { try { el.hidden = true; } catch (e) { /* ignore */ } }, 15000);
   }
@@ -3919,11 +3594,9 @@
     if (o.manual) showToast('正在检查更新…');
     let r = null;
     try { r = await api.updateCheck(proxyPref()); } catch (err) { r = { ok: false, error: String((err && err.message) || err) }; }
-    u.checking = false;
-    u.checkedAt = Date.now();
+    Object.assign(u, { checking: false, checkedAt: Date.now() });
     if (!r || !r.ok) {
-      u.error = (r && r.error) || '检查更新失败';
-      u.status = 'error';
+      Object.assign(u, { error: (r && r.error) || '检查更新失败', status: 'error' });
       if (o.manual) { updateBadge(false); openUpdateErrorDialog(u.error); }
       return r;
     }
@@ -3969,8 +3642,7 @@
     try { api.openExternal(url); } catch (e) { /* ignore */ }
   }
   function updateButtonsForPhase(phase) {
-    const u = state.update;
-    const asset = u.asset;
+    const u = state.update, asset = u.asset;
     if (phase === 'offer') {
       return [
         { label: '稍后', id: 'upd-later', value: undefined },
@@ -4024,8 +3696,7 @@
     notes.id = 'upd-notes';
     content.append(head, meta, mk('div', 'update-notes-title', '更新说明'), notes);
     const progWrap = mk('div', 'update-progress');
-    progWrap.id = 'upd-progress';
-    progWrap.hidden = phase !== 'downloading';
+    Object.assign(progWrap, { id: 'upd-progress', hidden: phase !== 'downloading' });
     const bar = mk('div', 'update-bar');
     const fill = mk('div', 'update-fill');
     fill.id = 'upd-fill';
@@ -4035,8 +3706,7 @@
     progWrap.append(bar, ptext);
     content.appendChild(progWrap);
     const msg = mk('div', 'update-msg');
-    msg.id = 'upd-msg';
-    msg.hidden = true;
+    Object.assign(msg, { id: 'upd-msg', hidden: true });
     if (phase === 'downloaded') {
       msg.hidden = false;
       msg.classList.add('ok');
@@ -4049,10 +3719,7 @@
       msg.hidden = false;
       msg.classList.add('err');
       msg.textContent = (u.applyError || '替换失败') + '（目标：' + (u.applyDir || '当前程序') + '）';
-    } else if (phase === 'downloading') {
-      msg.hidden = false;
-      msg.textContent = '正在下载更新包，并校验 SHA256 与文件大小；可随时取消。';
-    }
+    } else if (phase === 'downloading') Object.assign(msg, { hidden: false, textContent: '正在下载更新包，并校验 SHA256 与文件大小；可随时取消。' });
     content.appendChild(msg);
     u.modalPhase = phase;
     openModal({
@@ -4061,8 +3728,7 @@
     });
   }
   function updateDownloadProgressDom() {
-    const d = state.update.download;
-    const fill = document.getElementById('upd-fill');
+    const d = state.update.download, fill = document.getElementById('upd-fill');
     const text = document.getElementById('upd-progress-text');
     if (!fill || !text) return;
     const total = d.total || 0;
@@ -4071,8 +3737,7 @@
     if (d.state === 'running') text.textContent = '已下载 ' + core.formatBytes(d.bytes || 0) + ' / ' + core.formatBytes(total) + '（' + Math.round(frac * 100) + '%）';
   }
   async function startUpdateDownload() {
-    const u = state.update;
-    const asset = u.asset;
+    const u = state.update, asset = u.asset;
     if (!asset || !asset.url) { showToast('该版本没有可下载的 exe 附件'); return; }
     if (u.download.jobId && u.download.state === 'running') return;
     clearInterval(u.pollTimer);
@@ -4116,8 +3781,7 @@
     tick();
   }
   async function cancelUpdateDownload() {
-    const u = state.update;
-    const id = u.download.jobId;
+    const u = state.update, id = u.download.jobId;
     clearInterval(u.pollTimer);
     u.pollTimer = 0;
     if (id) { try { await api.updateCancelDownload(id); } catch (e) { /* ignore */ } }
@@ -4127,20 +3791,16 @@
   async function applyUpdateNow() {
     const u = state.update;
     if (u.applying) return;
-    u.applying = true;
-    u.applyError = '';
+    Object.assign(u, { applying: true, applyError: '' });
     if (!u.download.file) {
-      u.applying = false;
-      u.applyError = '下载文件不存在，请重新下载';
+      Object.assign(u, { applying: false, applyError: '下载文件不存在，请重新下载' });
       openUpdateModal('apply-error');
       return;
     }
     let r = null;
     try { r = await api.updateApply(u.download.file, null); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
     if (!r || !r.ok) {
-      u.applying = false;
-      u.applyError = (r && r.error) || '替换失败';
-      u.applyDir = (r && (r.dir || r.target)) || '';
+      Object.assign(u, { applying: false, applyError: (r && r.error) || '替换失败', applyDir: (r && (r.dir || r.target)) || '' });
       if (r && r.releaseUrl) u.release = Object.assign({}, u.release || {}, { htmlUrl: (u.release && u.release.htmlUrl) || r.releaseUrl });
       openUpdateModal('apply-error');
       return;
@@ -4149,8 +3809,7 @@
     setTimeout(() => { try { api.quit(); } catch (e) { /* ignore */ } }, 260);
   }
   function openUpdateProxyDialog() {
-    const cur = proxyPref();
-    const isPreset = cur === 'auto' || cur === 'direct';
+    const cur = proxyPref(), isPreset = cur === 'auto' || cur === 'direct';
     const content = mk('div', 'update-body');
     const form = mk('div', 'proxy-form');
     const sel = mk('select', 'modal-input');
@@ -4204,14 +3863,11 @@
     const ut = env.updateTest;
     if (ut) {
       if (!ut.allowStartupCheck) return;
-    } else if (env.startupProbe || env.selftest || env.perf || env.persist || env.updateDisabled || (env.smokeMs && env.smokeMs > 0) || env.hideWindow) {
-      return;
-    }
+    } else if (env.startupProbe || env.selftest || env.perf || env.persist || env.updateDisabled || (env.smokeMs && env.smokeMs > 0) || env.hideWindow) return;
     const delay = (ut && ut.startupDelayMs) ? Number(ut.startupDelayMs) : 2500;
     setTimeout(() => { checkForUpdates({ manual: false }); }, delay);
   }
-  let ctxMenuEl = null;
-  let ctxTarget = null;
+  let ctxMenuEl = null, ctxTarget = null;
   function closeContextMenu() {
     if (ctxMenuEl) {
       try { vdbg('ctx close by ' + (new Error().stack || '').split('\n').slice(2, 4).join(' | ')); } catch (e) { /* ignore */ }
@@ -4233,8 +3889,7 @@
       if (it.disabled) b.disabled = true;
       b.addEventListener('click', (e) => {
         e.stopPropagation();
-        const t = ctxTarget;
-        const run = it.run;
+        const t = ctxTarget, run = it.run;
         vdbg('ctx click ' + (it.action || it.label) + ' target=' + (t ? t.path : 'null'));
         closeContextMenu();
         if (run) { try { run(t); } catch (err) { /* ignore */ } }
@@ -4242,8 +3897,7 @@
       menu.appendChild(b);
     });
     document.body.appendChild(menu);
-    const r = menu.getBoundingClientRect();
-    const vw = window.innerWidth || 1200;
+    const r = menu.getBoundingClientRect(), vw = window.innerWidth || 1200;
     const vh = window.innerHeight || 800;
     menu.style.left = Math.max(4, Math.min(vw - r.width - 6, x)) + 'px';
     menu.style.top = Math.max(4, Math.min(vh - r.height - 6, y)) + 'px';
@@ -4254,8 +3908,7 @@
     if (t && t.closest) {
       const cell = t.closest('.grid-cell');
       if (cell) {
-        const i = Number(cell.dataset.index);
-        const it = state.items[i];
+        const i = Number(cell.dataset.index), it = state.items[i];
         if (it) return { kind: 'media', path: it.path, name: it.name, index: i };
       }
       const row = t.closest('.pl-item');
@@ -4304,8 +3957,7 @@
     ];
   }
   function onContextMenuGlobal(e) {
-    const t = e.target;
-    const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+    const t = e.target, tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return; /* 输入框保留系统编辑菜单 */
     e.preventDefault(); /* 屏蔽 WebView2/Edge 默认右键菜单（复制图像链接 / 共享 / 更多 等） */
     const target = targetFromEvent(e);
@@ -4448,9 +4100,7 @@
       if (row.kind === 'folder') {
         if (t.closest('.pl-arrow')) { e.stopPropagation(); onTreeArrowClick(row); return; }
         onTreeFolderClick(row);
-      } else if (row.kind === 'image') {
-        onTreeImageClick(row);
-      }
+      } else if (row.kind === 'image') onTreeImageClick(row);
     });
     els.playlistWrap.addEventListener('scroll', onPlaylistScroll);
     els.gridList.addEventListener('scroll', onGridScroll);
@@ -4568,8 +4218,7 @@
       ro.observe(els.stage);
     }
   }
-  let wheelAccum = 0;
-  let lastPageAt = 0;
+  let wheelAccum = 0, lastPageAt = 0;
   let lastPageDir = 0;
   function wheelDelta(e) {
     let dy = e.deltaY;
@@ -4599,8 +4248,7 @@
       const dy = wheelDelta(e);
       if (!dy) return;
       wheelAccum += dy;
-      const now = performance.now();
-      const dir = wheelAccum > 0 ? 1 : -1;
+      const now = performance.now(), dir = wheelAccum > 0 ? 1 : -1;
       if (Math.abs(wheelAccum) >= 40 && (now - lastPageAt > 140 || dir !== lastPageDir)) {
         navStep(dir);
         wheelAccum = 0;
@@ -4613,19 +4261,14 @@
     if (state.imageState !== 'ready') return;
     const dy = wheelDelta(e);
     if (!dy) return;
-    const rect = els.stage.getBoundingClientRect();
-    const cx = e.clientX - rect.left - rect.width / 2;
-    const cy = e.clientY - rect.top - rect.height / 2;
-    const eff = effSize();
+    const rect = els.stage.getBoundingClientRect(), cx = e.clientX - rect.left - rect.width / 2;
+    const cy = e.clientY - rect.top - rect.height / 2, eff = effSize();
     const next = core.zoomAt(
       { scale: state.scale, panX: state.panX, panY: state.panY },
       state.scale * Math.exp(-dy * 0.0015), cx, cy, eff.width, eff.height, rect.width, rect.height
     );
     if (Math.abs(next.scale - state.scale) < 1e-9) return;
-    state.zoomMode = 'manual';
-    state.scale = next.scale;
-    state.panX = next.panX;
-    state.panY = next.panY;
+    Object.assign(state, { zoomMode: 'manual', scale: next.scale, panX: next.panX, panY: next.panY });
     renderTransform();
     updateZoomLabel();
   }
@@ -4637,8 +4280,7 @@
   function onStagePointerMove(e) {
     const d = state.drag;
     if (!d || d.id !== e.pointerId) return;
-    const dx = e.clientX - d.startX;
-    const dy = e.clientY - d.startY;
+    const dx = e.clientX - d.startX, dy = e.clientY - d.startY;
     if (!d.moved && Math.hypot(dx, dy) > 3) {
       d.moved = true;
       els.stage.classList.add('dragging');
@@ -4646,8 +4288,7 @@
     if (!d.moved) return;
     const eff = effSize();
     const p = core.clampPan(d.panX + dx, d.panY + dy, eff.width, eff.height, state.scale, els.stage.clientWidth, els.stage.clientHeight);
-    state.panX = p.x;
-    state.panY = p.y;
+    Object.assign(state, { panX: p.x, panY: p.y });
     renderTransform();
   }
   function onStagePointerUp(e) {
@@ -4685,8 +4326,7 @@
     e.preventDefault();
     dragDepth = 0;
     els.dropOverlay.hidden = true;
-    const files = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []);
-    const paths = files.map((f) => api.getPathForFile(f)).filter(Boolean);
+    const files = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []), paths = files.map((f) => api.getPathForFile(f)).filter(Boolean);
     if (paths.length) await openPaths(paths);
   }
   function onKeyDown(e) {
@@ -4818,13 +4458,11 @@
       },
       sanitizeClientPrefs(info.prefs)
     );
-    state.prefs = prefs;
-    state.sidebarVisible = prefs.sidebarVisible !== false;
+    Object.assign(state, { prefs: prefs, sidebarVisible: prefs.sidebarVisible !== false });
     document.body.classList.toggle('no-sidebar', !state.sidebarVisible);
     state.slideshow.intervalMs = prefs.slideshowIntervalMs;
     els.intervalSelect.value = String(prefs.slideshowIntervalMs);
-    state.wheelMode = prefs.wheelMode;
-    state.sortMode = core.normalizeSortMode(prefs.sortMode);
+    Object.assign(state, { wheelMode: prefs.wheelMode, sortMode: core.normalizeSortMode(prefs.sortMode) });
     prefs.sortMode = state.sortMode;
     state.alwaysOnTop = !!info.alwaysOnTop;
     applyVideoPrefs();
@@ -4839,8 +4477,7 @@
         node = createTreeNode(rp, baseName(rp), true, null, 0);
         state.tree.nodes.set(key, node);
       }
-      node.isRoot = true;
-      node.parentKey = null;
+      Object.assign(node, { isRoot: true, parentKey: null });
       state.tree.roots.push(key);
     }
     sortTreeRoots();
@@ -4856,10 +4493,7 @@
     if (info.initialPaths && info.initialPaths.length) {
       try { await openPaths(info.initialPaths); } catch (e) { /* 打开失败保持空状态 */ }
     } else {
-      state.folder = null;
-      state.folderName = '';
-      state.items = [];
-      state.index = -1;
+      Object.assign(state, { folder: null, folderName: '', items: [], index: -1 });
       showEmpty();
       updateChrome();
     }
@@ -4882,10 +4516,8 @@
     });
   }
   function updateStateInfo() {
-    const u = state.update;
-    const modalTitle = els.modalRoot ? els.modalRoot.querySelector('.modal-head h3') : null;
-    const modalBody = els.modalRoot ? els.modalRoot.querySelector('.modal-body') : null;
-    const toastEl = document.getElementById('update-toast');
+    const u = state.update, modalTitle = els.modalRoot ? els.modalRoot.querySelector('.modal-head h3') : null;
+    const modalBody = els.modalRoot ? els.modalRoot.querySelector('.modal-body') : null, toastEl = document.getElementById('update-toast');
     const helpBtn = els.menubar.querySelector('.menu[data-menu="help"] .menu-btn');
     return {
       status: u.status, checking: u.checking, checkedAt: u.checkedAt, current: u.current, latest: u.latest, error: u.error, route: u.route,
@@ -4901,8 +4533,7 @@
   }
   function lumaFromDraw(draw, w, h) {
     const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
+    Object.assign(c, { width: w, height: h });
     const ctx = c.getContext('2d');
     draw(ctx, w, h);
     const d = ctx.getImageData(0, 0, w, h).data;
@@ -4930,8 +4561,7 @@
     const br = b.getBoundingClientRect();
     const out = { label: b.querySelector('.menu-label').textContent, disabled: b.disabled, checked: b.querySelector('.menu-check').textContent };
     if (!r) return out;
-    const vw = window.innerWidth || 0;
-    const vh = window.innerHeight || 0;
+    const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
     return Object.assign(out, {
       rect: { x: Math.round(br.left), y: Math.round(br.top), w: Math.round(br.width), h: Math.round(br.height) },
       inPanel: br.top >= r.top - 1 && br.bottom <= r.bottom + 1 && br.left >= r.left - 1 && br.right <= r.right + 1,
@@ -4940,20 +4570,16 @@
   }
   window.__pot = {
     snapshot() {
-      const item = currentItem();
-      const v = state.video;
+      const item = currentItem(), v = state.video;
       const isMpv = v.engine === 'mpv';
       const m = v.meta || {};
       let plCur = null;
       for (const entry of plRows) { if (rowIsCurrent(state.treeFlat[entry[0]])) { plCur = entry[1]; break; } }
       let gridCur = -1;
       for (const entry of gridRows) { if (entry[0] === state.index) { gridCur = entry[0]; break; } }
-      const mq = (sel) => els.modalRoot.querySelector(sel);
-      const modalInput = mq('input');
-      const modalErr = mq('.modal-error');
-      const modalTitle = mq('.modal-head h3');
-      const modalBody = mq('.modal-body');
-      const curChain = currentFolderChainKeys();
+      const mq = (sel) => els.modalRoot.querySelector(sel), modalInput = mq('input');
+      const modalErr = mq('.modal-error'), modalTitle = mq('.modal-head h3');
+      const modalBody = mq('.modal-body'), curChain = currentFolderChainKeys();
       let collapsedLoaded = 0;
       for (const n of state.tree.nodes.values()) {
         if (n.loaded && !n.expanded && !n.isRoot && state.tree.roots.indexOf(n.key) < 0 && !curChain.has(n.key)) collapsedLoaded++;
@@ -4999,7 +4625,7 @@
         videoCurrentTime: v.active ? (isMpv ? +(v.currentTime || 0).toFixed(2) : +((videoEl.currentTime || 0)).toFixed(2)) : 0,
         videoDuration: v.active ? +((v.duration || (isMpv ? 0 : (isFinite(videoEl.duration) ? videoEl.duration : 0))) || 0).toFixed(2) : 0,
         videoWidth: v.width, videoHeight: v.height, videoMode: v.mode, videoConverting: v.converting, videoConvertProgress: v.convertProgress,
-        videoStreaming: v.streaming, videoStreamProgress: v.streamProgress, videoChunked: !!v.chunked, videoHwdec: v.hwdec || '',
+        videoStreaming: false, videoStreamProgress: 0, videoChunked: false, videoHwdec: v.hwdec || '',
         videoSeekableEnd: isMpv ? +(v.duration || 0).toFixed(1) : (function () { try { return videoEl.seekable && videoEl.seekable.length ? +videoEl.seekable.end(videoEl.seekable.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
         videoBufferedEnd: isMpv ? +(v.duration || 0).toFixed(1) : (function () { try { return videoEl.buffered && videoEl.buffered.length ? +videoEl.buffered.end(videoEl.buffered.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
         videoElDuration: isMpv ? +(v.duration || 0).toFixed(1) : (function () { try { return isFinite(videoEl.duration) ? +videoEl.duration.toFixed(1) : -1; } catch (e) { return -1; } })(),
@@ -5062,14 +4688,11 @@
       return false;
     },
     stickyProbe() {
-      const host = document.getElementById('pl-sticky');
-      const wrap = els.playlistWrap;
+      const host = document.getElementById('pl-sticky'), wrap = els.playlistWrap;
       if (!host) return { exists: false };
-      const wr = wrap.getBoundingClientRect();
-      const hr = host.getBoundingClientRect();
+      const wr = wrap.getBoundingClientRect(), hr = host.getBoundingClientRect();
       const rows = Array.prototype.map.call(host.querySelectorAll('.pl-sticky-row'), (li) => {
-        const r = li.getBoundingClientRect();
-        const idx = Number(li.dataset.row);
+        const r = li.getBoundingClientRect(), idx = Number(li.dataset.row);
         const row = state.treeFlat[idx];
         return {
           row: idx, name: row ? row.name : '', depth: row ? row.depth : -1, kind: row ? row.kind : '',
@@ -5140,15 +4763,13 @@
       };
     },
     async treeClickFolder(folderPath) {
-      const k = pathKey(folderPath);
-      const node = state.tree.nodes.get(k);
+      const k = pathKey(folderPath), node = state.tree.nodes.get(k);
       if (!node) return false;
       await onTreeFolderClick({ kind: 'folder', key: k, path: node.path });
       return true;
     },
     async treeToggleArrow(folderPath) {
-      const k = pathKey(folderPath);
-      const node = state.tree.nodes.get(k);
+      const k = pathKey(folderPath), node = state.tree.nodes.get(k);
       if (!node) return false;
       await onTreeArrowClick({ kind: 'folder', key: k, path: node.path });
       return true;
@@ -5170,9 +4791,7 @@
     treeClickRemove() { return cmdTreeRemove(); },
     treeAdd(folder) { return addRootByPath(folder); },
     async resetTreeRoots(paths) {
-      state.tree.roots = [];
-      state.tree.nodes = new Map();
-      state.tree.hiddenFolders = new Set();
+      Object.assign(state.tree, { roots: [], nodes: new Map(), hiddenFolders: new Set() });
       state.treeSelected = null;
       saveTreePrefs();
       for (const p of paths || []) {
@@ -5193,10 +4812,8 @@
     menuProbe() {
       const dd = activeDropdown();
       if (!dd) return { open: false, key: openMenuKey };
-      const r = dd.getBoundingClientRect();
-      const vw = window.innerWidth || 0;
-      const vh = window.innerHeight || 0;
-      const cs = getComputedStyle(dd);
+      const r = dd.getBoundingClientRect(), vw = window.innerWidth || 0;
+      const vh = window.innerHeight || 0, cs = getComputedStyle(dd);
       const items = Array.prototype.map.call(dd.querySelectorAll('.menu-item'), (b) => menuItemInfo(b, r));
       const hit = document.elementFromPoint(Math.max(0, Math.min(vw - 1, r.left + r.width / 2)), Math.max(0, Math.min(vh - 1, r.top + Math.min(r.height / 2, 12))));
       const center = document.elementFromPoint(Math.max(0, Math.min(vw - 1, r.left + r.width / 2)), Math.max(0, Math.min(vh - 1, r.top + r.height / 2)));
@@ -5215,14 +4832,11 @@
       if (!dd) return null;
       const b = dropdownItem(dd, label);
       if (!b) return null;
-      const dr0 = dd.getBoundingClientRect();
-      const br0 = b.getBoundingClientRect();
+      const dr0 = dd.getBoundingClientRect(), br0 = b.getBoundingClientRect();
       if (br0.top < dr0.top + 2) dd.scrollTop -= (dr0.top + 2 - br0.top);
       else if (br0.bottom > dr0.bottom - 2) dd.scrollTop += (br0.bottom - (dr0.bottom - 2));
-      const br = b.getBoundingClientRect();
-      const dr = dd.getBoundingClientRect();
-      const vw = window.innerWidth || 0;
-      const vh = window.innerHeight || 0;
+      const br = b.getBoundingClientRect(), dr = dd.getBoundingClientRect();
+      const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
       const hit = document.elementFromPoint(Math.max(0, Math.min(vw - 1, br.left + br.width / 2)), Math.max(0, Math.min(vh - 1, br.top + br.height / 2)));
       const stage = document.getElementById('stage');
       return {
@@ -5238,12 +4852,10 @@
       if (!dd) return { ok: false, reason: 'no menu open' };
       const b = dropdownItem(dd, label);
       if (!b) return { ok: false, reason: 'item not found: ' + label };
-      const dr0 = dd.getBoundingClientRect();
-      const br0 = b.getBoundingClientRect();
+      const dr0 = dd.getBoundingClientRect(), br0 = b.getBoundingClientRect();
       if (br0.top < dr0.top + 2) dd.scrollTop -= (dr0.top + 2 - br0.top);
       else if (br0.bottom > dr0.bottom - 2) dd.scrollTop += (br0.bottom - (dr0.bottom - 2));
-      const br = b.getBoundingClientRect();
-      const vw = window.innerWidth || 0;
+      const br = b.getBoundingClientRect(), vw = window.innerWidth || 0;
       const vh = window.innerHeight || 0;
       const x = Math.max(0, Math.min(vw - 1, br.left + br.width / 2));
       const y = Math.max(0, Math.min(vh - 1, br.top + br.height / 2));
@@ -5267,8 +4879,7 @@
       return { defaultPrevented: ev.defaultPrevented };
     },
     async drag(dx, dy) {
-      const r = els.stage.getBoundingClientRect();
-      const x = r.left + r.width / 2;
+      const r = els.stage.getBoundingClientRect(), x = r.left + r.width / 2;
       const y = r.top + r.height / 2;
       const mkEv = (type, cx, cy) => new PointerEvent(type, {
         bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', isPrimary: true,

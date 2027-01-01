@@ -15,8 +15,7 @@ impl ImageServer {
     pub fn shutdown(&self) { self.stop.store(true, Ordering::SeqCst); }
 }
 pub fn start() -> std::io::Result<ImageServer> {
-    let mut listener: Option<TcpListener> = None;
-    let mut last_err: Option<std::io::Error> = None;
+    let mut listener: Option<TcpListener> = None; let mut last_err: Option<std::io::Error> = None;
     for attempt in 0..5 {
         match TcpListener::bind("127.0.0.1:0") {
             Ok(l) => { listener = Some(l); break; }
@@ -29,33 +28,27 @@ pub fn start() -> std::io::Result<ImageServer> {
     let Some(listener) = listener else {
         return Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "无法绑定本地端口")));
     };
-    let port = listener.local_addr()?.port();
-    let token = random_token();
-    let stop = Arc::new(AtomicBool::new(false));
-    let (stop2, token_for_struct) = (stop.clone(), token.clone());
+    let port = listener.local_addr()?.port(); let token = random_token();
+    let stop = Arc::new(AtomicBool::new(false)); let (stop2, token_for_struct) = (stop.clone(), token.clone());
     let active = Arc::new(AtomicUsize::new(0));
     std::thread::Builder::new().name("pot-img-server".into()).spawn(move || {
         while !stop2.load(Ordering::SeqCst) {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
-                        let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                        let _ = respond(&mut stream, 503, "text/plain", b"too many connections");
-                        continue;
-                    }
-                    active.fetch_add(1, Ordering::SeqCst);
-                    let (s2, tk, act) = (stop2.clone(), token.clone(), active.clone());
-                    let _ = std::thread::Builder::new().name("pot-img-conn".into()).spawn(move || {
-                        struct Guard(Arc<AtomicUsize>);
-                        impl Drop for Guard { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); } }
-                        let _g = Guard(act);
-                        let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-                        let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                        let _ = handle(stream, &tk, &s2);
-                    });
-                }
-                Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
+            let Ok((mut stream, _)) = listener.accept() else { std::thread::sleep(std::time::Duration::from_millis(2)); continue; };
+            if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+                let _ = respond(&mut stream, 503, "text/plain", b"too many connections");
+                continue;
             }
+            active.fetch_add(1, Ordering::SeqCst);
+            let (s2, tk, act) = (stop2.clone(), token.clone(), active.clone());
+            let _ = std::thread::Builder::new().name("pot-img-conn".into()).spawn(move || {
+                struct Guard(Arc<AtomicUsize>);
+                impl Drop for Guard { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); } }
+                let _g = Guard(act);
+                let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+                let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+                let _ = handle(stream, &tk, &s2);
+            });
         }
     })?;
     Ok(ImageServer { base: format!("http://127.0.0.1:{}", port), token: token_for_struct, stop })
@@ -65,8 +58,7 @@ pub fn random_token() -> String {
     use std::hash::{BuildHasher, Hasher};
     use std::time::{SystemTime, UNIX_EPOCH};
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    let stack_probe = 0u64;
-    let stack_addr = &stack_probe as *const u64 as u64;
+    let stack_probe = 0u64; let stack_addr = &stack_probe as *const u64 as u64;
     let tid = format!("{:?}", std::thread::current().id());
     let mut seed: u64 = (now.as_nanos() as u64).rotate_left(19) ^ ((now.subsec_nanos() as u64) << 7) ^ ((std::process::id() as u64) << 32) ^ stack_addr;
     let mut bytes = [0u8; 32];
@@ -99,11 +91,8 @@ impl InstantSeed {
 }
 /* ===== 路径白名单：仅服务本会话登记过的媒体/缓存路径（LRU 上限 50000，O(log n) 淘汰） ===== */
 pub struct PathAllowlist {
-    map: std::collections::HashMap<String, u64>,
-    order: std::collections::BTreeMap<u64, String>,
-    tick: u64,
-    max: usize,
-    evictions: usize,
+    map: std::collections::HashMap<String, u64>, order: std::collections::BTreeMap<u64, String>,
+    tick: u64, max: usize, evictions: usize,
 }
 impl PathAllowlist {
     pub fn new(max: usize) -> Self {
@@ -113,8 +102,7 @@ impl PathAllowlist {
     pub fn allow(&mut self, p: &str) {
         if p.trim().is_empty() { return; }
         self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        let k = Self::key(p);
+        let (tick, k) = (self.tick, Self::key(p));
         if let Some(old) = self.map.insert(k.clone(), tick) { self.order.remove(&old); }
         self.order.insert(tick, k);
         while self.map.len() > self.max {
@@ -126,8 +114,7 @@ impl PathAllowlist {
         for p in it { self.allow(p); }
     }
     pub fn is_allowed(&mut self, p: &str) -> bool {
-        let k = Self::key(p);
-        let Some(&old) = self.map.get(&k) else { return false; };
+        let k = Self::key(p); let Some(&old) = self.map.get(&k) else { return false; };
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         self.order.remove(&old);
@@ -148,9 +135,7 @@ pub fn allow_path(p: &str) {
 pub fn allow_paths<'a, I: IntoIterator<Item = &'a str>>(it: I) {
     if let Ok(mut g) = allowed().lock() { g.allow_batch(it); }
 }
-pub fn is_path_allowed(p: &str) -> bool {
-    match allowed().lock() { Ok(mut g) => g.is_allowed(p), Err(_) => false }
-}
+pub fn is_path_allowed(p: &str) -> bool { allowed().lock().map(|mut g| g.is_allowed(p)).unwrap_or(false) }
 fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> std::io::Result<Option<Vec<u8>>> {
     let mut out: Vec<u8> = Vec::new();
     loop {
@@ -169,46 +154,33 @@ fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> std::io::Result<
         reader.consume(n);
     }
 }
-fn fail(stream: &mut TcpStream, code: u16, msg: &'static [u8]) -> std::io::Result<()> {
-    respond(stream, code, "text/plain", msg)
-}
+fn fail(stream: &mut TcpStream, code: u16, msg: &'static [u8]) -> std::io::Result<()> { respond(stream, code, "text/plain", msg) }
 fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let req_line_bytes = match read_line_limited(&mut reader, MAX_REQUEST_LINE) {
-        Ok(Some(b)) => b,
-        Ok(None) => return Ok(()),
-        Err(_) => return fail(&mut stream, 431, b"request line too long"),
+        Ok(Some(b)) => b, Ok(None) => return Ok(()), Err(_) => return fail(&mut stream, 431, b"request line too long"),
     };
-    let request_line = String::from_utf8_lossy(&req_line_bytes);
-    let line = request_line.trim_end_matches(['\r', '\n']);
-    let mut parts = line.split_whitespace();
+    let request_line = String::from_utf8_lossy(&req_line_bytes); let mut parts = request_line.trim_end_matches(['\r', '\n']).split_whitespace();
     let (method, target, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    if method.is_empty() || target.is_empty() || version.is_empty() || parts.next().is_some() {
-        return fail(&mut stream, 400, b"bad request");
-    }
+    if method.is_empty() || target.is_empty() || version.is_empty() || parts.next().is_some() { return fail(&mut stream, 400, b"bad request"); }
     if !version.starts_with("HTTP/1.") { return fail(&mut stream, 400, b"unsupported http version"); }
     if !target.starts_with('/') || target.len() > MAX_REQUEST_LINE { return fail(&mut stream, 400, b"bad target"); }
-    let mut range_header: Option<String> = None;
-    let mut total_hdr = 0usize;
+    let mut range_header: Option<String> = None; let mut total_hdr = 0usize;
     loop {
         let b = match read_line_limited(&mut reader, MAX_HEADER_LINE) {
-            Ok(Some(b)) => b,
-            Ok(None) => break,
-            Err(_) => return fail(&mut stream, 431, b"header too large"),
+            Ok(Some(b)) => b, Ok(None) => break, Err(_) => return fail(&mut stream, 431, b"header too large"),
         };
         total_hdr += b.len();
         if total_hdr > MAX_HEADER_TOTAL { return fail(&mut stream, 431, b"headers too large"); }
-        let l = String::from_utf8_lossy(&b);
-        let l = l.trim_end_matches(['\r', '\n']);
+        let l = String::from_utf8_lossy(&b); let l = l.trim_end_matches(['\r', '\n']);
         if l.is_empty() { break; }
-        if let Some(rest) = l.to_ascii_lowercase().strip_prefix("range:") {
-            if range_header.is_none() { range_header = Some(rest.trim().to_string()); }
+        if range_header.is_none() {
+            if let Some(rest) = l.to_ascii_lowercase().strip_prefix("range:") { range_header = Some(rest.trim().to_string()); }
         }
     }
     let head_only = method == "HEAD";
     if method != "GET" && !head_only { return fail(&mut stream, 405, b"method not allowed"); }
-    let path_only = target.split_once('?').map(|x| x.0).unwrap_or(target);
-    let is_video_ep = path_only == "/video";
+    let path_only = target.split_once('?').map(|x| x.0).unwrap_or(target); let is_video_ep = path_only == "/video";
     if path_only != "/video" && path_only != "/img" { return fail(&mut stream, 404, b"not found"); }
     let query = target.split_once('?').map(|x| x.1).unwrap_or("");
     if !percent_valid(query) { return fail(&mut stream, 400, b"bad percent encoding"); }
@@ -220,8 +192,7 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
         None => return fail(&mut stream, 400, b"bad request"),
     };
     if !is_path_allowed(&path) { return fail(&mut stream, 403, b"forbidden path"); }
-    let lp = long_path(&path);
-    let file = std::path::Path::new(&lp);
+    let lp = long_path(&path); let file = std::path::Path::new(&lp);
     if is_video_ep {
         if crate::video::is_streaming_path(&path) && !head_only { return serve_video_stream(&mut stream, file, &path); }
         return serve_video(&mut stream, file, &path, range_header.as_deref(), head_only);
@@ -234,23 +205,17 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
         mime_of(&path), total
     );
     stream.write_all(head.as_bytes())?;
-    if head_only {
-        let _ = stream.flush();
-        return Ok(());
-    }
+    if head_only { let _ = stream.flush(); return Ok(()); }
     let mut buf = [0u8; 64 * 1024];
     loop {
         let n = match f.read(&mut buf) { Ok(0) => break, Ok(n) => n, Err(_) => break };
         stream.write_all(&buf[..n])?;
     }
-    let _ = stream.flush();
-    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.flush(); let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
 pub fn parse_range(h: &str) -> Option<(u64, Option<u64>)> {
-    let r = h.trim().strip_prefix("bytes=")?;
-    let first = r.split(',').next()?.trim();
-    let (a, b) = first.split_once('-')?;
+    let r = h.trim().strip_prefix("bytes=")?; let (a, b) = r.split(',').next()?.trim().split_once('-')?;
     let (a, b) = (a.trim(), b.trim());
     if a.is_empty() { return None; }
     Some((a.parse().ok()?, if b.is_empty() { None } else { Some(b.parse::<u64>().ok()?) }))
@@ -259,9 +224,7 @@ enum RangeSpec { FromTo(u64, u64), From(u64), Suffix(u64) }
 fn parse_range_spec(h: &str) -> Option<RangeSpec> {
     let t = h.trim();
     if t.len() < 6 || !t[..6].eq_ignore_ascii_case("bytes=") { return None; }
-    let first = t[6..].split(',').next()?.trim();
-    let (a, b) = first.split_once('-')?;
-    let (a, b) = (a.trim(), b.trim());
+    let (a, b) = t[6..].split(',').next()?.trim().split_once('-')?; let (a, b) = (a.trim(), b.trim());
     if a.is_empty() {
         if b.is_empty() { return None; }
         return b.parse::<u64>().ok().map(RangeSpec::Suffix);
@@ -277,8 +240,7 @@ fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str
         mime_of(path)
     );
     stream.write_all(head.as_bytes())?;
-    let _ = stream.flush();
-    let (mut pos, mut waits) = (0u64, 0usize);
+    let _ = stream.flush(); let (mut pos, mut waits) = (0u64, 0usize);
     let mut buf = vec![0u8; 64 * 1024];
     let send_chunk = |stream: &mut TcpStream, buf: &[u8]| -> std::io::Result<()> {
         stream.write_all(format!("{:x}\r\n", buf.len()).as_bytes())?;
@@ -301,33 +263,23 @@ fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str
         };
         if f.seek(SeekFrom::Start(pos)).is_err() { break; }
         match f.read(&mut buf) {
-            Ok(n) if n > 0 => {
-                waits = 0;
-                send_chunk(stream, &buf[..n])?;
-                pos += n as u64;
-            }
+            Ok(n) if n > 0 => { waits = 0; send_chunk(stream, &buf[..n])?; pos += n as u64; }
             _ => {
                 if crate::video::is_streaming_path(path) { std::thread::sleep(std::time::Duration::from_millis(12)); continue; }
                 let n = std::fs::File::open(file).ok().and_then(|mut f2| { f2.seek(SeekFrom::Start(pos)).ok()?; f2.read(&mut buf).ok() }).unwrap_or(0);
-                if n > 0 {
-                    send_chunk(stream, &buf[..n])?;
-                    pos += n as u64;
-                    continue;
-                }
+                if n > 0 { send_chunk(stream, &buf[..n])?; pos += n as u64; continue; }
                 break;
             }
         }
     }
-    let _ = stream.write_all(b"0\r\n\r\n");
-    let _ = stream.flush();
+    let _ = stream.write_all(b"0\r\n\r\n"); let _ = stream.flush();
     Ok(())
 }
 fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range: Option<&str>, head_only: bool) -> std::io::Result<()> {
     use std::io::{Seek, SeekFrom};
     crate::video::mark_cache_access(path);
     let Ok(mut f) = std::fs::File::open(file) else { return respond(stream, 404, "text/plain", b"not found"); };
-    let total = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let ctype = mime_of(path);
+    let total = f.metadata().map(|m| m.len()).unwrap_or(0); let ctype = mime_of(path);
     let (start, end, partial) = match range.and_then(parse_range_spec) {
         Some(RangeSpec::FromTo(s, e)) => {
             if total == 0 || s > e || s >= total { return respond(stream, 416, "text/plain", b"range not satisfiable"); }
@@ -356,22 +308,16 @@ fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range
         )
     };
     stream.write_all(head.as_bytes())?;
-    if head_only {
-        let _ = stream.flush();
-        return Ok(());
-    }
+    if head_only { let _ = stream.flush(); return Ok(()); }
     f.seek(SeekFrom::Start(start))?;
-    let mut remaining = len;
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut remaining = len; let mut buf = vec![0u8; 64 * 1024];
     while remaining > 0 {
-        let want = remaining.min(buf.len() as u64) as usize;
-        let n = f.read(&mut buf[..want])?;
+        let want = remaining.min(buf.len() as u64) as usize; let n = f.read(&mut buf[..want])?;
         if n == 0 { break; }
         stream.write_all(&buf[..n])?;
         remaining -= n as u64;
     }
-    let _ = stream.flush();
-    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.flush(); let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
 fn respond(stream: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::io::Result<()> {
@@ -391,8 +337,7 @@ fn respond(stream: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::
     Ok(())
 }
 fn percent_valid(s: &str) -> bool {
-    let b = s.as_bytes();
-    let mut i = 0;
+    let b = s.as_bytes(); let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
             if i + 2 >= b.len() || !b[i + 1].is_ascii_hexdigit() || !b[i + 2].is_ascii_hexdigit() { return false; }
@@ -407,29 +352,21 @@ fn parse_query(q: &str) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     for pair in q.split('&') {
         if pair.is_empty() { continue; }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        let key = percent_decode(k);
-        if out.contains_key(&key) { continue; }
-        out.insert(key, percent_decode(v));
+        let (k, v) = pair.split_once('=').unwrap_or((pair, "")); let key = percent_decode(k);
+        if !out.contains_key(&key) { out.insert(key, percent_decode(v)); }
     }
     out
 }
 fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let b = s.as_bytes(); let mut out: Vec<u8> = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'%' if i + 2 < b.len() => {
-                let hi = (b[i + 1] as char).to_digit(16);
-                let lo = (b[i + 2] as char).to_digit(16);
-                if let (Some(h), Some(l)) = (hi, lo) {
-                    out.push((h * 16 + l) as u8);
-                    i += 3;
-                    continue;
-                }
-                out.push(b[i]);
-                i += 1;
+            b'%' if i + 2 < b.len() && (b[i + 1] as char).is_ascii_hexdigit() && (b[i + 2] as char).is_ascii_hexdigit() => {
+                let h = (b[i + 1] as char).to_digit(16).unwrap_or(0);
+                let l = (b[i + 2] as char).to_digit(16).unwrap_or(0);
+                out.push((h * 16 + l) as u8);
+                i += 3;
             }
             b'+' => { out.push(b' '); i += 1; }
             c => { out.push(c); i += 1; }

@@ -39,8 +39,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
     ];
     let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    let mut msg = data.to_vec();
-    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = data.to_vec(); let bit_len = (data.len() as u64).wrapping_mul(8);
     msg.push(0x80);
     while msg.len() % 64 != 56 { msg.push(0); }
     msg.extend_from_slice(&bit_len.to_be_bytes());
@@ -54,11 +53,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
         }
         let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) = (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
         for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25); let ch = (e & f) ^ ((!e) & g);
             let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22); let maj = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(maj);
             hh = g; g = f; f = e; e = d.wrapping_add(t1); d = c; c = b; b = a; a = t1.wrapping_add(t2);
         }
@@ -68,16 +65,14 @@ pub fn sha256_hex(data: &[u8]) -> String {
     h.iter().map(|x| format!("{:08x}", x)).collect::<Vec<_>>().join("")
 }
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
-    let mut f = std::fs::File::open(path)?;
-    let mut buf = Vec::new();
+    let mut f = std::fs::File::open(path)?; let mut buf = Vec::new();
     f.read_to_end(&mut buf)?;
     Ok(sha256_hex(&buf))
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum VerCmp { Newer, Same, Older }
 pub fn parse_semver(s: &str) -> (u64, u64, u64) {
-    let t = s.trim().trim_start_matches(['v', 'V']);
-    let mut it = t.split(['-', '+']).next().unwrap_or("").split('.');
+    let t = s.trim().trim_start_matches(['v', 'V']); let mut it = t.split(['-', '+']).next().unwrap_or("").split('.');
     let mut next = || it.next().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
     (next(), next(), next())
 }
@@ -96,8 +91,7 @@ fn system_proxy() -> Option<String> {
         cmd.args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"]);
         cmd.stdin(Stdio::null());
         no_window(&mut cmd);
-        let out = cmd.output().ok()?;
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let out = cmd.output().ok()?; let text = String::from_utf8_lossy(&out.stdout).to_string();
         let (mut enabled, mut server) = (false, String::new());
         for line in text.lines() {
             let l = line.trim();
@@ -132,8 +126,7 @@ fn route_key(proxy: &Option<String>) -> String {
     match proxy { Some(p) => p.clone(), None => "direct".to_string() }
 }
 pub fn proxy_candidates(pref: &str) -> Vec<Option<String>> {
-    let p = pref.trim();
-    let mut list: Vec<Option<String>> = Vec::new();
+    let p = pref.trim(); let mut list: Vec<Option<String>> = Vec::new();
     let mut push = |x: Option<String>, list: &mut Vec<Option<String>>| {
         if !list.iter().any(|e| route_key(e) == route_key(&x)) { list.push(x); }
     };
@@ -199,8 +192,7 @@ fn api_base() -> String {
 }
 fn tmp_probe_path() -> PathBuf { update_dir().join(format!("probe-{}-{}.json", std::process::id(), temp_counter())) }
 fn fetch_json(url: &str, proxy: &Option<String>, tmp: &Path) -> Result<Value, String> {
-    let _ = std::fs::remove_file(tmp);
-    let r = curl_run(url, tmp, proxy, 5, 12)?;
+    let _ = std::fs::remove_file(tmp); let r = curl_run(url, tmp, proxy, 5, 12)?;
     if r.code < 200 || r.code >= 300 {
         let _ = std::fs::remove_file(tmp);
         return Err(format!("HTTP {}", r.code));
@@ -219,8 +211,7 @@ pub fn pick_release(v: &Value) -> Option<Value> {
         return None;
     }
     if !v.is_object() { return None; }
-    let draft = v.get("draft").and_then(|x| x.as_bool()).unwrap_or(false);
-    let pre = v.get("prerelease").and_then(|x| x.as_bool()).unwrap_or(false);
+    let draft = v.get("draft").and_then(|x| x.as_bool()).unwrap_or(false); let pre = v.get("prerelease").and_then(|x| x.as_bool()).unwrap_or(false);
     if draft || pre { None } else { Some(v.clone()) }
 }
 pub fn pick_asset(release: &Value) -> Option<Value> {
@@ -232,13 +223,10 @@ pub fn pick_asset(release: &Value) -> Option<Value> {
 }
 pub fn check_update(proxy_pref: &str) -> Value {
     let (current, base, cands) = (current_version(), api_base(), proxy_candidates(proxy_pref));
-    let mut tried: Vec<String> = Vec::new();
-    let tmp = tmp_probe_path();
+    let mut tried: Vec<String> = Vec::new(); let tmp = tmp_probe_path();
     for cand in &cands {
-        let key = route_key(cand);
-        let latest_url = format!("{}/repos/{}/releases/latest", base, REPO);
-        let mut rel: Option<Value> = None;
-        let mut err: Option<String> = None;
+        let key = route_key(cand); let latest_url = format!("{}/repos/{}/releases/latest", base, REPO);
+        let mut rel: Option<Value> = None; let mut err: Option<String> = None;
         match fetch_json(&latest_url, cand, &tmp) {
             Ok(v) => {
                 rel = pick_release(&v);
@@ -316,12 +304,9 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return json!({ "ok": false, "error": format!("无法创建更新临时目录：{}", e) });
     }
-    let fname = safe_filename(filename);
-    let final_path = dir.join(&fname);
-    let part = dir.join(format!("{}.part", fname));
-    let _ = std::fs::remove_file(&part);
-    let _ = std::fs::remove_file(&final_path);
-    let expected_sha = digest.trim().trim_start_matches("sha256:").trim().to_lowercase();
+    let fname = safe_filename(filename); let final_path = dir.join(&fname);
+    let part = dir.join(format!("{}.part", fname)); let _ = std::fs::remove_file(&part);
+    let _ = std::fs::remove_file(&final_path); let expected_sha = digest.trim().trim_start_matches("sha256:").trim().to_lowercase();
     let id = DL_NEXT.fetch_add(1, Ordering::SeqCst);
     let job = Arc::new(DlJob {
         id, part: part.clone(), final_path: final_path.clone(),
@@ -329,17 +314,13 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
         child: Mutex::new(None), cancelled: AtomicBool::new(false),
     });
     lk(dl_jobs()).insert(id, job.clone());
-    let job2 = job.clone();
-    let final_path_for_json = final_path.clone();
-    let url = url.to_string();
-    let cands = proxy_candidates(proxy_pref);
+    let job2 = job.clone(); let final_path_for_json = final_path.clone();
+    let url = url.to_string(); let cands = proxy_candidates(proxy_pref);
     std::thread::spawn(move || {
-        let mut last_err = String::new();
-        let mut ok = false;
+        let mut last_err = String::new(); let mut ok = false;
         for cand in &cands {
             if job2.cancelled.load(Ordering::SeqCst) { break; }
-            let key = route_key(cand);
-            let _ = std::fs::remove_file(&part);
+            let key = route_key(cand); let _ = std::fs::remove_file(&part);
             let mut cmd = Command::new(curl_exe());
             cmd.args(["-sS", "-L", "--ssl-no-revoke", "--connect-timeout", "10", "--max-time", "900", "--retry", "1", "--retry-delay", "1"]);
             cmd.args(["-H", &format!("User-Agent: {}", UA)]);
@@ -355,8 +336,7 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
                 Err(e) => { last_err = format!("无法启动 curl：{}", e); continue; }
             };
             *lk(&job2.child) = Some(child);
-            let mut wait_ok: Option<bool> = None;
-            let mut err_line = String::new();
+            let mut wait_ok: Option<bool> = None; let mut err_line = String::new();
             loop {
                 if job2.cancelled.load(Ordering::SeqCst) {
                     if let Some(c) = lk(&job2.child).as_mut() { let _ = c.kill(); }
@@ -396,8 +376,7 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
             }
             let status_ok = wait_ok.unwrap_or(false);
             if job2.cancelled.load(Ordering::SeqCst) { break; }
-            let sz = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-            let size_ok = expected_size == 0 || sz == expected_size;
+            let sz = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0); let size_ok = expected_size == 0 || sz == expected_size;
             if status_ok && sz > 0 && size_ok {
                 mark_good(cand);
                 let mut st = lk(&job2.state);
@@ -414,8 +393,7 @@ pub fn start_download(url: &str, digest: &str, expected_size: u64, filename: &st
             }
         }
         if job2.cancelled.load(Ordering::SeqCst) {
-            let _ = std::fs::remove_file(&part);
-            let mut st = lk(&job2.state);
+            let _ = std::fs::remove_file(&part); let mut st = lk(&job2.state);
             st.state = "cancelled".into();
             st.error = None;
             return;
@@ -458,8 +436,7 @@ pub fn download_status(id: u32) -> Value {
     let map = lk(dl_jobs());
     match map.get(&id) {
         Some(job) => {
-            let st = lk(&job.state);
-            let progress = if st.total > 0 { (st.bytes as f64 / st.total as f64).clamp(0.0, 1.0) } else { 0.0 };
+            let st = lk(&job.state); let progress = if st.total > 0 { (st.bytes as f64 / st.total as f64).clamp(0.0, 1.0) } else { 0.0 };
             json!({
                 "ok": true, "jobId": id, "state": st.state, "bytes": st.bytes, "total": st.total,
                 "progress": (progress * 1000.0).round() / 1000.0, "error": st.error, "file": st.file,
@@ -531,8 +508,7 @@ fn hidden_cmd(cmd: &mut Command) {
 }
 pub fn apply_update(new_file: &str, target_override: Option<String>) -> Value {
     let test_mode = std::env::var("POT_UPDATE_TEST_CONFIG").map(|v| !v.is_empty()).unwrap_or(false);
-    let new_path = PathBuf::from(new_file);
-    let nsz = std::fs::metadata(&new_path).map(|m| m.len()).unwrap_or(0);
+    let new_path = PathBuf::from(new_file); let nsz = std::fs::metadata(&new_path).map(|m| m.len()).unwrap_or(0);
     if !new_path.is_file() || nsz < 1024 {
         return json!({ "ok": false, "code": "EBADFILE", "error": "更新文件不存在或不完整，请重新下载" });
     }
@@ -549,15 +525,13 @@ pub fn apply_update(new_file: &str, target_override: Option<String>) -> Value {
     let writable = std::fs::write(&probe, b"x").is_ok() && std::fs::remove_file(&probe).is_ok();
     if !writable {
         return json!({
-            "ok": false, "code": "EACCES",
-            "error": "无法写入程序所在目录（可能位于只读位置或需要管理员权限）。请使用「打开所在文件夹」手动替换，或前往 Release 页面下载新版后手动覆盖。",
+            "ok": false, "code": "EACCES", "error": "无法写入程序所在目录（可能位于只读位置或需要管理员权限）。请使用「打开所在文件夹」手动替换，或前往 Release 页面下载新版后手动覆盖。",
             "dir": dir.to_string_lossy(), "target": target.to_string_lossy(),
             "releaseUrl": format!("https://github.com/{}/releases/latest", REPO),
         });
     }
     let file_name = target.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "PVLOOK.exe".to_string());
-    let bak = dir.join(format!("{}.old", file_name));
-    let _ = std::fs::remove_file(&bak);
+    let bak = dir.join(format!("{}.old", file_name)); let _ = std::fs::remove_file(&bak);
     if std::fs::rename(&target, &bak).is_ok() {
         match std::fs::copy(&new_path, &target) {
             Ok(copied) if copied == nsz => {
@@ -585,15 +559,13 @@ pub fn apply_update(new_file: &str, target_override: Option<String>) -> Value {
         }
     }
     /* 回退：独立脚本等待本进程退出后替换 */
-    let out_dir = update_dir();
-    let _ = std::fs::create_dir_all(&out_dir);
+    let out_dir = update_dir(); let _ = std::fs::create_dir_all(&out_dir);
     let script_path = out_dir.join(format!("apply-update-{}.ps1", std::process::id()));
     if let Err(e) = std::fs::write(&script_path, ps_script()) {
         return json!({ "ok": false, "code": "ESCRIPT", "error": format!("无法写入替换脚本：{}", e) });
     }
     let log_path = out_dir.join(format!("apply-update-{}.log", std::process::id()));
-    let _ = std::fs::remove_file(&log_path);
-    let mut cmd = Command::new("powershell.exe");
+    let _ = std::fs::remove_file(&log_path); let mut cmd = Command::new("powershell.exe");
     cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]);
     cmd.arg(&script_path);
     cmd.args(["-ProcId", &std::process::id().to_string()]);
