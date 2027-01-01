@@ -62,4 +62,42 @@ fn main() {
     println!("cargo:rustc-env=POT_FFMPEG_EMBEDDED={}", if embedded { "1" } else { "0" });
     println!("cargo:rustc-env=POT_FFMPEG_SIZE={}", size);
     println!("cargo:rustc-env=POT_FFMPEG_HASH={}", hash);
+
+    /* mpv 原生播放内核资源：mpv.exe + d3dcompiler_43.dll + mpv/fonts.conf（zstd 压缩到 OUT_DIR，首次懒解压） */
+    let mpv_dir = manifest.join("..").join("vendor").join("mpv");
+    let mpv_exe = std::env::var("POT_MPV_PATH").ok().filter(|s| !s.is_empty()).map(PathBuf::from).unwrap_or_else(|| mpv_dir.join("mpv.exe"));
+    let mpv_base = mpv_exe.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| mpv_dir.clone());
+    let mpv_dll = mpv_base.join("d3dcompiler_43.dll");
+    let mpv_fonts = mpv_base.join("mpv").join("fonts.conf");
+    println!("cargo:rerun-if-env-changed=POT_MPV_PATH");
+    println!("cargo:rerun-if-changed={}", mpv_exe.display());
+    println!("cargo:rerun-if-changed={}", mpv_dll.display());
+    println!("cargo:rerun-if-changed={}", mpv_fonts.display());
+    let compress_file = |src: &PathBuf, dst: &PathBuf, level: i32| -> (bool, u64, String) {
+        match std::fs::metadata(src) {
+            Ok(md) if md.is_file() && md.len() > 0 => {
+                let data = match std::fs::read(src) { Ok(d) => d, Err(_) => return (false, 0, "00000000".into()) };
+                let h = fnv1a(&data);
+                let hash = format!("{:08x}", (h & 0xffff_ffff) as u32);
+                let file = match std::fs::File::create(dst) { Ok(f) => f, Err(_) => return (false, 0, hash) };
+                let mut enc = match zstd::stream::write::Encoder::new(std::io::BufWriter::new(file), level) { Ok(e) => e, Err(_) => return (false, 0, hash) };
+                if enc.write_all(&data).is_err() { return (false, 0, hash); }
+                if enc.finish().and_then(|mut w| w.flush()).is_err() { return (false, 0, hash); }
+                (true, data.len() as u64, hash)
+            }
+            _ => {
+                let _ = std::fs::File::create(dst);
+                (false, 0, "00000000".into())
+            }
+        }
+    };
+    let (mpv_ok, mpv_size, mpv_hash) = compress_file(&mpv_exe, &out_dir.join("mpv.zst"), 3);
+    let _ = compress_file(&mpv_dll, &out_dir.join("mpv_dll.zst"), 3);
+    let _ = compress_file(&mpv_fonts, &out_dir.join("mpv_fonts.zst"), 3);
+    if !mpv_ok {
+        println!("cargo:warning=未找到 vendor/mpv/mpv.exe（可设置 POT_MPV_PATH），本次构建不内置 mpv 内核，视频将回退 ffmpeg 转码");
+    }
+    println!("cargo:rustc-env=POT_MPV_EMBEDDED={}", if mpv_ok { "1" } else { "0" });
+    println!("cargo:rustc-env=POT_MPV_SIZE={}", mpv_size);
+    println!("cargo:rustc-env=POT_MPV_HASH={}", mpv_hash);
 }

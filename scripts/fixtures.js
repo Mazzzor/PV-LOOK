@@ -237,6 +237,7 @@ function prepare(root, opts) {
   try { prepareHevc(root, cfg); } catch (e) { cfg.hasHevc = false; cfg.hevcError = String(e && e.message || e); }
   try { prepareBench(root, cfg); } catch (e) { cfg.hasBench = false; cfg.benchError = String(e && e.message || e); }
   try { prepareTs(root, cfg); } catch (e) { cfg.hasTs = false; cfg.tsError = String(e && e.message || e); }
+  try { prepareMpv4k(root, cfg); } catch (e) { cfg.hasMpv4k = false; cfg.mpv4kError = String(e && e.message || e); }
   return cfg;
 }
 
@@ -392,6 +393,21 @@ function prepareAudio(root, cfg) {
     m4a: path.join(A, '06-track.m4a'), ogg: path.join(A, '07-loop.ogg'), opus: path.join(A, '08-voice.opus'), wma: path.join(A, '09-legacy.wma'), alac: path.join(A, '10-alac.m4a'),
   };
   cfg.hasAudio = true;
+}
+
+
+/* v3.0.0：4K HEVC Main10 10bit 样片（1920? 3840x2160，24fps，1.2s，无音轨，hvc1），只读验证 mpv d3d11va 硬解 */
+function prepareMpv4k(root, cfg) {
+  const ff = findFfmpeg();
+  cfg.hasMpv4k = false;
+  if (!ff) return;
+  const dir = path.join(root, 'mpv4k');
+  const file = path.join(dir, 'sample-4k-hevc10.mp4');
+  if (fs.existsSync(file) && fs.statSync(file).size > 100000) { cfg.mpv4kDir = dir; cfg.mpv4k = file; cfg.hasMpv4k = true; return; }
+  fs.mkdirSync(dir, { recursive: true });
+  const r = cp.spawnSync(ff, ['-y', '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=size=3840x2160:rate=24:duration=1.2', '-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le', '-x265-params', 'log-level=error:repeat-headers=1', '-tag:v', 'hvc1', '-an', file], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: 120000 });
+  if (r.status !== 0) throw new Error('mpv4k fixture failed: ' + String(r.stderr || '').slice(0, 300));
+  cfg.mpv4kDir = dir; cfg.mpv4k = file; cfg.hasMpv4k = true;
 }
 
 module.exports = { prepare, sampleNames, findFfmpeg };

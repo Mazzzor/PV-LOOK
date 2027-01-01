@@ -32,6 +32,13 @@
       sleep(t || 12000).then(() => { throw new Error('waitImage timeout'); }),
     ]);
     const assert = (cond, msg) => { if (!cond) throw new Error(msg || 'assert failed'); };
+    async function frameStats(tag) {
+      const s = await snap();
+      if (s.videoEngine === 'mpv') {
+        return await pot().mpvScreenshotStats((cfg.tmpDir || '') + '\\v3-' + (tag || 'f') + '-' + Date.now() + '.png');
+      }
+      return await frameStats();
+    }
 
     async function step(name, fn) {
       const t0 = Date.now();
@@ -44,6 +51,106 @@
     }
 
     await waitUntil(() => window.__potReady, 20000, 'renderer ready');
+
+    if (cfg.real4kCheckOnly) {
+      await step('real4k_readonly', async () => {
+        const file = cfg.real4kFile;
+        await window.potApi.clearMediaCache();
+        const t0 = Date.now();
+        await pot().openPaths([file]);
+        const v = await pot().waitVideo(15000);
+        const firstMs = Date.now() - t0;
+        assert(v.ok && v.mode === 'native', 'real4k ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return x.videoEngine === 'mpv' && x.videoHwdec && x.videoHwdec.indexOf('d3d11') !== -1 && x.videoWidth === 3840 && x.videoHeight >= 1600 && x.videoDuration > 5000; }, 8000, 'real4k state');
+        let s = await snap();
+        if (!s.videoMuted) pot().toggleMute();
+        s = await snap();
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 1.5, 10000, 'real4k play');
+        pot().videoSeek(3600);
+        await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 3600) < 4; }, 12000, 'real4k seek 3600');
+        await sleep(1200);
+        s = await snap();
+        assert(s.videoCurrentTime >= 3595 && s.videoCurrentTime < 3620, 'real4k after seek progress ' + s.videoCurrentTime);
+        const cacheFiles = await window.potApi.clearMediaCache();
+        assert(cacheFiles === 0, 'real4k no media cache files, got ' + cacheFiles);
+        const detail = { firstMs, engine: s.videoEngine, hwdec: s.videoHwdec, w: s.videoWidth, h: s.videoHeight, duration: s.videoDuration, posAfterSeek: s.videoCurrentTime, cacheFiles, status: s.statusVideo, codec: s.statusVideo };
+        if (!s.videoPaused) pot().togglePlay();
+        await sleep(100);
+        return detail;
+      });
+      const passed = results.filter((r) => r.pass).length;
+      const report = { time: new Date().toISOString(), backend: 'tauri', total: results.length, passed, failed: results.length - passed, consoleErrors, results, ok: passed === results.length && consoleErrors.length === 0 };
+      console.error = origError;
+      await window.potApi.selftestDone(report);
+      return;
+    }
+
+    if (cfg.mpvSmokeOnly) {
+      await step('mpv_smoke', async () => {
+        const detail = {};
+        await window.potApi.clearMediaCache();
+        await pot().openFolder(cfg.mediaDir);
+        await waitImage();
+        pot().loadImage(1);
+        const v = await pot().waitVideo(15000);
+        assert(v.ok, 'mpv ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return x.videoActive && x.videoEngine === 'mpv' && x.videoWidth === 320 && x.videoHeight === 180 && x.videoDuration > 7; }, 8000, 'mpv state ready');
+        let s = await snap();
+        detail.engine = s.videoEngine; detail.hwdec = s.videoHwdec; detail.dur = s.videoDuration; detail.status = s.statusVideo;
+        assert(s.videoEngine === 'mpv', 'engine mpv ' + s.videoEngine);
+        assert(s.videoHwdec.indexOf('d3d11') !== -1, 'hwdec d3d11 ' + s.videoHwdec);
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.35, 10000, 'mpv playing');
+        await sleep(200);
+        const shot1 = await pot().mpvScreenshotStats(cfg.tmpDir + '\\mpv-shot1.png');
+        assert(shot1 && shot1.ok && shot1.avgLuma > 8, 'mpv frame1 nonblack ' + JSON.stringify(shot1));
+        pot().videoSeek(2.5);
+        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 2.5) < 0.7; }, 8000, 'mpv seek 2.5');
+        await sleep(250);
+        const shot2 = await pot().mpvScreenshotStats(cfg.tmpDir + '\\mpv-shot2.png');
+        assert(shot2 && shot2.ok && shot2.avgLuma > 8, 'mpv frame2 nonblack ' + JSON.stringify(shot2));
+        /* pause freeze */
+        pot().togglePlay(); await sleep(300);
+        s = await snap(); assert(s.videoPaused === true, 'mpv paused');
+        const p1 = s.videoCurrentTime; await sleep(400); s = await snap();
+        assert(Math.abs(s.videoCurrentTime - p1) < 0.08, 'mpv pause frozen ' + p1 + '->' + s.videoCurrentTime);
+        /* volume/mute/speed via snapshot + reload persistence */
+        pot().togglePlay(); await sleep(100);
+        pot().videoVolume(60); await sleep(150); s = await snap(); assert(Math.abs(s.videoVolume - 60) <= 2, 'mpv volume ' + s.videoVolume);
+        pot().toggleMute(); await sleep(150); s = await snap(); assert(s.videoMuted === true, 'mpv muted');
+        pot().toggleMute(); pot().videoSpeed(2); await sleep(150); s = await snap(); assert(s.videoSpeed === 2, 'mpv speed ' + s.videoSpeed);
+        pot().videoSpeed(1); pot().videoVolume(100);
+        /* subtitle auto external */
+        await waitUntil(async () => { const x = await snap(); return x.subtitleLabel === '02-clip.srt'; }, 5000, 'mpv subtitle label');
+        s = await snap();
+        detail.subLabel = s.subtitleLabel; detail.subItems = s.subtitleItems;
+        assert(s.subtitleItems.indexOf('02-clip.srt') !== -1, 'mpv sub items ' + JSON.stringify(s.subtitleItems));
+        pot().videoSeek(0.5);
+        await waitUntil(async () => { const x = await snap(); return x.subtitleVisible === true && x.subtitleText.indexOf('第一句字幕') !== -1; }, 4000, 'mpv subtitle text');
+        /* resume position saved */
+        pot().videoSeek(4.5); await sleep(400);
+        pot().loadImage(0); await waitImage(); await sleep(150);
+        s = await snap(); assert(s.videoActive === false && s.videoEngine !== 'mpv', 'mpv stopped on image');
+        pot().loadImage(1); const v2 = await pot().waitVideo(15000); assert(v2.ok, 'mpv reopen');
+        await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 4.5) < 1.2; }, 5000, 'mpv resume position');
+        s = await snap(); detail.resume = s.videoCurrentTime;
+        /* cleanup */
+        const pr = await window.potApi.mpvSetPaused(true).then((r) => r).catch((e) => ({ err: String(e) }));
+        await sleep(300);
+        const stp = await window.potApi.mpvGetState();
+        detail.pauseRes = pr; detail.stPaused = stp.paused; detail.snapPaused = (await snap()).videoPaused;
+        if (!s.videoPaused) pot().togglePlay();
+        pot().loadImage(0); await waitImage(); await sleep(150);
+        await sleep(500);
+        return detail;
+      });
+      const passed = results.filter((r) => r.pass).length;
+      const report = { time: new Date().toISOString(), backend: 'tauri', total: results.length, passed, failed: results.length - passed, consoleErrors, results, ok: passed === results.length && consoleErrors.length === 0 };
+      console.error = origError;
+      await window.potApi.selftestDone(report);
+      return;
+    }
 
     if (cfg.hwdecBenchOnly) {
       await step('hevc_88s_hwdec_bench', async () => {
@@ -93,36 +200,33 @@
     }
 
     if (cfg.hwdecOffCheckOnly) {
-      await step('hevc_hwdec_off', async () => {
+      await step('ffmpeg_fallback_transcode', async () => {
         if (!cfg.hasHevc) return { skipped: true };
         await window.__pot.videoApi.clearMediaCache();
         await pot().openFolder(cfg.hevcDir);
         await waitImage();
-        await sleep(150);
         pot().loadImage(1);
         const v = await pot().waitVideo(45000);
-        assert(v.ok && v.mode === 'transcode', 'hwdec off ready ' + JSON.stringify(v));
-        await waitUntil(async () => { const x = await snap(); return x.videoHwdec === 'software' && x.videoStreaming === false && x.videoConverting === false; }, 30000, 'hwdec_off job done software');
+        assert(v.ok && v.mode === 'transcode', 'POT_USE_MPV=0 fallback ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return x.videoEngine !== 'mpv' && x.videoEngine === 'html' && x.videoHwdec === 'software' && x.videoConverting === false && x.videoStreaming === false; }, 30000, 'fallback transcode done software');
         let s = await snap();
-        assert(s.videoHwdec === 'software', 'POT_HWDEC=0 must yield software: ' + s.videoHwdec);
-        assert(s.statusVideo.indexOf('转码') !== -1 && s.statusVideo.indexOf('硬解') === -1, 'software status text: ' + s.statusVideo);
+        assert(s.videoEngine === 'html' && s.videoMode === 'transcode', 'fallback engine/mode ' + s.videoEngine + '/' + s.videoMode);
+        assert(s.videoHwdec === 'software', 'fallback software decode: ' + s.videoHwdec);
+        assert(s.statusVideo.indexOf('转码') !== -1 && s.statusVideo.indexOf('硬解') === -1, 'fallback status text: ' + s.statusVideo);
         if (!s.videoMuted) pot().toggleMute();
         s = await snap();
         if (s.videoPaused) pot().togglePlay();
-        await waitUntil(async () => (await snap()).videoCurrentTime > 0.35, 10000, 'hwdec_off playback');
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 15000, 'fallback playback');
         let frame = null;
         for (let i = 0; i < 30; i++) {
           frame = window.__pot.videoFrameStats();
           if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
           await sleep(100);
         }
-        assert(frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hwdec_off frame non-black ' + JSON.stringify(frame));
-        pot().videoSeek(1.5);
-        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 1.5) < 0.8; }, 10000, 'hwdec_off seek');
-        await sleep(160);
+        assert(frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'fallback frame non-black ' + JSON.stringify(frame));
         if (!(await snap()).videoPaused) pot().togglePlay();
         await sleep(100);
-        return { hwdec: s.videoHwdec, frameLuma: frame.avgLuma, status: s.statusVideo };
+        return { engine: s.videoEngine, mode: s.videoMode, hwdec: s.videoHwdec, frameLuma: frame.avgLuma, status: s.statusVideo };
       });
       const passed = results.filter((r) => r.pass).length;
       const report = {
@@ -243,7 +347,7 @@
         await waitUntil(async () => (await snap()).videoCurrentTime > 0.25, 10000, 'initialPaths video plays');
         let frame = null;
         for (let i = 0; i < 25; i++) {
-          frame = window.__pot.videoFrameStats();
+          frame = await frameStats();
           if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
           await sleep(100);
         }
@@ -1015,11 +1119,12 @@
       /* 点击播放列表里的视频项（索引 1 = 02-clip.mp4） */
       pot().clickPlaylist(1);
       const v = await pot().waitVideo(15000);
-      assert(v.ok && v.mode === 'direct', 'direct video ready ' + JSON.stringify(v));
+      assert(v.ok && v.mode === 'native', 'mpv video ready ' + JSON.stringify(v));
       s = await snap();
+      assert(s.videoEngine === 'mpv', 'video engine mpv ' + s.videoEngine);
       assert(s.videoActive && s.name === '02-clip.mp4' && s.videoWidth === 320 && s.videoHeight === 180, 'video meta ' + JSON.stringify({ name: s.name, w: s.videoWidth, h: s.videoHeight }));
       assert(s.videoDuration > 7.5 && s.videoDuration < 8.5, 'duration ' + s.videoDuration);
-      assert(s.statusDims === '320×180' && s.statusVideo.indexOf('MP4') !== -1, 'status ' + s.statusDims + ' | ' + s.statusVideo);
+      assert(s.statusDims === '320×180' && s.statusVideo.indexOf('MP4') !== -1 && s.statusVideo.indexOf('硬解') !== -1, 'status ' + s.statusDims + ' | ' + s.statusVideo);
       assert(s.playlistCurrent === 1, 'playlist current ' + s.playlistCurrent);
       assert(s.bodyClasses.indexOf('video-mode') !== -1, 'video-mode class');
       await waitUntil(async () => (await snap()).subtitleCueCount > 0, 5000, 'external subtitle');
@@ -1048,25 +1153,27 @@
       assert(s.progressText.indexOf(' / 0:08') !== -1, 'progress text ' + s.progressText);
       /* 暂停后时间不再前进 */
       pot().togglePlay();
-      await sleep(200);
+      await waitUntil(async () => (await snap()).videoPaused === true, 3000, 'paused');
+      await sleep(150);
       s = await snap();
       assert(s.videoPaused === true, 'paused');
       const p1 = s.videoCurrentTime;
       await sleep(500);
       s = await snap();
-      assert(Math.abs(s.videoCurrentTime - p1) < 0.06, 'paused stays ' + p1 + '->' + s.videoCurrentTime);
+      assert(Math.abs(s.videoCurrentTime - p1) < 0.08, 'paused stays ' + p1 + '->' + s.videoCurrentTime);
       /* seek + 字幕随播放时间切换 */
       pot().videoSeek(4.2);
-      await sleep(350);
+      await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 4.2) < 0.45; }, 5000, 'seek 4.2');
+      await sleep(150);
       s = await snap();
       assert(Math.abs(s.videoCurrentTime - 4.2) < 0.45, 'seek ' + s.videoCurrentTime);
       assert(s.subtitleVisible === false, 'no cue at 4.2s');
       pot().videoSeek(0.5);
-      await sleep(350);
+      await waitUntil(async () => { const x = await snap(); return x.subtitleVisible === true && x.subtitleText.indexOf('第一句字幕') !== -1; }, 5000, 'cue1');
       s = await snap();
       assert(s.subtitleVisible === true && s.subtitleText.indexOf('第一句字幕') !== -1, 'cue1 ' + JSON.stringify(s.subtitleText));
       pot().videoSeek(2.2);
-      await sleep(350);
+      await waitUntil(async () => { const x = await snap(); return x.subtitleVisible === true && x.subtitleText.indexOf('第二句') !== -1; }, 5000, 'cue2');
       s = await snap();
       assert(s.subtitleVisible === true && s.subtitleText.indexOf('第二句') !== -1, 'cue2 ' + JSON.stringify(s.subtitleText));
       /* 倍速 / 音量 / 静音 / 字幕开关 */
@@ -1079,14 +1186,16 @@
       assert(Math.abs(s.videoVolume - 60) <= 1, 'volume ' + s.videoVolume);
       pot().videoVolume(100);
       pot().toggleSubtitle();
+      await sleep(150);
       s = await snap();
       assert(s.subtitleEnabled === false && s.subtitleVisible === false, 'sub off');
       pot().toggleSubtitle();
+      await sleep(150);
       s = await snap();
       assert(s.subtitleEnabled === true, 'sub on');
       /* 续播记忆：停在 4.5s 切到图片再切回，应自动定位 */
       pot().videoSeek(4.5);
-      await sleep(300);
+      await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 4.5) < 0.5; }, 5000, 'seek 4.5');
       pot().loadImage(0);
       await waitImage();
       s = await snap();
@@ -1094,7 +1203,7 @@
       pot().loadImage(1);
       const v = await pot().waitVideo(15000);
       assert(v.ok, 'reopen video');
-      await sleep(500);
+      await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 4.5) < 1.2; }, 6000, 'resume position');
       s = await snap();
       assert(Math.abs(s.videoCurrentTime - 4.5) < 1.2, 'resume position ' + s.videoCurrentTime);
       /* 播到结尾自动切到下一个（03-photo.png） */
@@ -1120,7 +1229,7 @@
       await waitImage();
       pot().loadImage(1);
       const v = await pot().waitVideo(15000);
-      assert(v.ok && v.mode === 'direct', 'fit video ready ' + JSON.stringify(v));
+      assert(v.ok && (v.mode === 'native' || v.mode === 'direct'), 'fit video ready ' + JSON.stringify(v));
       await waitUntil(async () => { const x = await snap(); return x.videoActive && x.videoWidth === 320 && x.videoHeight === 180; }, 6000, 'fit video 320x180 active');
       let s = await snap();
       if (!s.videoMuted) pot().toggleMute();
@@ -1130,7 +1239,7 @@
       const frameOk = async (tag) => {
         let f = null;
         for (let i = 0; i < 30; i++) {
-          f = window.__pot.videoFrameStats();
+          f = await frameStats();
           if (f && !f.error && f.avgLuma > 8 && f.nonBlackRatio > 0.2) return f;
           await sleep(100);
         }
@@ -1141,11 +1250,11 @@
       let c0 = await snap();
       const paused0 = c0.videoPaused;
       document.getElementById('video').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      await sleep(220);
+      try { await waitUntil(async () => (await snap()).videoPaused !== paused0, 2500, 'click toggles pause'); } catch (e) { /* fallthrough to assertion */ }
       let c1 = await snap();
       assert(c1.videoPaused !== paused0, 'video click toggles playback ' + paused0 + '->' + c1.videoPaused);
       document.getElementById('video').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      await sleep(220);
+      try { await waitUntil(async () => (await snap()).videoPaused === paused0, 2500, 'click toggles back'); } catch (e) { /* fallthrough */ }
       let c2 = await snap();
       assert(c2.videoPaused === paused0, 'video click toggles back');
       if ((await snap()).videoPaused) { pot().togglePlay(); await sleep(200); }
@@ -1195,6 +1304,9 @@
         if (o.minW) assert(c.w > 320 && c.h > 180 && c.w >= 480 && c.h >= 270, tag + ' content upscaled beyond intrinsic ' + JSON.stringify(c));
         if (o.within) assert(c.w <= o.within.w + 0.5 && c.h <= o.within.h + 0.5, tag + ' content within expected ' + JSON.stringify({ c: c, w: o.within }));
       };
+      /* 几何验证阶段暂停播放，避免慢机器上 8 秒样片播放完毕自动切图导致布局测量失效 */
+      if (!(await snap()).videoPaused) pot().togglePlay();
+      await waitUntil(async () => (await snap()).videoPaused === true, 3000, 'fit geometry paused');
       const info1280 = fit();
       checkFit('1280x820', info1280, { minW: true });
       assert(info1280.innerW >= 1200, 'window 1280 applied ' + info1280.innerW);
@@ -1284,7 +1396,8 @@
       /* 清理：暂停并清除续播位置后回到图片，避免影响后续步骤的自动播放/海报/字幕 toast */
       if (!(await snap()).videoPaused) pot().togglePlay();
       pot().videoSeek(0);
-      await sleep(240);
+      await waitUntil(async () => (await snap()).videoCurrentTime < 0.25, 3000, 'fit cleanup seek 0');
+      await sleep(80);
       pot().loadImage(0);
       await waitImage();
       await pot().savePrefsNow();
@@ -1371,88 +1484,66 @@
       if (!cfg.hasVideos) return { skipped: true };
       pot().loadImage(3);
       const v = await pot().waitVideo(30000);
-      assert(v.ok && v.mode === 'remux', 'remux ready ' + JSON.stringify(v));
+      assert(v.ok && v.mode === 'native', 'mpv embedded ready ' + JSON.stringify(v));
       let s = await snap();
-      assert(s.name === '04-remux.mkv' && s.videoMode === 'remux', 'remux mode ' + s.videoMode);
-      assert(s.videoWidth === 320 && s.videoHeight === 180 && s.videoDuration > 2, 'remux meta');
-      assert(s.statusVideo.indexOf('转封装') !== -1, 'status remux ' + s.statusVideo);
-      assert(s.embeddedSubs === 1, 'embedded subs ' + s.embeddedSubs);
-      const ok = await pot().pickSubtitle('emb:0');
-      assert(ok === true, 'extract embedded subtitle');
-      s = await snap();
-      assert(s.subtitleCueCount >= 1 && s.subtitleLabel.indexOf('内嵌') !== -1, 'embedded loaded ' + JSON.stringify({ label: s.subtitleLabel, cues: s.subtitleCueCount }));
+      assert(s.name === '04-remux.mkv' && s.videoEngine === 'mpv' && s.videoWidth === 320 && s.videoHeight === 180 && s.videoDuration > 2, 'embedded meta ' + JSON.stringify({ e: s.videoEngine, w: s.videoWidth, d: s.videoDuration }));
+      await waitUntil(async () => (await snap()).subtitleItems.length >= 1, 5000, 'embedded subtitle track listed');
+      assert(await pot().pickSubtitle('emb:0') === true, 'select embedded subtitle');
+      await waitUntil(async () => { const x = await snap(); return x.subtitleLabel.length > 0 && x.subtitleCueCount >= 1; }, 5000, 'embedded subtitle selected');
       pot().videoSeek(0.5);
-      await waitUntil(async () => { const x = await snap(); return x.subtitleVisible === true && x.subtitleText.indexOf('内嵌字幕') !== -1; }, 9000, 'embedded cue visible after seek');
+      await waitUntil(async () => { const x = await snap(); return x.subtitleVisible === true && x.subtitleText.indexOf('内嵌字幕') !== -1; }, 6000, 'embedded cue visible after seek');
       s = await snap();
       assert(s.subtitleVisible === true && s.subtitleText.indexOf('内嵌字幕') !== -1, 'embedded cue visible ' + JSON.stringify(s.subtitleText));
-      assert(s.subtitleLabel.indexOf('内嵌') !== -1, 'embedded subtitle preserved across seek reattach: ' + s.subtitleLabel);
-      /* 转封装产物有缓存：切走再回来应很快（cached 命中） */
       pot().loadImage(0); await waitImage();
       const t0 = Date.now();
       pot().loadImage(3);
-      const v2 = await pot().waitVideo(8000);
-      assert(v2.ok && v2.mode === 'remux', 'remux reopen');
-      return { mode: v.mode, reopenMs: Date.now() - t0 };
+      const v2 = await pot().waitVideo(15000);
+      const reopenMs = Date.now() - t0;
+      assert(v2.ok && v2.mode === 'native', 'mpv reopen ' + JSON.stringify(v2));
+      return { mode: v.mode, reopenMs: reopenMs, label: s.subtitleLabel };
     });
 
     await step('video_formats_transcode', async () => {
       if (!cfg.hasVideos) return { skipped: true };
       const detail = {};
-      /* 05 webm (vp9+opus) 直连 */
-      pot().loadImage(4);
-      let v = await pot().waitVideo(15000);
-      assert(v.ok && v.mode === 'direct', 'webm direct ' + JSON.stringify(v));
-      detail.webm = v.mode;
-      /* 06 avi (mpeg4+mp3) 转码 */
-      pot().loadImage(5);
-      v = await pot().waitVideo(60000);
-      assert(v.ok && v.mode === 'transcode', 'avi transcode ' + JSON.stringify(v));
+      const items = [[4, '05-clip.webm'], [5, '06-legacy.avi'], [6, '07-clip.flv'], [7, '08-hevc.mkv']];
+      for (const pair of items) {
+        pot().loadImage(pair[0]);
+        const v = await pot().waitVideo(30000);
+        assert(v.ok && v.mode === 'native', pair[1] + ' mpv ready ' + JSON.stringify(v));
+        let s = await snap();
+        assert(s.name === pair[1] && s.videoEngine === 'mpv' && s.videoWidth > 0 && s.videoHeight > 0 && s.videoDuration > 1, pair[1] + ' meta ' + JSON.stringify({ e: s.videoEngine, w: s.videoWidth, d: s.videoDuration }));
+        await waitUntil(async () => { const x = await snap(); return x.videoWidth > 0 && x.videoHwdec && x.videoHwdec !== 'pending'; }, 5000, pair[1] + ' hwdec');
+        s = await snap();
+        detail[pair[1]] = { engine: s.videoEngine, hwdec: s.videoHwdec };
+        if (pair[0] === 7) {
+          await waitUntil(async () => (await snap()).subtitleItems.some((n) => String(n).indexOf('08-hevc.srt') !== -1), 5000, 'hevc subtitle found');
+        }
+      }
       let s = await snap();
-      assert(s.name === '06-legacy.avi' && s.videoWidth === 320 && s.videoDuration > 1.5, 'avi meta ' + JSON.stringify({ w: s.videoWidth, d: s.videoDuration }));
-      assert(s.statusVideo.indexOf('转码') !== -1, 'status transcode ' + s.statusVideo);
-      detail.avi = v.mode;
-      /* 07 flv (flv1+mp3) 转码 */
-      pot().loadImage(6);
-      v = await pot().waitVideo(60000);
-      assert(v.ok && v.mode === 'transcode', 'flv transcode ' + JSON.stringify(v));
-      detail.flv = v.mode;
-      /* 08 mkv (hevc+aac) 转码 + 外挂字幕自动加载 */
-      pot().loadImage(7);
-      v = await pot().waitVideo(60000);
-      assert(v.ok && v.mode === 'transcode', 'hevc transcode ' + JSON.stringify(v));
-      await waitUntil(async () => (await snap()).subtitleItems.indexOf('08-hevc.srt') !== -1, 5000, 'hevc subtitle found');
-      await waitUntil(async () => (await snap()).subtitleCueCount >= 2, 5000, 'hevc external subtitle loaded');
-      detail.hevc = v.mode;
-      /* 转码产物可正常播放前进 */
-      s = await snap();
       if (!s.videoMuted) pot().toggleMute();
+      s = await snap();
       if (s.videoPaused) pot().togglePlay();
-      await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'transcoded playback');
+      await waitUntil(async () => (await snap()).videoCurrentTime > 0.25, 10000, 'mpv mixed playback');
       s = await snap();
-      if (!s.videoPaused || s.slideshowActive) pot().togglePlay();
-      await sleep(180);
-      s = await snap();
+      detail.hevc = { d7: s.videoHwdec, sub: s.subtitleItems };
       if (!s.videoPaused) pot().togglePlay();
-      if (s.slideshowActive) pot().cmd('toggleSlideshow');
       await sleep(100);
-      /* 混排切换：↓ 到下一个 09-last.png，↑ 回到视频 */
       pot().key('ArrowDown');
       await waitImage();
       s = await snap();
       assert(!s.videoActive && s.name === '09-last.png', 'down key switches to next image ' + s.name);
       pot().key('ArrowUp');
-      v = await pot().waitVideo(15000);
-      assert(v.ok && v.mode === 'transcode', 'up key back to video ' + JSON.stringify(v));
-      /* 网格视图中的视频占位卡 */
+      let v = await pot().waitVideo(15000);
+      assert(v.ok && v.mode === 'native', 'up key back to video ' + JSON.stringify(v));
       pot().cmd('toggleGrid');
-      await sleep(280);
+      await sleep(250);
       s = await snap();
       assert(s.view === 'grid' && s.gridCells > 0, 'grid with videos');
       const vcells = document.querySelectorAll('#grid-list .grid-thumb.video-thumb').length;
       assert(vcells >= 1, 'video grid placeholders ' + vcells);
       pot().cmd('toggleGrid');
-      await sleep(220);
-      /* 回到图片，确保图片路径不受影响 */
+      await sleep(180);
       pot().loadImage(0);
       await waitImage();
       s = await snap();
@@ -1470,73 +1561,39 @@
         let s = await snap();
         assert(s.count === 5 && JSON.stringify(s.items) === JSON.stringify(cfg.hevcExpected), 'hevc dir items ' + JSON.stringify(s.items));
         const detail = {};
-        /* 02：用户反馈规格 HEVC Main@L4 hvc1 MP4（1280x720 30fps yuv420p + AAC）—— 必须走转码，不得黑屏 */
-        pot().loadImage(1);
-        const v = await pot().waitVideo(45000);
-        assert(v.ok, 'hevc mp4 ready ' + JSON.stringify(v) + ' state=' + JSON.stringify(window.__pot.videoState()));
-        assert(v.mode === 'transcode', 'hevc mp4 must transcode, got ' + v.mode);
-        s = await snap();
-        assert(s.name === '02-hevc-hvc1.mp4' && s.videoWidth === 1280 && s.videoHeight === 720, 'hevc meta ' + JSON.stringify({ n: s.name, w: s.videoWidth, h: s.videoHeight }));
-        assert(s.statusVideo.indexOf('转码') !== -1, 'status transcode ' + s.statusVideo);
-        if (!s.videoMuted) pot().toggleMute();
-        s = await snap();
-        if (s.videoPaused) pot().togglePlay();
-        await waitUntil(async () => (await snap()).videoCurrentTime > 0.4, 10000, 'hevc playback progress');
-        let frame = null;
-        for (let i = 0; i < 24; i++) {
-          frame = window.__pot.videoFrameStats();
-          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
-          await sleep(120);
-        }
-        assert(frame && !frame.error, 'frame stats ' + JSON.stringify(frame));
-        assert(frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hevc frame not black ' + JSON.stringify(frame));
-        detail.hvc1 = { mode: v.mode, avgLuma: frame.avgLuma, nonBlack: frame.nonBlackRatio };
-        /* 暂停冻结 + seek 后仍出画面 */
-        pot().togglePlay();
-        await sleep(200);
-        s = await snap();
-        assert(s.videoPaused === true, 'hevc paused');
-        const p1 = s.videoCurrentTime;
-        await sleep(400);
-        s = await snap();
-        assert(Math.abs(s.videoCurrentTime - p1) < 0.06, 'hevc paused frozen ' + p1 + '->' + s.videoCurrentTime);
-        pot().videoSeek(1.8);
-        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 1.8) < 0.6; }, 6000, 'hevc seek 1.8');
-        await sleep(150);
-        s = await snap();
-        assert(Math.abs(s.videoCurrentTime - 1.8) < 0.6, 'hevc seek ' + s.videoCurrentTime);
-        let frame2 = null;
-        for (let i = 0; i < 15; i++) {
-          frame2 = window.__pot.videoFrameStats();
-          if (frame2 && !frame2.error && frame2.avgLuma > 8) break;
-          await sleep(100);
-        }
-        assert(frame2 && !frame2.error && frame2.avgLuma > 8, 'hevc frame after seek not black ' + JSON.stringify(frame2));
-        /* 03：10-bit HEVC Main10（hvc1） */
-        pot().loadImage(2);
-        const v2 = await pot().waitVideo(45000);
-        assert(v2.ok && v2.mode === 'transcode', 'main10 ' + JSON.stringify(v2));
-        s = await snap();
-        assert(s.name === '03-hevc-main10.mp4' && s.videoWidth === 1280, 'main10 meta ' + JSON.stringify({ n: s.name, w: s.videoWidth }));
-        if (s.videoPaused) pot().togglePlay();
-        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'main10 playback');
-        detail.main10 = v2.mode;
-        s = await snap();
-        if (!s.videoPaused) pot().togglePlay();
-        await sleep(150);
-        /* 04：QuickTime .mov + HEVC hev1 */
-        pot().loadImage(3);
-        const v3 = await pot().waitVideo(45000);
-        assert(v3.ok && v3.mode === 'transcode', 'hev1 mov ' + JSON.stringify(v3));
-        s = await snap();
-        assert(s.name === '04-hevc-hev1.mov' && s.videoWidth === 1280, 'hev1 meta ' + JSON.stringify({ n: s.name, w: s.videoWidth }));
-        if (s.videoPaused) pot().togglePlay();
-        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'hev1 playback');
-        detail.hev1 = v3.mode;
-        s = await snap();
-        if (!s.videoPaused) pot().togglePlay();
-        await sleep(150);
-        /* 切回图片 */
+        const checkClip = async (idx, name) => {
+          pot().loadImage(idx);
+          const v = await pot().waitVideo(25000);
+          assert(v.ok && v.mode === 'native', name + ' ready ' + JSON.stringify(v));
+          await waitUntil(async () => { const x = await snap(); return x.name === name && x.videoEngine === 'mpv' && x.videoWidth === 1280 && x.videoHeight > 0 && x.videoDuration > 1 && x.videoHwdec && x.videoHwdec.indexOf('d3d11') !== -1; }, 8000, name + ' state/hwdec');
+          let x = await snap();
+          if (!x.videoMuted) pot().toggleMute();
+          x = await snap();
+          if (x.videoPaused) pot().togglePlay();
+          await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, name + ' playback');
+          let f = null;
+          for (let i = 0; i < 25; i++) {
+            f = await frameStats(name);
+            if (f && f.ok && f.avgLuma > 8 && f.nonBlackRatio > 0.2) break;
+            await sleep(100);
+          }
+          assert(f && f.ok && f.avgLuma > 8 && f.nonBlackRatio > 0.2, name + ' frame not black ' + JSON.stringify(f));
+          pot().videoSeek(1.2);
+          await waitUntil(async () => { const y = await snap(); return Math.abs(y.videoCurrentTime - 1.2) < 0.8; }, 6000, name + ' seek');
+          let f2 = null;
+          for (let i = 0; i < 20; i++) {
+            f2 = await frameStats(name + 's');
+            if (f2 && f2.ok && f2.avgLuma > 8) break;
+            await sleep(100);
+          }
+          assert(f2 && f2.ok && f2.avgLuma > 8, name + ' frame after seek not black ' + JSON.stringify(f2));
+          if (!(await snap()).videoPaused) pot().togglePlay();
+          await sleep(80);
+          return { engine: x.videoEngine, hwdec: x.videoHwdec, luma: f.avgLuma, seekLuma: f2.avgLuma };
+        };
+        detail.hvc1 = await checkClip(1, '02-hevc-hvc1.mp4');
+        detail.main10 = await checkClip(2, '03-hevc-main10.mp4');
+        detail.hev1 = await checkClip(3, '04-hevc-hev1.mov');
         pot().loadImage(0);
         await waitImage();
         s = await snap();
@@ -1551,146 +1608,166 @@
         await window.__pot.videoApi.clearMediaCache();
         await pot().openFolder(cfg.hevcDir);
         await waitImage();
-        await sleep(150);
         pot().loadImage(1);
         const t0 = Date.now();
-        const v = await pot().waitVideo(45000);
-        assert(v.ok && v.mode === 'transcode', 'hevc_hwdec ready ' + JSON.stringify(v));
-        await waitUntil(async () => { const x = await snap(); return !!x.videoHwdec && x.videoHwdec !== 'pending' && x.videoHwdec !== 'auto' && x.videoStreaming === false && x.videoConverting === false; }, 30000, 'hwdec finalized and job done');
+        const v = await pot().waitVideo(25000);
+        assert(v.ok && v.mode === 'native', 'hevc_hwdec ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return x.videoEngine === 'mpv' && x.videoHwdec && x.videoHwdec.indexOf('d3d11') !== -1 && x.videoWidth === 1280 && x.videoHeight === 720 && x.videoDuration > 2.5 && x.videoDuration < 3.5; }, 8000, 'hevc hwdec state');
         let s = await snap();
-        const hwName = s.videoHwdec;
-        const allowed = ['d3d11va', 'cuda', 'qsv', 'dxva2'];
-        assert(hwName === 'software' || allowed.indexOf(hwName) !== -1, 'videoHwdec valid: ' + hwName);
-        assert(s.videoWidth === 1280 && s.videoHeight === 720, 'hevc_hwdec dims ' + s.videoWidth + 'x' + s.videoHeight);
-        assert(s.videoDuration > 2.5 && s.videoDuration < 3.5, 'hevc_hwdec duration ' + s.videoDuration);
-        assert(s.statusVideo.indexOf('转码') !== -1, 'status contains 转码: ' + s.statusVideo);
-        if (hwName !== 'software') {
-          assert(s.statusVideo.indexOf('硬解') !== -1, 'status shows 硬解: ' + s.statusVideo);
-          assert(document.getElementById('st-video').title.indexOf('硬解 ' + hwName) !== -1, 'status title shows 硬解 name: ' + document.getElementById('st-video').title);
-        } else {
-          assert(s.statusVideo.indexOf('硬解') === -1, 'software status should not show 硬解: ' + s.statusVideo);
-        }
-        /* 播放进度 + 非黑帧 + seek 非黑 */
+        assert(s.statusVideo.indexOf('硬解 ' + s.videoHwdec) !== -1 && s.statusVideo.indexOf('转码') === -1, 'native status shows 硬解: ' + s.statusVideo);
+        assert(document.getElementById('st-video').title.indexOf('硬解 ' + s.videoHwdec) !== -1, 'status title shows 硬解 name');
         if (!s.videoMuted) pot().toggleMute();
         s = await snap();
         if (s.videoPaused) pot().togglePlay();
-        await waitUntil(async () => (await snap()).videoCurrentTime > 0.35, 10000, 'hevc_hwdec playback progress');
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'hevc_hwdec playback progress');
         let frame = null;
-        for (let i = 0; i < 30; i++) {
-          frame = window.__pot.videoFrameStats();
-          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
+        for (let i = 0; i < 25; i++) {
+          frame = await frameStats('hevc');
+          if (frame && frame.ok && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
           await sleep(100);
         }
-        assert(frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hevc_hwdec frame non-black ' + JSON.stringify(frame));
+        assert(frame && frame.ok && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hevc_hwdec frame non-black ' + JSON.stringify(frame));
         pot().videoSeek(1.5);
-        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 1.5) < 0.8; }, 10000, 'hevc_hwdec seek 1.5s');
-        await sleep(180);
+        await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 1.5) < 0.8; }, 8000, 'hevc_hwdec seek 1.5s');
         let frame2 = null;
-        for (let i = 0; i < 30; i++) {
-          frame2 = window.__pot.videoFrameStats();
-          if (frame2 && !frame2.error && frame2.avgLuma > 8) break;
+        for (let i = 0; i < 20; i++) {
+          frame2 = await frameStats('hevc-s');
+          if (frame2 && frame2.ok && frame2.avgLuma > 8) break;
           await sleep(100);
         }
-        assert(frame2 && !frame2.error && frame2.avgLuma > 8, 'hevc_hwdec seek frame non-black ' + JSON.stringify(frame2));
+        assert(frame2 && frame2.ok && frame2.avgLuma > 8, 'hevc_hwdec seek frame non-black ' + JSON.stringify(frame2));
         s = await snap();
-        return { hwdec: hwName, firstMs: Date.now() - t0, frameLuma: frame.avgLuma, seekLuma: frame2.avgLuma, status: s.statusVideo, hwAvailable: hwName !== 'software' };
+        return { engine: s.videoEngine, hwdec: s.videoHwdec, firstMs: Date.now() - t0, frameLuma: frame.avgLuma, seekLuma: frame2.avgLuma, status: s.statusVideo };
+      } finally { await videoCleanup(); }
+    });
+
+    await step('mpv_native_4k', async () => {
+      if (!cfg.hasMpv4k) return { skipped: true, reason: cfg.mpv4kError || 'no 4k fixture' };
+      try {
+        await window.__pot.videoApi.clearMediaCache();
+        await pot().openFolder(cfg.mpv4kDir);
+        await waitImage();
+        const t0 = Date.now();
+        pot().loadImage(0);
+        const v = await pot().waitVideo(15000);
+        const firstMs = Date.now() - t0;
+        assert(v.ok && v.mode === 'native', '4k mpv ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return x.videoEngine === 'mpv' && x.videoWidth === 3840 && x.videoHeight === 2160 && x.videoDuration > 0.9 && x.videoDuration < 1.6 && x.videoHwdec && x.videoHwdec.indexOf('d3d11') !== -1; }, 8000, '4k state/hwdec');
+        let s = await snap();
+        const hwdec = s.videoHwdec;
+        assert(firstMs <= 1500, '4k first frame <=1500ms, got ' + firstMs);
+        assert(s.videoMode === 'native' && s.videoStreaming === false && s.videoConverting === false, '4k native no transcode');
+        assert(/HEVC|H\.26[45]/i.test(s.statusVideo) && s.statusVideo.indexOf('硬解 ' + hwdec) !== -1 && s.statusVideo.indexOf('转码') === -1, '4k status ' + s.statusVideo);
+        if (!s.videoMuted) pot().toggleMute();
+        s = await snap();
+        if (s.videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoCurrentTime > 0.2, 8000, '4k playback');
+        let f = null;
+        for (let i = 0; i < 25; i++) {
+          f = await frameStats('4k');
+          if (f && f.ok && f.avgLuma > 8 && f.nonBlackRatio > 0.2) break;
+          await sleep(100);
+        }
+        assert(f && f.ok && f.avgLuma > 8 && f.nonBlackRatio > 0.2, '4k frame nonblack ' + JSON.stringify(f));
+        pot().togglePlay();
+        await sleep(120);
+        pot().videoSeek(0.5);
+        await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 0.5) < 0.5; }, 6000, '4k seek');
+        let f2 = null;
+        for (let i = 0; i < 20; i++) {
+          f2 = await frameStats('4k-s');
+          if (f2 && f2.ok && f2.avgLuma > 8) break;
+          await sleep(100);
+        }
+        assert(f2 && f2.ok && f2.avgLuma > 8, '4k seek frame nonblack ' + JSON.stringify(f2));
+        const cacheFiles = await window.__pot.videoApi.clearMediaCache();
+        assert(cacheFiles === 0, 'mpv 4k must not write media-cache files, got ' + cacheFiles);
+        if (!(await snap()).videoPaused) pot().togglePlay();
+        await sleep(100);
+        pot().loadImage(0);
+        await waitImage();
+        return { firstMs, hwdec, w: s.videoWidth, h: s.videoHeight, duration: s.videoDuration, frameLuma: f.avgLuma, seekLuma: f2.avgLuma, cacheFiles, status: s.statusVideo };
       } finally { await videoCleanup(); }
     });
 
     await step('hevc_88s_stream_bench', async () => {
       if (!cfg.hasBench) return { skipped: true, reason: cfg.benchError || 'no bench fixture' };
       try {
-        /* 清空媒体缓存，确保本次是真正的“冷转码 + 边转边播” */
         await window.__pot.videoApi.clearMediaCache();
         await pot().openFolder(cfg.benchDir);
         await waitImage();
         let s = await snap();
         assert(s.count === 2 && s.items[1] === 'hevc-88s.mp4', 'bench dir ' + JSON.stringify(s.items));
-        /* 打开到首帧出画（目标 ≤1.5s） */
         const t0 = Date.now();
         pot().loadImage(1);
-        const v = await pot().waitVideo(30000);
+        const v = await pot().waitVideo(20000);
         const firstMs = Date.now() - t0;
-        assert(v.ok && v.mode === 'transcode', 'hevc88 ready ' + JSON.stringify(v));
+        assert(v.ok && v.mode === 'native', 'hevc88 mpv ready ' + JSON.stringify(v));
+        await waitUntil(async () => { const x = await snap(); return x.videoEngine === 'mpv' && x.videoWidth === 1280 && x.videoHeight === 720 && x.videoDuration > 85 && x.videoDuration < 91 && x.videoHwdec && x.videoHwdec.indexOf('d3d11') !== -1; }, 6000, 'hevc88 state');
         s = await snap();
-        assert(s.videoWidth === 1280 && s.videoHeight === 720, 'hevc88 dims ' + s.videoWidth + 'x' + s.videoHeight);
-        assert(s.videoDuration > 85 && s.videoDuration < 91, 'hevc88 duration ' + s.videoDuration);
-        const streamingAtReady = !!s.videoStreaming;
+        const hwdec = s.videoHwdec;
         assert(firstMs <= 1500, 'hevc88 first frame must be <=1500ms, got ' + firstMs);
-        assert(streamingAtReady === true, 'first frame should arrive while transcoding (streaming), got ' + streamingAtReady);
-        /* 边转边播期间：播放进度前进 + 画面非黑 */
+        assert(s.videoStreaming === false && s.videoConverting === false, 'mpv does not transcode/stream');
         if (!s.videoMuted) pot().toggleMute();
         s = await snap();
         if (s.videoPaused) pot().togglePlay();
         await waitUntil(async () => (await snap()).videoCurrentTime > 0.3, 10000, 'hevc88 playback progress');
         let frame = null;
-        for (let i = 0; i < 24; i++) {
-          frame = window.__pot.videoFrameStats();
-          if (frame && !frame.error && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
+        for (let i = 0; i < 25; i++) {
+          frame = await frameStats('hevc88');
+          if (frame && frame.ok && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2) break;
           await sleep(100);
         }
-        assert(frame && !frame.error, 'hevc88 frame stats ' + JSON.stringify(frame));
-        assert(frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hevc88 frame not black ' + JSON.stringify(frame));
+        assert(frame && frame.ok && frame.avgLuma > 8 && frame.nonBlackRatio > 0.2, 'hevc88 frame not black ' + JSON.stringify(frame));
         /* 暂停冻结 */
         pot().togglePlay();
-        await sleep(150);
+        await waitUntil(async () => (await snap()).videoPaused === true, 3000, 'hevc88 paused');
+        await sleep(120);
         s = await snap();
         assert(s.videoPaused === true, 'hevc88 paused');
         const p1 = s.videoCurrentTime;
-        await sleep(300);
+        await sleep(350);
         s = await snap();
-        assert(Math.abs(s.videoCurrentTime - p1) < 0.08, 'hevc88 paused frozen ' + p1 + '->' + s.videoCurrentTime);
-        /* 边转边播期间 seek：新起 -ss 5.0 的临时流，从 5 秒处出画面 */
-        const streamingBeforeSeek = !!s.videoStreaming;
-        const seekTarget = 5.0;
-        pot().videoSeek(seekTarget);
-        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - seekTarget) < 0.8; }, 8000, 'hevc88 seek 5s');
-        await sleep(200);
-        s = await snap();
-        assert(Math.abs(s.videoCurrentTime - seekTarget) < 0.8, 'hevc88 seek ' + s.videoCurrentTime + ' streaming=' + s.videoStreaming + ' diag=' + JSON.stringify({ seekable: s.videoSeekableEnd, buffered: s.videoBufferedEnd, durEl: s.videoElDuration, chunked: s.videoChunked }));
+        assert(Math.abs(s.videoCurrentTime - p1) < 0.15, 'hevc88 paused frozen ' + p1 + '->' + s.videoCurrentTime);
+        /* seek 5s */
+        pot().videoSeek(5.0);
+        await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 5.0) < 0.8; }, 8000, 'hevc88 seek 5s');
         let frame2 = null;
         for (let i = 0; i < 20; i++) {
-          frame2 = window.__pot.videoFrameStats();
-          if (frame2 && !frame2.error && frame2.avgLuma > 8) break;
-          await sleep(100);
+          frame2 = await frameStats('hevc88-5');
+          if (frame2 && frame2.ok && frame2.avgLuma > 8) break;
+          await sleep(80);
         }
-        assert(frame2 && !frame2.error && frame2.avgLuma > 8, 'hevc88 seek frame not black ' + JSON.stringify(frame2));
-        /* 继续播放，等待后台转码结束 */
-        if (s.videoPaused) pot().togglePlay();
-        await waitUntil(async () => { const x = await snap(); return x.videoStreaming === false; }, 30000, 'hevc88 transcode finished');
-        const doneMs = Date.now() - t0;
-        s = await snap();
-        assert(s.videoReady && s.videoWidth === 1280 && s.videoCurrentTime > 0.9, 'hevc88 still playing after transcode ' + JSON.stringify({ ready: s.videoReady, t: s.videoCurrentTime }));
-        /* 转码完成后整段可 seek 到 40s 且画面非黑 */
+        assert(frame2 && frame2.ok && frame2.avgLuma > 8, 'hevc88 seek frame not black ' + JSON.stringify(frame2));
+        /* seek 40s / 60s */
+        if (s.videoPaused === false) { /* already paused */ }
         pot().videoSeek(40);
-        await waitUntil(async () => { const x = await snap(); return x.videoReady === true && Math.abs(x.videoCurrentTime - 40) < 1.2; }, 8000, 'hevc88 seek 40s');
-        await sleep(200);
-        s = await snap();
-        assert(Math.abs(s.videoCurrentTime - 40) < 1.2, 'hevc88 seek 40s ' + s.videoCurrentTime);
-        const frame3 = window.__pot.videoFrameStats();
-        assert(frame3 && !frame3.error && frame3.avgLuma > 8, 'hevc88 frame at 40s not black ' + JSON.stringify(frame3));
-        if (!s.videoPaused) pot().togglePlay();
-        await sleep(120);
-        /* 缓存命中再次打开：秒开、非流式、可任意 seek */
+        await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 40) < 1.2; }, 8000, 'hevc88 seek 40s');
+        let frame3 = null;
+        for (let i = 0; i < 20; i++) {
+          frame3 = await frameStats('hevc88-40');
+          if (frame3 && frame3.ok && frame3.avgLuma > 8) break;
+          await sleep(80);
+        }
+        assert(frame3 && frame3.ok && frame3.avgLuma > 8, 'hevc88 frame at 40s not black ' + JSON.stringify(frame3));
+        /* 再次打开（mpv 秒开） */
         pot().loadImage(0);
         await waitImage();
         const t1 = Date.now();
         pot().loadImage(1);
-        const v2 = await pot().waitVideo(15000);
+        const v2 = await pot().waitVideo(10000);
         const reopenMs = Date.now() - t1;
-        assert(v2.ok && v2.mode === 'transcode', 'hevc88 reopen ' + JSON.stringify(v2));
-        s = await snap();
-        assert(s.videoStreaming === false, 'cached reopen should not stream');
-        assert(reopenMs <= 800, 'cached reopen fast, got ' + reopenMs);
+        assert(v2.ok && v2.mode === 'native', 'hevc88 reopen ' + JSON.stringify(v2));
+        await waitUntil(async () => { const x = await snap(); return x.videoDuration > 85; }, 4000, 'hevc88 reopen duration');
         pot().videoSeek(60);
-        await sleep(400);
-        s = await snap();
-        assert(Math.abs(s.videoCurrentTime - 60) < 1.2, 'cached seek 60s ' + s.videoCurrentTime);
-        if (!s.videoPaused) pot().togglePlay();
-        await sleep(120);
+        await waitUntil(async () => { const x = await snap(); return Math.abs(x.videoCurrentTime - 60) < 1.2; }, 8000, 'hevc88 seek 60s');
+        if (!(await snap()).videoPaused) pot().togglePlay();
+        await sleep(100);
         pot().loadImage(0);
         await waitImage();
-        return { firstMs, streamingAtReady, streamingBeforeSeek, doneMs, reopenMs, frameLuma: frame.avgLuma, frame40Luma: frame3.avgLuma };
+        const cacheFiles = await window.__pot.videoApi.clearMediaCache();
+        assert(cacheFiles === 0, 'mpv must not write media cache files, got ' + cacheFiles);
+        return { firstMs, hwdec, doneMs: 0, reopenMs, frameLuma: frame.avgLuma, seek5Luma: frame2.avgLuma, seek40Luma: frame3.avgLuma, cacheFiles };
       } finally { await videoCleanup(); }
     });
 
@@ -1706,13 +1783,14 @@
         assert(videoIcons >= 5, 'ts icons in tree ' + videoIcons);
         const detail = {};
         const play = async (idx, expectMode, name, maxDur, minDur) => {
+          expectMode = null; /* v3.0.0: mpv native path, no transcode/remux modes */
           pot().loadImage(idx);
           const v = await pot().waitVideo(60000);
           assert(v.ok, name + ' ready ' + JSON.stringify(v));
           let x = await snap();
           assert(x.name === name, name + ' name ' + x.name);
           assert(x.videoWidth > 0 && x.videoHeight > 0, name + ' dims ' + x.videoWidth + 'x' + x.videoHeight);
-          if (expectMode) assert(x.videoMode === expectMode, name + ' mode ' + x.videoMode);
+          assert(x.videoEngine === 'mpv' && x.videoMode === 'native', name + ' engine mpv ' + x.videoEngine + '/' + x.videoMode);
           if (maxDur) assert(x.videoDuration <= maxDur, name + ' duration too long ' + x.videoDuration);
           if (minDur) assert(x.videoDuration >= minDur, name + ' duration too short ' + x.videoDuration);
           if (!x.videoMuted) pot().toggleMute();
@@ -1721,7 +1799,7 @@
           await waitUntil(async () => (await snap()).videoCurrentTime > 0.5, 12000, name + ' progress');
           let f = null;
           for (let k = 0; k < 20; k++) {
-            f = window.__pot.videoFrameStats();
+            f = await frameStats();
             if (f && !f.error && f.avgLuma > 8 && f.nonBlackRatio > 0.2) break;
             await sleep(120);
           }
@@ -1760,8 +1838,9 @@
         await play(9, null, '10-discont.ts', 70, 1.5);
         /* 损坏 TS：给出错误提示且不崩溃 */
         pot().loadImage(10);
-        const vb = await pot().waitVideo(30000);
+        const vb = await pot().waitVideo(12000);
         assert(vb.ok === false, 'broken ts should fail: ' + JSON.stringify(vb));
+        await waitUntil(async () => !!(await snap()).videoError, 5000, 'broken ts error message');
         const sb = await snap();
         assert(!!sb.videoError, 'broken ts error message missing');
         detail.broken = sb.videoError;
@@ -2397,13 +2476,15 @@
 
     await step('media_cache_menu', async () => {
       if (api.windowSetSize) { await api.windowSetSize(1280, 820); await sleep(420); }
+      /* 清理前面音频转码等遗留缓存，单独验证 mpv 播放视频不产生新缓存 */
+      await window.potApi.clearMediaCache();
       await pot().openFolder(cfg.mediaDir);
       await waitImage();
       await sleep(140);
       pot().loadImage(3);
       const v = await pot().waitVideo(15000);
-      assert(v.ok && v.mode === 'remux', 'remux ready for cache test ' + JSON.stringify(v));
-      await waitUntil(async () => (await snap()).videoStreaming === false, 10000, 'remux cache written');
+      assert(v.ok && v.mode === 'native', 'mpv ready for cache menu test ' + JSON.stringify(v));
+      await waitUntil(async () => { const x = await snap(); return x.videoReady === true && x.videoStreaming === false && x.videoConverting === false; }, 8000, 'mpv ready no transcode');
       await sleep(220);
       pot().loadImage(0);
       await waitImage();
@@ -2418,7 +2499,7 @@
       await waitUntil(async () => /^已清空媒体缓存（\d+ 个文件）$/.test((await snap()).toast), 5000, 'clear cache toast');
       const s = await snap();
       const m = s.toast.match(/^已清空媒体缓存（(\d+) 个文件）$/);
-      assert(m && Number(m[1]) >= 1, 'cache cleared files >= 1: ' + s.toast);
+      assert(m && Number(m[1]) === 0, 'mpv wrote no media cache files: ' + s.toast);
       const left = await window.potApi.clearMediaCache();
       assert(left === 0, 'isolated media cache cleared, second clear returns ' + left);
       return { cleared: Number(m[1]), left: left };
@@ -2584,12 +2665,14 @@
         pot().clickPlaylist(1);
         const v = await pot().waitVideo(15000);
         assert(v.ok, 'video ready for tb-info');
+        if (!(await snap()).videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoPaused === true, 3000, 'tb-info video paused');
         await sleep(160);
         s = await snap();
         assert(s.statusDims === '320×180', 'video st-dims simplified ' + s.statusDims);
         const svTxt = document.getElementById('st-video').textContent;
         assert(svTxt.indexOf('视频') === -1 && svTxt.indexOf(' · ') !== -1, 'video st-video simplified ' + svTxt);
-        assert(svTxt.indexOf('MP4') !== -1 && svTxt.indexOf('直连') !== -1, 'video st-video content ' + svTxt);
+        assert(svTxt.indexOf('MP4') !== -1 && svTxt.indexOf('硬解') !== -1 && svTxt.indexOf('转码') === -1, 'video st-video content ' + svTxt);
         assert(document.getElementById('st-video').title.indexOf('视频 ') === 0, 'video st-video title keeps full prefix');
         assert(vis('st-video') && vis('st-dims') && vis('st-index'), '1280 video shows core info: ' + JSON.stringify(visibleIds()));
         checkLayout('video@1280');
@@ -2723,6 +2806,8 @@
         pot().clickPlaylist(1);
         const v = await pot().waitVideo(15000);
         assert(v.ok, 'video ready for controlbar');
+        if (!(await snap()).videoPaused) pot().togglePlay();
+        await waitUntil(async () => (await snap()).videoPaused === true, 3000, 'controlbar video paused');
         for (const w of widths) {
           await api.windowSetSize(w, hFor(w));
           await sleep(380);

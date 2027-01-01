@@ -1896,6 +1896,21 @@ pub fn job_status(id: u32) -> Value {
     }
 }
 
+/// 退出清理：取消并 kill 所有后台 ffmpeg 任务，避免主进程退出后留下孤儿进程继续写缓存
+pub fn shutdown_all_jobs() {
+    let jobs_list: Vec<Arc<Job>> = jobs().lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+    for job in jobs_list {
+        job.cancelled.store(true, Ordering::SeqCst);
+        if let Some(child) = job.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            let _ = child.kill();
+        }
+        let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.state == "running" { st.state = "cancelled".into(); }
+        drop(st);
+        unregister_streaming(&job);
+    }
+}
+
 pub fn cancel(id: u32) {
     let map = jobs().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(job) = map.get(&id) {

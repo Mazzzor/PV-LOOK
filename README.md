@@ -1,9 +1,16 @@
-# PV LOOK v2.12.3 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 内置 ffmpeg 解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v3.0.0 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + 内置 ffmpeg 音频解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题的本地图片、视频、音频三合一查看器：顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条。
-Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 ffmpeg 9.0.2 静态解码器（zstd 压缩、按需解压）。
+Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 **原生 mpv 视频内核**（v0.42.0-269-gafd386480，`--wid` 子窗口 + `d3d11va` 硬解 + `gpu-next` D3D11 渲染，视频不再转码、不写媒体缓存）与 ffmpeg 9.0.2 静态解码器（音频转码/旧视频回退；均 zstd 压缩、按需解压）。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
+
+**v3.0.0 更新（原生 mpv 视频播放内核：4K HEVC 10bit 直接硬解渲染，无转码/无缓存）**：
+- **视频播放层改为原生 mpv 子进程**：`src-tauri/src/mpv.rs` 新增 Win32 子窗口（`WS_CHILD|WS_CLIPCHILDREN|WS_CLIPSIBLINGS`，`WS_EX_TRANSPARENT|WS_EX_NOACTIVATE` 鼠标穿透，位于 WebView 之上）与 mpv `--wid` 嵌入；`--vo=gpu-next --gpu-api=d3d11 --hwdec=d3d11va`（`POT_MPV_HWDEC` 覆盖 hwdec，如 `no`），named-pipe JSON IPC（`\.\pipe\pvlook-mpv-<pid>-<seq>`）实现 loadfile/seek/pause/volume/mute/speed/subtitle/screenshot/get_state/stop/quit；视频全程 **不转码、不写 `media-cache`**，按需解压内嵌 mpv 资源到 `%LOCALAPPDATA%\PVLOOK\bin\mpv-v0.42.0-269-gafd386480-<hash>\`（mpv.exe + `d3dcompiler_43.dll` + `mpv/fonts.conf`）；`POT_MPV_PATH` 可指定外置 mpv.exe。视频层在窗口/全屏/侧栏/控制条变化时由前端发送 rect（CSS→物理像素），停止/切图/切网格/音频模式隐藏子窗口。
+- **状态与交互**：~80ms 轮询 `mpv_get_state` 映射到现有 `state.video`（`mode='native'`、`engine='mpv'`、`ready/paused/currentTime/duration/width/height/hwdec/volume/muted/speed`），快照新增 `videoEngine`、`savedLastFolder/savedLastFile`；`#st-video` 显示如 `MP4 · H.264/AAC · 0:08 · 硬解 d3d11va`、`MKV · HEVC/DCA · 1:36:07 · 硬解 d3d11va`；播放/暂停、进度 seek（TS 起始 PTS 偏移自动校准）、音量/静音/M/滚轮、倍速、续播、上一张/下一张/首尾、全屏、右键、点击切换、V 字幕开关/字幕选择菜单、mkv 内嵌字幕与外挂模糊字幕（mpv 渲染 + `sub-text`/track-list 状态）、自动下一项全部接 mpv；音频（`kind='audio'`）保持原 HTML `<video>`/ffmpeg 路径不变；图片/网格/专辑/目录树/启动空状态/来源隔离不变。
+- **回退**：`POT_USE_MPV=0` 或 mpv 不可用/加载失败时自动回退旧 ffmpeg 直连/转封装/转码路径（代码保留；e2e 独立阶段 `ffmpeg_fallback_transcode` 以 `POT_USE_MPV=0, POT_HWDEC=0` 验证旧转码+软件解码仍可用）。退出（正常关窗/Exit/selftest/perf/persist/update 退出）清理 mpv 子进程并 kill 所有后台 ffmpeg 任务，避免残留进程。
+- **测试**：Rust **90/90**（新增 mpv 状态/资源元数据 + 原生 mpv 冒烟：启动/加载 320×180 H.264 硬解 `d3d11va`/截图/位置前进/暂停冻结/退出）；前端 36/36；隐藏 e2e **56/56**（新增 `mpv_native_4k`：3840×2160 HEVC Main10 4K 样片 mpv 硬解首帧 ≤1.5s、非黑帧、seek 非黑、`cacheFiles=0`、状态含 `硬解 d3d11va`；`mpv_no_residual` 退出后无 mpv 进程；`ffmpeg_fallback_transcode` 回退阶段；旧视频步骤改为 mpv 语义：`video_mixed_list`/`video_playback_controls`/`video_fit_window`/`video_remux_embedded_sub`/`video_formats_transcode`/`hevc_mp4_transcode`/`hevc_hwdec`/`hevc_88s_stream_bench`/`ts_variants`/`media_cache_menu`/`tb_info_status`；release 连跑 2 轮 + 打包 exe 均 0 consoleErrors）；persist 4/4；update 9/9；perf 12/12（`docs/perf-v3.0.0.json`：88s 720p HEVC 首帧 579ms、4K HEVC Main10 首帧 827ms、硬解 d3d11va、无缓存文件；对比旧 ffmpeg 转码 88s 需完整写缓存/4K 长片写数十 GB 缓存）。真实 `Z:\影视\电影\天才游戏.mkv`（3840×1608 HEVC Main10 15.6GB，只读）：`hwdec=d3d11va`、`firstMs=936ms`、seek 3600s 后 `3601.13s`、`cacheFiles=0`、mpv 峰值工作集 361.6MB / 私有 471.6MB / 启动播放+seek 期间 CPU 1.69s、应用峰值 71.4MB，退出后无 mpv 残留。
+- **体积与第三方组件**：便携 exe 37.17MB → **83.97MB**（内嵌 mpv 0.42.0-269-gafd386480，shinchiro 20261210 winbuild，zstd 压缩；mpv 为 GPLv2+ 开源软件，源码见 https://github.com/mpv-player/mpv 与 https://github.com/shinchiro/mpv-winbuild-cmake ；`d3dcompiler_43.dll` 随构建分发；ffmpeg 9.0.2 继续用于音频转码与回退路径）。首次使用解压 mpv 约 0.5–1 秒（一次性）。
 
 **v2.12.3 更新（关闭系统阴影，贴顶自然无缝）**：
 - **根因**：`decorations:false` 的无边框窗口默认 `shadow:true`，Tauri/tao 会为 Windows 阴影预留透明边距（四周约 8px、Win11 顶部额外 1px）：窗口外框顶边在 0 时内容区从 1 开始，四周还有 8px 透明边距，贴顶看起来有一条空隙；旧实现用 `fix_top_edge_gap` 把窗口外框上移 8px 做硬补偿，拖动贴顶时会跳变、显得生硬。
@@ -197,23 +204,23 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 **v2.0.0 更新（Tauri 2 重写）**：便携版从 117.48 MB（Electron）降到 3.63 MB、单文件免解压；功能与界面完整对齐 v1.3.0（播放列表树、长列表滚动定位修复、虚拟滚动、网格、幻灯片、重命名/回收站、快捷键、设置持久化）。v1.3.0（Electron）保留在 tag `v1.3.0` 与对应 Release 可回退。
 
-> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-2.12.0.exe` 直接查看界面。
+> **界面截图**：本次未能生成新的界面截图（隐藏窗口下系统截图 API 返回黑屏，离屏浏览器渲染工具超时），旧品牌截图已移除；可运行 `dist/PVLOOK-Portable-3.0.0.exe` 直接查看界面。
 
 ---
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-2.12.0.exe`（单文件，**38,970,880 字节 = 37.17 MB**，sha256 `c8bd2855d4a217878bfd1c45cab9d7a574031731ff40f25714f4f02fd9e94627`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-3.0.0.exe`（单文件，**88,053,248 字节 = 83.97 MB**，sha256 `4160030ac1585ff85e9a2e3ceeb8e32f18a038293449e1c5f4b278a40b3b314c`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
 - **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除；默认配额 2 GiB，超出自动按 mtime 清理旧文件，最近 30 分钟访问过的文件保留；每个缓存带 `<key>.done` sidecar，无 sidecar 或大小不符的半截缓存不会被误用并会被自动清理；「文件 → 清空媒体缓存」可手动全清；可用 `POT_MEDIA_CACHE_DIR` / `POT_MEDIA_CACHE_MB` 覆盖目录与配额）。
 - **命令行传路径**（图片、视频、音频、文件夹均可）：
   ```bat
-  PVLOOK-Portable-2.12.0.exe "D:\pics\photo.png"
-  PVLOOK-Portable-2.12.0.exe "D:\videos\movie.mkv"
-  PVLOOK-Portable-2.12.0.exe "D:\music\song.flac"
-  PVLOOK-Portable-2.12.0.exe "D:\pics"
+  PVLOOK-Portable-3.0.0.exe "D:\pics\photo.png"
+  PVLOOK-Portable-3.0.0.exe "D:\videos\movie.mkv"
+  PVLOOK-Portable-3.0.0.exe "D:\music\song.flac"
+  PVLOOK-Portable-3.0.0.exe "D:\pics"
   ```
 - **重新打包**：
   ```bash
@@ -235,10 +242,10 @@ cd <project>
 npm run fetch:ffmpeg                                # 获取内嵌解码器（vendor/ffmpeg 已存在时跳过）
 cargo build --manifest-path src-tauri/Cargo.toml --release
 # 产物：src-tauri/target/release/pv-look.exe（或 $CARGO_TARGET_DIR/release/pv-look.exe）
-./dist/PVLOOK-Portable-2.12.0.exe "D:\pics\photo.png"
+./dist/PVLOOK-Portable-3.0.0.exe "D:\pics\photo.png"
 ```
 
-环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）；`POT_MEDIA_CACHE_DIR=<目录>` 覆盖媒体缓存目录（测试隔离）；`POT_MEDIA_CACHE_MB=<MB>` 覆盖缓存配额（默认 2048）；`POT_PROBE_TIMEOUT_MS=<ms>` 覆盖媒体探测/字幕提取超时（默认 15000/30000，夹取 1000–120000）；`POT_JOB_TIMEOUT_MS=<ms>` 覆盖转码任务总时长上限；`POT_FOLDER_ITEM_LIMIT=<n>` 覆盖单目录媒体条目上限（默认 50000）；`POT_TREE_DATA_MAX_NODES=<n>` 覆盖目录树已加载折叠节点内存上限（默认 400，钳制 5–100000）；`POT_HWDEC=<auto|0|off|none|software|d3d11va|cuda|qsv|dxva2>` 控制转码路径硬件解码（默认 auto 按优先级 d3d11va→cuda→qsv→dxva2 探测启用，0/off/none/software 强制软件解码，指定名称则仅用该名称且仍需探测通过）。
+环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）；`POT_MEDIA_CACHE_DIR=<目录>` 覆盖媒体缓存目录（测试隔离）；`POT_MEDIA_CACHE_MB=<MB>` 覆盖缓存配额（默认 2048）；`POT_PROBE_TIMEOUT_MS=<ms>` 覆盖媒体探测/字幕提取超时（默认 15000/30000，夹取 1000–120000）；`POT_JOB_TIMEOUT_MS=<ms>` 覆盖转码任务总时长上限；`POT_FOLDER_ITEM_LIMIT=<n>` 覆盖单目录媒体条目上限（默认 50000）；`POT_TREE_DATA_MAX_NODES=<n>` 覆盖目录树已加载折叠节点内存上限（默认 400，钳制 5–100000）；`POT_HWDEC=<auto|0|off|none|software|d3d11va|cuda|qsv|dxva2>` 控制旧 ffmpeg 转码回退路径的硬件解码；`POT_USE_MPV=0` 禁用 mpv 内核回退旧 ffmpeg 视频路径（默认启用）；`POT_MPV_HWDEC=<d3d11va|no|...>` 覆盖 mpv hwdec（默认 d3d11va）；`POT_MPV_PATH=<mpv.exe>` 指定外置 mpv（构建/运行均可用）。
 
 ---
 
@@ -316,6 +323,8 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
 
 ## 4.6 视频播放：解码方案
 
+> **v3.0.0（默认）**：所有视频统一走原生 **mpv** 子进程内核（`mpv_init/mpv_set_rect/mpv_load/...`）：`--wid` 嵌入 Win32 子窗口（鼠标穿透），`--vo=gpu-next --gpu-api=d3d11 --hwdec=d3d11va` 直接硬解渲染 4K HEVC 10bit 等格式，**不再转码、不写 media-cache**；支持全格式（mp4/mkv/webm/avi/flv/ts/m2ts/mov 等）、内嵌/外挂字幕、seek、倍速、音量/静音、续播、截图（`mpv_screenshot`，测试采样非黑帧）。以下旧的直连/转封装/转码三条 ffmpeg 路径仍保留，仅在 `POT_USE_MPV=0` 或 mpv 不可用/加载失败时作为**回退**使用（独立 e2e 阶段 `ffmpeg_fallback_transcode` 覆盖）。
+
 ### 4.6.1 三条播放路径
 
 > **显示（v2.11.0）**：视频层 `#video` 使用 `width:100%;height:100%;object-fit:contain;display:block`，小分辨率视频（如 320×180）随窗口等比放大填满可用区域，窗口缩放/全屏/侧栏变化实时生效；黑边区域也属于视频点击区域。
@@ -385,13 +394,13 @@ npm test               # 前端逻辑单元测试（node --test tests/js/core.te
 npm run test:persist   # 音量/静音跨重启持久化测试（4 个隐藏进程分阶段启动，自动退出）→ 4/4
 npm run test:update      # 在线更新自测（本地 mock GitHub API + 限速假 exe 附件，9 个隐藏进程阶段）→ 9/9
 npm run test:update:real # 真实 GitHub API 检查更新（需可访问 api.github.com，自动尝试代理）
-npm run test:rust      # Rust 单元测试（cargo test --lib）→ 86/86
-npm run test:e2e       # 隐藏窗口端到端自测（scripts/run-selftest.js --full）→ 54/54
+npm run test:rust      # Rust 单元测试（cargo test --lib）→ 90/90
+npm run test:e2e       # 隐藏窗口端到端自测（scripts/run-selftest.js --full）→ 56/56
 npm run test:perf      # 隐藏窗口性能基准（scripts/run-perf.js）→ 12/12 检查项
 npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5）
 ```
 
-- 端到端 54 步：`app_ready`、`open_folder`、`all_formats_load`、`navigation`、`zoom_pan_rotate`、`tree_panel`、`long_list_scroll`、`video_mixed_list`、`video_playback_controls`、`video_remux_embedded_sub`、`video_formats_transcode`、`wheel_volume_step`（滚轮音量每次 ±2%、上下限、静音恢复、HUD）、`hevc_mp4_transcode`（HEVC hvc1 mp4 / 10-bit Main10 / hev1 mov 都必须走转码、首帧经 canvas 采样非黑、进度前进/暂停/seek）、`ts_variants`（11 项 MPEG-TS 变体：竖屏 H.264+AAC、H.264+MP2、H.264+AC3、HEVC+AAC、MPEG-2+MP2/AC3(1080i)、AVCHD .m2ts/.mts、起始 PTS 偏移 120s、时间戳不连续、损坏 TS；播放/进度/seek/非黑/时长归一化/重命名/搜索）、`context_menu`（右键自定义菜单、属性信息字段、打开目标文件夹、复制路径、Esc 关闭）、`window_min_size`（缩到 320×200 / 200×140 / 150×110 不被夹回、无横向溢出、核心控件仍可点、侧栏自动收起与强制展开、恢复尺寸后布局复原）、`hevc_88s_stream_bench`（88 秒 720p30 HEVC 冷转码：≤1.5s 出首帧且 streaming=true、边转边播中进度/暂停/seek/非黑帧、转完 40s 原生 seek、缓存重开 ≤800ms）、`audio_mixed_list`（图片+音频混排 11 项、点列表 mp3 直接播、ID3 标题/歌手/专辑/封面、状态栏参数）、`audio_playback_controls`（进度前进、暂停冻结、seek、倍速、音量、续播、播完自动下一首 flac）、`audio_formats_transcode`（wav/m4a/ogg/opus 直连，原始 aac/wma/alac 转码并播放、转码缓存重开、网格音频占位卡、↓ 切到图片）、`grid_view`、`slideshow`、`rename_delete`、`robustness`、`menus_dialogs`、`menu_dropdown`（v2.3.3：顶部 4 菜单在常规/320×200/240×160 下 portal 定位、完整可见、命中菜单项并可点）、`tb_info_status`（v2.3.4：状态栏移除、顶栏信息条位于最小化按钮左侧、图片/视频/音频内容与 title）、`controlbar_responsive`（v2.3.4：1280→150 九档宽度控制条无溢出、核心控件可点、隐藏项与信息条规则）、`playlist_sticky_folder`（v2.4.0：多级目录滚动吸顶链、继续滚动/切换根/搜索/点击吸顶行折叠与进入目录、虚拟行数上限）、`sidebar_close`（v2.5.0：图片/视频/音频/全屏/窄窗口下关闭按钮与 Ctrl+B 隐藏与恢复；窄窗强制展开后再点真正隐藏）、`album_temp_list`（v2.5.0：默认专辑标签与空提示、整目录收录顺序、单文件仅加 1 项、重复不追加、跨目录点击切换高亮、搜索/Enter/Esc、排序、底部删除仅移出专辑不删磁盘、目录树/专辑切换保留、150 条虚拟滚动）、`album_restart_clear`（v2.5.0 重启阶段：同一 userData 重启后专辑清空且启动恢复不写入专辑）、`album_missing_item`（v2.6.0：专辑失效条目→toast「文件不存在或已被移动」、移除专辑、当前视图不变、其他条目仍可点）、`media_cache_menu`（v2.6.0：文件菜单「清空媒体缓存」可点、toast 文件数正确、隔离缓存目录清空后二次清空为 0）、`album_cap`（v2.7.0：默认专辑上限 5000 可低值测试，超限丢弃最旧并 toast 一次）、`whitelist_denied`（v2.7.0：未登记路径 /img 返回 403）、`imgserver_stream`（v2.7.0：8000×6000 大图经 /img 分块流式加载正确）、`cache_integrity`（v2.7.0：无 sidecar 的假缓存不命中并重做、redo 后 sidecar 恢复、再次命中）、`unhandled_error_recovery`（v2.7.0：人为未捕获异常/Promise 拒绝被全局处理计数并恢复 UI）、`huge_folder_truncated`（v2.7.0 独立进程低上限：截断到 20 项并 toast）、`search_tab_isolation`（v2.8.0：输入未满 120ms 切标签两个标签搜索值与视图互不串、Enter/Esc 立即生效）、`truncated_select`（v2.8.0 截断目录打开第 21 项：toast 显示上限、不误报不存在、视图与专辑条目不变）、`tree_data_cap`（v2.8.0 低上限 5 展开折叠 8 目录：已加载折叠节点 ≤5、被清空目录懒加载恢复、导航正常）、`hevc_hwdec`（v2.9.0：清空缓存冷转码 3 秒 720p HEVC，`videoHwdec` 为合法解码名，默认本机为 `d3d11va`，信息条含「转码 · 硬解 d3d11va」，播放与 seek 非黑帧）、`hevc_hwdec_off`（v2.9.0 独立进程 `POT_HWDEC=0`：`videoHwdec=software`、信息条不含「硬解」、播放与 seek 非黑帧）、`source_isolation_external`（v2.10.0：openPaths 单图/单视频/文件夹、openFolder 对话框与默认专辑「添加」→ 只进默认专辑，目录树 roots/nodes 不变，专辑高亮当前项）、`source_isolation_tree`（v2.10.0：目录树「添加」加根后点击树内目录/图片/搜索 Enter/视频播放不收录专辑；点击默认专辑条目跨目录/同目录播放不改目录树不重复收录）、`source_isolation_restart`（v2.10.0 重启阶段：恢复 lastFolder 不新增树根/不创建节点/不写专辑）、`video_fit_window`（v2.11.0：320×180 视频在 1280×820/1600×900/400×300/320×200/全屏/侧栏开关/网格与图片往返下 contain 等比缩放、贴合一维居中留黑边、不溢出、比例 ≤2px；点击切换播放、seek 非黑帧）、`startup_no_autoplay`（v2.12.0 重启阶段：即使已保存 lastFolder/lastFile 指向有效视频，启动延迟 450ms 后仍无自动打开 folder/items、empty 可见、未打开图片、album 0、video 无 src 暂停且 video-layer 隐藏）、`startup_with_args`（v2.12.0 独立进程带视频命令行参数启动：正常打开并自动播放、单文件入默认专辑、树根保持折叠未加载、seek 正常）、`settings_persistence`、`cleanup`。报告写入 `docs/selftest-report.json`。
+- 端到端 56 步：`app_ready`、`open_folder`、`all_formats_load`、`navigation`、`zoom_pan_rotate`、`tree_panel`、`long_list_scroll`、`video_mixed_list`、`video_playback_controls`、`video_remux_embedded_sub`、`video_formats_transcode`、`wheel_volume_step`（滚轮音量每次 ±2%、上下限、静音恢复、HUD）、`hevc_mp4_transcode`（HEVC hvc1 mp4 / 10-bit Main10 / hev1 mov 都必须走转码、首帧经 canvas 采样非黑、进度前进/暂停/seek）、`ts_variants`（11 项 MPEG-TS 变体：竖屏 H.264+AAC、H.264+MP2、H.264+AC3、HEVC+AAC、MPEG-2+MP2/AC3(1080i)、AVCHD .m2ts/.mts、起始 PTS 偏移 120s、时间戳不连续、损坏 TS；播放/进度/seek/非黑/时长归一化/重命名/搜索）、`context_menu`（右键自定义菜单、属性信息字段、打开目标文件夹、复制路径、Esc 关闭）、`window_min_size`（缩到 320×200 / 200×140 / 150×110 不被夹回、无横向溢出、核心控件仍可点、侧栏自动收起与强制展开、恢复尺寸后布局复原）、`hevc_88s_stream_bench`（88 秒 720p30 HEVC 冷转码：≤1.5s 出首帧且 streaming=true、边转边播中进度/暂停/seek/非黑帧、转完 40s 原生 seek、缓存重开 ≤800ms）、`audio_mixed_list`（图片+音频混排 11 项、点列表 mp3 直接播、ID3 标题/歌手/专辑/封面、状态栏参数）、`audio_playback_controls`（进度前进、暂停冻结、seek、倍速、音量、续播、播完自动下一首 flac）、`audio_formats_transcode`（wav/m4a/ogg/opus 直连，原始 aac/wma/alac 转码并播放、转码缓存重开、网格音频占位卡、↓ 切到图片）、`grid_view`、`slideshow`、`rename_delete`、`robustness`、`menus_dialogs`、`menu_dropdown`（v2.3.3：顶部 4 菜单在常规/320×200/240×160 下 portal 定位、完整可见、命中菜单项并可点）、`tb_info_status`（v2.3.4：状态栏移除、顶栏信息条位于最小化按钮左侧、图片/视频/音频内容与 title）、`controlbar_responsive`（v2.3.4：1280→150 九档宽度控制条无溢出、核心控件可点、隐藏项与信息条规则）、`playlist_sticky_folder`（v2.4.0：多级目录滚动吸顶链、继续滚动/切换根/搜索/点击吸顶行折叠与进入目录、虚拟行数上限）、`sidebar_close`（v2.5.0：图片/视频/音频/全屏/窄窗口下关闭按钮与 Ctrl+B 隐藏与恢复；窄窗强制展开后再点真正隐藏）、`album_temp_list`（v2.5.0：默认专辑标签与空提示、整目录收录顺序、单文件仅加 1 项、重复不追加、跨目录点击切换高亮、搜索/Enter/Esc、排序、底部删除仅移出专辑不删磁盘、目录树/专辑切换保留、150 条虚拟滚动）、`album_restart_clear`（v2.5.0 重启阶段：同一 userData 重启后专辑清空且启动恢复不写入专辑）、`album_missing_item`（v2.6.0：专辑失效条目→toast「文件不存在或已被移动」、移除专辑、当前视图不变、其他条目仍可点）、`media_cache_menu`（v2.6.0：文件菜单「清空媒体缓存」可点、toast 文件数正确、隔离缓存目录清空后二次清空为 0）、`album_cap`（v2.7.0：默认专辑上限 5000 可低值测试，超限丢弃最旧并 toast 一次）、`whitelist_denied`（v2.7.0：未登记路径 /img 返回 403）、`imgserver_stream`（v2.7.0：8000×6000 大图经 /img 分块流式加载正确）、`cache_integrity`（v2.7.0：无 sidecar 的假缓存不命中并重做、redo 后 sidecar 恢复、再次命中）、`unhandled_error_recovery`（v2.7.0：人为未捕获异常/Promise 拒绝被全局处理计数并恢复 UI）、`huge_folder_truncated`（v2.7.0 独立进程低上限：截断到 20 项并 toast）、`search_tab_isolation`（v2.8.0：输入未满 120ms 切标签两个标签搜索值与视图互不串、Enter/Esc 立即生效）、`truncated_select`（v2.8.0 截断目录打开第 21 项：toast 显示上限、不误报不存在、视图与专辑条目不变）、`tree_data_cap`（v2.8.0 低上限 5 展开折叠 8 目录：已加载折叠节点 ≤5、被清空目录懒加载恢复、导航正常）、`hevc_hwdec`（v2.9.0：清空缓存冷转码 3 秒 720p HEVC，`videoHwdec` 为合法解码名，默认本机为 `d3d11va`，信息条含「转码 · 硬解 d3d11va」，播放与 seek 非黑帧）、`hevc_hwdec_off`（v2.9.0 独立进程 `POT_HWDEC=0`：`videoHwdec=software`、信息条不含「硬解」、播放与 seek 非黑帧）、`source_isolation_external`（v2.10.0：openPaths 单图/单视频/文件夹、openFolder 对话框与默认专辑「添加」→ 只进默认专辑，目录树 roots/nodes 不变，专辑高亮当前项）、`source_isolation_tree`（v2.10.0：目录树「添加」加根后点击树内目录/图片/搜索 Enter/视频播放不收录专辑；点击默认专辑条目跨目录/同目录播放不改目录树不重复收录）、`source_isolation_restart`（v2.10.0 重启阶段：恢复 lastFolder 不新增树根/不创建节点/不写专辑）、`video_fit_window`（v2.11.0：320×180 视频在 1280×820/1600×900/400×300/320×200/全屏/侧栏开关/网格与图片往返下 contain 等比缩放、贴合一维居中留黑边、不溢出、比例 ≤2px；点击切换播放、seek 非黑帧）、`startup_no_autoplay`（v2.12.0 重启阶段：即使已保存 lastFolder/lastFile 指向有效视频，启动延迟 450ms 后仍无自动打开 folder/items、empty 可见、未打开图片、album 0、video 无 src 暂停且 video-layer 隐藏）、`startup_with_args`（v2.12.0 独立进程带视频命令行参数启动：正常打开并自动播放、单文件入默认专辑、树根保持折叠未加载、seek 正常）、`mpv_native_4k`（v3.0.0：3840×2160 HEVC Main10 4K 样片走 mpv 原生硬解 `d3d11va`，首帧 ≤1.5s、非黑帧、seek 后非黑、无 media-cache 缓存文件、状态显示 `硬解 d3d11va`）、`ffmpeg_fallback_transcode`（v3.0.0 独立阶段 `POT_USE_MPV=0,POT_HWDEC=0`：旧 ffmpeg 转码回退路径仍可用、`videoEngine=html/mode=transcode`、软件解码）、`mpv_no_residual`（v3.0.0：测试退出后无 mpv 残留进程）、`settings_persistence`、`cleanup`。报告写入 `docs/selftest-report.json`。
 - 测试媒体由 `scripts/fixtures.js` 用同款 ffmpeg 现场生成（几百 KB）：`test/.data/media/`（视频 9 项混排，320×180 2–8 秒）、`test/.data/hevc/`（HEVC hvc1 1280×720/30fps MP4、10-bit Main10 MP4、hev1 MOV）、`test/.data/ts/`（11 项 MPEG-TS 变体，含 720×960 竖屏 H.264+AAC、AC3/MP2、AVCHD m2ts/mts、起始 PTS 偏移、时间戳不连续、损坏）、`test/.data/bench/`（88 秒 720p30 HEVC hvc1 ~80MB 基准片，不入库）、`test/.data/audio/`（音频 11 项混排，mp3 6 秒含 ID3+PNG 封面 / flac / wav / aac / m4a / ogg / opus / wma / alac）。
 - **静默测试约定**：窗口创建为 `visible:false`，测试/基准再加 `POT_HIDE_WINDOW=1`，脚本不调用 show/focus/maximize/全屏/置顶，不移动鼠标不模拟全局键盘；冒烟用 `POT_SMOKE_EXIT_MS` 自动退出。全屏、置顶、桌面截图等会干扰用户的操作不纳入自动 e2e。
 
@@ -427,7 +436,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 ├─ vendor/ffmpeg/            # 构建用 ffmpeg.exe（gitignore）
 ├─ docs/                     # perf-report.md、perf-v2.2.json、perf-v2.1.json、perf-tauri.json(v2.0.0)、startup-*.json、selftest-report.json、packaged-smoke.json
 ├─ test/                     # test/.data 测试数据（gitignore）
-├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-2.12.0.exe、v2.11.0 及更早 exe、archive/ 旧 Electron 1.x exe
+├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-3.0.0.exe、v2.12.3 及更早 exe、archive/ 旧 Electron 1.x exe
 ├─ package.json / LICENSE / README.md
 ```
 
@@ -435,12 +444,12 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 
 ## 8. 已知限制
 
-- **启动/体积**：exe 36.93 MB（内嵌解码器），启动比 v2.0.0 慢约 10–13%；如需更小/更快可改为按需下载或旁置 ffmpeg。
+- **启动/体积**：exe 83.97 MB（内嵌 mpv 视频内核 + ffmpeg 音频/回退解码器）；首次使用视频会解压 mpv 到 `%LOCALAPPDATA%\PVLOOK\bin`（一次性约 0.5–1 秒）。
 - **启动不自动恢复（v2.12.0）**：无参数启动不打开上次文件/文件夹，需手动打开或拖入（目录树历史根仍展示，点开即懒加载）；带命令行/文件关联路径启动仍自动打开。
-- **首次打开非直连媒体**：需一次性解压解码器（~0.6 秒）+ 转封装/转码时间（视频 4K 长片较久，音频约 0.3–1 秒/首，界面显示进度、可切换取消、产物缓存）。
+- **首次打开媒体**：音频转码/旧回退路径首次需解压 ffmpeg（~0.6 秒）；视频默认由 mpv 直接硬解播放，不再产生转码缓存。
 - **音频**：m4a/wma/ogg 等不解析内嵌标签与封面（仅 mp3 ID3v2 / flac / wav）；原始 ADTS aac / wma / alac 等需转码后播放。
-- **视频**：缩略图网格中为占位卡片；ASS 只显示纯文本；内嵌图形字幕（PGS/VobSub）不支持；MPEG-TS 的时间戳不连续文件（多段拼接）时长仍按原始 PTS 计算（可播放、进度可能含空档），必要时可改用转码；
-- **右键菜单**：输入框（重命名/搜索）内仍使用系统编辑菜单以便剪切/粘贴；HEVC（hvc1/hev1，含 10-bit Main10）等 WebView2 不能直连解码的编码一律先转码为 H.264/AAC（首次 0.5–1 秒/短片段，缓存后秒开；长片转码时间随长度增长，有进度可取消）。
+- **视频**：缩略图网格中为占位卡片；视频默认由 mpv 渲染内嵌/外挂字幕（ASS/SRT/VTT 等）；mpv 子窗口覆盖 stage 视频区，使用透明鼠标穿透让 WebView 接收点击/右键/双击；窗口非激活/隐藏时画面仍由 mpv 渲染到子窗口；`POT_USE_MPV=0` 时退回旧 WebView2/ffmpeg 路径（旧路径限制见历史说明）。
+- **右键菜单**：输入框（重命名/搜索）内仍使用系统编辑菜单以便剪切/粘贴；视频由 mpv 直接硬解（4K HEVC Main10 等不再转码/写缓存），mpv 不可用或 `POT_USE_MPV=0` 时才走旧 ffmpeg 转码路径。
 - **硬件解码（v2.9.0）**：仅转码路径；本机 `d3d11va` 可用但 720p HEVC 转码墙钟比软件解码慢、CPU 更低；不同显卡/驱动/分辨率表现可能不同，可用 `POT_HWDEC` 切换（`0` 强制软解，指定名称强制该 hwaccel）。
 - **直连失败回退**：扩展名判断为直连但实际编码不受支持（如 mp4 内 HEVC、m4a 内 ALAC）时自动回退 ffmpeg 探测并转码/转音频。
 - **其他**：未实现二次启动单实例转发；拖入文件、全屏、置顶未纳入静默自动化；exe 未签名（SmartScreen 可能提示未知发布者）；依赖系统 WebView2 Runtime；>260 字符超长路径回收站删除受系统 API 限制可能失败并提示。
@@ -468,7 +477,10 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 | `POT_JOB_TIMEOUT_MS=<ms>` | 转码/转封装任务总时长上限（默认 max(15min, duration_ms×30)；无进展 180s 看门狗固定生效） |
 | `POT_FOLDER_ITEM_LIMIT=<n>` | 单目录媒体条目上限（默认 50000，超出截断并返回 truncated） |
 | `POT_TREE_DATA_MAX_NODES=<n>` | 目录树已加载折叠节点内存上限（默认 400，钳制 5–100000；超限按最久未访问清空数据、再展开懒加载） |
-| `POT_HWDEC=<auto\|0\|off\|none\|software\|d3d11va\|cuda\|qsv\|dxva2>` | 转码路径硬件解码开关：未设置/`auto`/空=自动按 d3d11va→cuda→qsv→dxva2 探测启用；`0`/`off`/`none`/`software`=强制软件解码；其它名称=仅该名称（仍需探测通过） |
+| `POT_HWDEC=<auto\|0\|off\|none\|software\|d3d11va\|cuda\|qsv\|dxva2>` | 旧 ffmpeg 转码回退路径硬件解码开关（同上 auto 规则） |
+| `POT_USE_MPV=0` | 禁用原生 mpv 内核，视频回退旧 ffmpeg 直连/转封装/转码路径（默认启用 mpv） |
+| `POT_MPV_HWDEC=<name>` | mpv `--hwdec` 值，默认 `d3d11va`（可设 `no` 软解等） |
+| `POT_MPV_PATH=<mpv.exe>` | 构建时内嵌 / 运行时使用指定外置 mpv.exe（外置目录需含同目录 mpv/fonts.conf 等） |
 | `POT_UPDATE_DISABLE=1` | 禁用启动时的后台检查更新（手动「检查更新」仍可用） |
 | `POT_UPDATE_API_BASE=<url>` | 覆盖 GitHub API 基址（自测 mock 用，默认 `https://api.github.com`） |
 | `POT_UPDATE_CURRENT_VERSION=<ver>` | 覆盖“当前版本”用于自测/排障（默认取构建版本） |

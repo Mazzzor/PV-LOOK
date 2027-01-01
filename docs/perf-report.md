@@ -1,4 +1,15 @@
-# 性能与体积报告（v2.12.0：默认空状态启动）
+# 性能与体积报告（v3.0.0：原生 mpv 视频内核）
+
+> **v3.0.0 变更说明（2027-01-01）**：视频播放层由 WebView2 `<video>` + ffmpeg 转码/转封装（及 seek 临时流转码）替换为原生 **mpv 子进程内核**（`src-tauri/src/mpv.rs`）：Win32 子窗口 `--wid` 嵌入（鼠标穿透 `WS_EX_TRANSPARENT|WS_EX_NOACTIVATE`）、named-pipe JSON IPC、`--vo=gpu-next --gpu-api=d3d11 --hwdec=d3d11va`；4K HEVC 10bit 等视频直接硬解渲染，**不再转码、不写 media-cache**；音频与旧 ffmpeg 路径保留，`POT_USE_MPV=0` 或 mpv 不可用/加载失败自动回退（e2e 独立阶段 `ffmpeg_fallback_transcode` 验证）。内嵌 mpv v0.42.0-269-gafd386480（shinchiro 20261210 winbuild，zstd 压缩，首次懒解压到 `%LOCALAPPDATA%\PVLOOK\bin\mpv-<ver>-<hash>`），exe 38,970,880 → **88,053,248 字节（83.97 MB，+49.08 MB）**。
+>
+> **本轮 perf 实测（`docs/perf-v3.0.0.json`，12/12，0 consoleErrors）**：
+> - `video_playable`：mpv 引擎全部通过，mp4 731ms / mkv 371ms / hevc mkv 357ms，缓存重开 323ms，`hwdec=d3d11va`，无转码。
+> - `hevc_stream_fast_start`（改名沿用检查项，语义改 mpv）：88s 720p HEVC 首帧 **579ms**（旧 ffmpeg 边转边播首帧 ~466–1004ms，但旧路径需完整转码并写 60MB 缓存）；**4K HEVC Main10（3840×2160）首帧 827ms**、`hwdec=d3d11va`、mpv CPU 3.08s、峰值工作集 300.1MB；`cacheFiles=0`（无任何 media-cache 写入）；88s 缓存重开 813ms。
+> - 图片/音频/启动等其它指标保持不变：启动 1372ms、打开 1200 张 23ms、列表子项中位 5.8ms、顺序/随机切换 25.77/27.43ms、8000×6000 首内容 99.3ms、工作集 29.29MB（mpv 未启动时）。
+>
+> **真实 4K 文件验证（只读，`Z:\影视\电影\天才游戏.mkv`：HEVC Main10 3840×1608 24fps 15.6GB 1h36m + DTS 5.1）**：`engine=mpv`、`hwdec=d3d11va`、`firstMs=936ms`（打开到可播放）、播放进度前进、seek 3600s 后位置 3601.13s、`cacheFiles=0`（旧路径需完整转码写 ~1.7GB+ 临时流/预计 35–40GB 缓存且双 ffmpeg 高内存/CPU）；PowerShell 100ms 采样：mpv CPU 1.69s（启动+播放+seek 全程）、mpv 峰值工作集 361.6MB / 私有 471.6MB、应用进程峰值工作集 71.4MB / 私有 39.8MB / CPU 2.86s；退出后无 mpv 残留进程（`tasklist` 无 `mpv.exe`），文件未修改/移动。
+>
+> **测试**：Rust 90/90（新增 mpv 冒烟：启动/加载 320×180 H.264 硬解 d3d11va/截图非黑/位置前进/暂停冻结/退出清理）；前端 36/36；隐藏 e2e **56/56**（release 连续 2 轮 + 打包 exe 均 0 consoleErrors；新增 `mpv_native_4k`、`ffmpeg_fallback_transcode`、`mpv_no_residual`；旧视频步骤改为 mpv 语义、使用 `mpv_screenshot` 采帧验证非黑帧/seek）；persist 4/4；update 9/9；perf 12/12。以下为 v2.12.0 及更早的报告内容。
 
 > **v2.12.0 变更说明（2026-12-30）**：正常无参数启动不再自动恢复 `lastFolder`/`lastFile` 或自动打开首个历史根，启动停在空状态（空状态提示 + 顶部「未打开图片」+ 默认专辑空）；命令行/文件关联/拖放/手动打开仍正常打开并播放；已保存 `treeRoots` 仍在目录树标签展示根节点但不自动展开/加载；`scheduleRevealCurrentFolder` 仅在 `source:'tree'` 时自动展开定位，保持外部打开不修改目录树隔离。纯前端 `frontend/app.js` 改动，未改 Rust/视频解码/转码/布局路径。测试：Rust 86/86（连跑 5 次）、前端 36/36、隐藏 e2e **54/54**（新增重启阶段 `startup_no_autoplay` 与独立进程 `startup_with_args`；`source_isolation_restart`/`album_restart_clear` 更新为空状态且验证已保存 treeRoots 仅根展示未加载；release 连跑 3 轮 + 打包 exe 均 0 consoleErrors）、persist 4/4、update 9/9、perf **12/12**。本轮 perf 实测（`docs/perf-v2.12.0.json`，单次运行；启动空状态更快、不加载上次目录）：启动 1035ms、打开 1200 张 184ms、列表子项中位 10.8ms、顺序/随机切换 37.98/253.51ms（本轮系统负载高，切换偏慢，图像加载路径未改）、8000×6000 首内容 102.5ms、工作集 75.5MB、长列表锚点 2300 保持/虚拟行 29；`hevc_stream_fast_start` 首帧 890ms、写完 4051ms、重开 410ms。exe 38,970,368 → **38,970,880 字节（+512 字节）**。以下为 v2.11.0 及更早的报告内容。
 

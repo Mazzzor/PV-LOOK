@@ -243,7 +243,7 @@
     treeSelected: null,
     slideshow: { active: false, intervalMs: 3000, elapsedMs: 0, deadline: 0, timerId: 0, rafId: 0 },
     video: {
-      active: false, ready: false, loading: false, mode: '', gen: 0, jobId: 0, converting: false, convertProgress: 0, convertMode: '',
+      active: false, ready: false, loading: false, mode: '', engine: '', gen: 0, jobId: 0, converting: false, convertProgress: 0, convertMode: '', seekOffset: 0, seekPending: null, seekDeadline: 0,
       probe: null, fallbackTried: false, duration: 0, currentTime: 0, buffered: 0, width: 0, height: 0, paused: true, ended: false,
       error: null, src: '', lastSaveAt: 0, kind: '', meta: null, streaming: false, streamProgress: 0,
       url: '', chunked: false, seekTarget: 0, cacheUrl: '', cacheDone: false, streamJobId: 0, baseTime: 0, seekBusy: false,
@@ -1241,7 +1241,7 @@
     }
     const i = core.clamp(index, 0, state.items.length - 1);
     const prevItem = currentItem();
-    if (state.video.active && prevItem) saveVideoPos(prevItem.path, videoEl.currentTime || 0, true);
+    if (state.video.active && prevItem) saveVideoPos(prevItem.path, state.video.engine === 'mpv' ? (state.video.currentTime || 0) : (videoEl.currentTime || 0), true);
     state.index = i;
     state.gridSelected = i;
     const item = state.items[i];
@@ -1572,6 +1572,7 @@
 
   function relayout() {
     applyResponsiveLayout();
+    if (state.video && state.video.active && state.video.engine === 'mpv') syncMpvRect(true);
     if (state.view === 'grid') {
       gridRelayout();
       return;
@@ -1702,11 +1703,216 @@
     els.videoBigPlay.hidden = !show;
   }
 
+  let mpvUnavailable = false;
+  let mpvToastShown = false;
+  let mpvSubLabelShown = '';
+
+  function mpvActive() { return state.video.active && state.video.engine === 'mpv'; }
+
+  function syncMpvRect(visible) {
+    if (!api.mpvSetRect) return;
+    const el = els.videoLayer || els.stage;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    try { api.mpvSetRect(r.left, r.top, r.width, r.height, !!visible && mpvActive() && !els.videoLayer.hidden); } catch (e) { /* ignore */ }
+  }
+
+  function mpvCodecShort(c) {
+    let raw = String(c || '').split('/')[0].split('(')[0].trim().toLowerCase();
+    if (/hevc|h\.?265/.test(raw)) return 'HEVC';
+    if (/h\.?264|avc/.test(raw)) return 'H.264';
+    if (/aac/.test(raw)) return 'AAC';
+    const map = { h264: 'H.264', hevc: 'HEVC', h265: 'HEVC', aac: 'AAC', dts: 'DTS', ac3: 'AC3', eac3: 'EAC3', mp3: 'MP3', mp2: 'MP2', vp9: 'VP9', vp8: 'VP8', av1: 'AV1', mpeg4: 'MPEG-4', mpeg2video: 'MPEG-2', flv1: 'FLV1', wmav2: 'WMA', opus: 'Opus', vorbis: 'Vorbis', alac: 'ALAC', pcm_s16le: 'PCM' };
+    return map[raw] || raw.toUpperCase();
+  }
+
+  function mpvFormatLabel(item) {
+    const ext = core.extOf(item.name).toLowerCase();
+    const map = { mp4: 'MP4(MOV)', m4v: 'MP4(MOV)', mov: 'MP4(MOV)', mkv: 'MKV', webm: 'WEBM', avi: 'AVI', flv: 'FLV', ts: 'MPEG-TS', m2ts: 'MPEG-TS', mts: 'MPEG-TS', mpg: 'MPEG', mpeg: 'MPEG', wmv: 'WMV' };
+    return map[ext] || ext.toUpperCase();
+  }
+
+  function mpvSubName(t, idx, embeddedIndex) {
+    const title = (t && t.title) ? String(t.title) : '';
+    const ef = (t && t.externalFilename) ? String(t.externalFilename) : '';
+    if (t && t.external && ef) return baseName(ef);
+    if (title) return title;
+    if (ef) return baseName(ef);
+    return '内嵌字幕 #' + (embeddedIndex != null ? embeddedIndex + 1 : (idx + 1));
+  }
+
+  function applyMpvSubtitles(st, item) {
+    const v = state.video;
+    const tracks = (st && Array.isArray(st.tracks)) ? st.tracks : [];
+    const subs = tracks.filter((t) => t && t.type === 'sub');
+    let embIdx = 0;
+    const items = [];
+    let selected = null;
+    for (let i = 0; i < subs.length; i++) {
+      const t = subs[i];
+      const isEmb = !t.external;
+      const eidx = isEmb ? embIdx++ : null;
+      const label = mpvSubName(t, i, eidx);
+      const itemObj = { name: label, path: t.externalFilename || ('emb:' + (eidx == null ? i : eidx)), format: t.codec || '', mpvId: t.id, external: !!t.external, embedded: isEmb, embeddedIndex: eidx };
+      items.push(itemObj);
+      if (t.selected && !selected) selected = itemObj;
+    }
+    state.sub.items = items;
+    if (selected && state.sub.enabled !== false) {
+      state.sub.label = selected.name;
+      state.sub.activeSource = Object.assign({ kind: 'mpv', itemPath: item ? item.path : '' }, selected);
+      const txt = st.subtitleText || '';
+      if (!state.sub.cues.length) state.sub.cues = [{ start: 0, end: 1e9, text: txt }];
+      else state.sub.cues[0].text = txt;
+      state.sub.lastText = txt;
+      v.subVisible = st.subtitleVisible !== false && !!txt;
+    } else {
+      state.sub.label = '';
+      state.sub.cues = [];
+      state.sub.lastText = '';
+      state.sub.activeSource = null;
+      v.subVisible = false;
+    }
+    if (els.videoSubtitle) { els.videoSubtitle.hidden = true; els.videoSubtitle.textContent = ''; }
+    updateSubtitleButton();
+    if (selected && selected.name && mpvSubLabelShown !== selected.name) {
+      mpvSubLabelShown = selected.name;
+      showToast('已加载字幕：' + selected.name);
+    }
+  }
+
+  function handleVideoEndedNative(item) {
+    const v = state.video;
+    v.ended = true;
+    v.paused = true;
+    if (item) saveVideoPos(item.path, v.duration, true);
+    updateVideoUI();
+    if (state.items.length === 1) {
+      if (state.slideshow.active) { videoSeek(0); if (api.mpvSetPaused) api.mpvSetPaused(false); }
+      return;
+    }
+    if (state.items.length > 1) {
+      const next = core.nextIndex(state.index, state.items.length, 1, true);
+      if (state.slideshow.active || next > state.index) { loadImage(next); return; }
+    }
+    if (state.slideshow.active) pauseSlideshow();
+  }
+
+  function applyMpvState(st) {
+    const v = state.video;
+    if (!v.active || v.engine !== 'mpv' || !st || !st.ok) return;
+    const item = currentItem();
+    v.mode = 'native';
+    v.streaming = false; v.converting = false; v.cacheDone = true;
+    if (st.duration && isFinite(st.duration)) v.duration = st.duration;
+    if (st.width) v.width = st.width;
+    if (st.height) v.height = st.height;
+    if (typeof st.position === 'number' && isFinite(st.position)) {
+      let pos = st.position;
+      if (v.seekPending != null) {
+        const delta = pos - v.seekPending;
+        if (Math.abs(delta) <= 0.15) { v.seekOffset = 0; v.seekPending = null; }
+        else if (delta > 0.2 && delta < 10 && Date.now() <= v.seekDeadline) { v.seekOffset = delta; v.seekPending = null; }
+        else if (Date.now() > v.seekDeadline) v.seekPending = null;
+      }
+      v.currentTime = Math.max(0, pos - (v.seekOffset || 0));
+    }
+    v.paused = !!st.paused;
+    v.ended = !!st.eof;
+    if (st.hwdec) v.hwdec = st.hwdec;
+    if (item) {
+      v.probe = { ok: true, format: mpvFormatLabel(item), videoCodec: mpvCodecShort(st.videoCodec), audioCodec: mpvCodecShort(st.audioCodec), durationMs: Math.round((st.duration || 0) * 1000), width: st.width || 0, height: st.height || 0, subs: [] };
+    }
+    if (st.error && !v.ready) {
+      v.error = st.error;
+      v.loading = false;
+      showVideoError(st.error);
+      resolveVideoWaiters({ ok: false, state: 'error', error: st.error });
+      return;
+    }
+    if (st.ready) {
+      if (!v.ready) {
+        v.ready = true;
+        v.loading = false;
+        v.error = null;
+        setVideoSpinner(null);
+        showVideoMessage(null);
+        resolveVideoWaiters({ ok: true, state: 'ready', width: v.width, height: v.height, duration: v.duration, mode: 'native', src: v.src || 'mpv', engine: 'mpv', hwdec: v.hwdec || '' });
+      }
+      if (item) applyMpvSubtitles(st, item);
+      updateVideoUI();
+      updateChrome();
+    }
+    if (item && v.ready) saveVideoPos(item.path, v.currentTime, false);
+    if (item && st.eof && !v.eofHandled) {
+      v.eofHandled = true;
+      handleVideoEndedNative(item);
+    }
+  }
+
+  async function mpvPoll(gen) {
+    const v = state.video;
+    if (gen !== v.gen || !v.active || v.engine !== 'mpv') return;
+    let st = null;
+    try { st = await api.mpvGetState(); } catch (e) { st = null; }
+    if (gen !== v.gen || !v.active || v.engine !== 'mpv') return;
+    if (st && st.ok) applyMpvState(st);
+    videoPollTimer = setTimeout(() => { mpvPoll(gen); }, 80);
+  }
+
+  async function startMpvVideo(item, gen, o) {
+    const v = state.video;
+    o = o || {};
+    try {
+      const init = await api.mpvInit();
+      if (gen !== v.gen || !v.active) return true;
+      if (!init || !init.ok) { mpvUnavailable = true; return false; }
+      v.engine = 'mpv'; v.mode = 'native'; v.src = 'mpv:' + item.path; v.loading = true; v.ready = false; v.hwdec = ''; v.eofHandled = false;
+      syncMpvRect(true);
+      if (els.videoSubtitle) els.videoSubtitle.hidden = true;
+      let startAt = o.startAt || 0;
+      const noResume = o.noResume || o.autoplay === false;
+      if (!startAt && !noResume) {
+        const saved = getSavedVideoPos(item.path);
+        if (saved > 3) startAt = saved;
+      }
+      const p = state.prefs;
+      const volume = p.videoVolume == null ? 100 : p.videoVolume;
+      const muted = !!p.videoMuted;
+      const speed = clampSpeed(Number(p.videoSpeed) || 1);
+      try { videoEl.volume = core.clamp(volume / 100, 0, 1); videoEl.muted = muted; videoEl.playbackRate = speed; } catch (e) { /* ignore */ }
+      const paused = o.autoplay === false;
+      const r = await api.mpvLoad(item.path, startAt, paused, volume, muted, speed);
+      if (gen !== v.gen || !v.active) { try { api.mpvStop(); } catch (e) { /* ignore */ } return true; }
+      if (!r || !r.ok) {
+        vdbg('mpv load failed ' + JSON.stringify(r));
+        try { api.mpvStop(); } catch (e) { /* ignore */ }
+        mpvUnavailable = true; v.engine = ''; v.mode = '';
+        return false;
+      }
+      v.currentTime = startAt; v.paused = paused; v.ended = false; v.streaming = false; v.converting = false; v.cacheDone = true;
+      v.seekOffset = 0; v.seekPending = startAt > 0 ? startAt : null; v.seekDeadline = Date.now() + 2500;
+      mpvToastShown = startAt > 3;
+      mpvSubLabelShown = '';
+      if (startAt > 3) showToast('已从 ' + core.formatTime(startAt) + ' 续播');
+      setVideoSpinner('正在加载视频…');
+      updateChrome();
+      mpvPoll(gen);
+      return true;
+    } catch (e) {
+      vdbg('mpv start error ' + ((e && e.message) || String(e)));
+      try { api.mpvStop(); } catch (e2) { /* ignore */ }
+      mpvUnavailable = true; v.engine = ''; v.mode = '';
+      return false;
+    }
+  }
+
   function stopVideo() {
     const v = state.video;
     if (!v.active) return;
     vdbg('stopVideo ' + (new Error().stack || '').split('\n').slice(2, 4).join(' | '));
     v.gen++;
+    if (v.engine === 'mpv') { try { api.mpvStop(); } catch (e) { /* ignore */ } syncMpvRect(false); }
     if (v.jobId) { try { api.videoCancel(v.jobId); } catch (e) { /* ignore */ } v.jobId = 0; }
     if (v.streamJobId && v.streamJobId !== v.jobId) { try { api.videoCancel(v.streamJobId); } catch (e) { /* ignore */ } }
     v.streamJobId = 0;
@@ -1718,7 +1924,7 @@
     v.active = false; v.ready = false; v.loading = false; v.mode = ''; v.converting = false; v.convertProgress = 0; v.convertMode = '';
     v.error = null; v.duration = 0; v.currentTime = 0; v.buffered = 0; v.width = 0; v.height = 0; v.paused = true; v.ended = false;
     v.probe = null; v.fallbackTried = false; v.src = ''; v.kind = ''; v.meta = null; v.streaming = false; v.streamProgress = 0; v.url = ''; v.chunked = false; v.seekTarget = 0;
-    v.cacheUrl = ''; v.cacheDone = false; v.streamJobId = 0; v.baseTime = 0; v.seekBusy = false; v.hwdec = '';
+    v.cacheUrl = ''; v.cacheDone = false; v.streamJobId = 0; v.baseTime = 0; v.seekBusy = false; v.hwdec = ''; v.engine = ''; v.subVisible = false; v.seekOffset = 0; v.seekPending = null; v.seekDeadline = 0;
     pendingNoResume = false; pendingHashSeek = null; pendingPauseAfterSeek = false;
     if (els.audioCoverImg) { els.audioCoverImg.hidden = true; els.audioCoverImg.removeAttribute('src'); }
     if (els.audioBigPlay) els.audioBigPlay.hidden = true;
@@ -1775,6 +1981,7 @@
     if (!state.video.active) return;
     const next = !videoEl.muted;
     videoEl.muted = next;
+    if (mpvActive()) { try { api.mpvSetMuted(next); } catch (e) { /* ignore */ } }
     state.prefs.videoMuted = next;
     persistVolumePrefs();
     updateVolumeUI();
@@ -1790,6 +1997,10 @@
       videoEl.muted = false;
       state.prefs.videoMuted = false;
     }
+    if (mpvActive()) {
+      try { api.mpvSetVolume(val); } catch (e) { /* ignore */ }
+      if (!videoEl.muted) { try { api.mpvSetMuted(false); } catch (e) { /* ignore */ } }
+    }
     persistVolumePrefs();
     if (els.videoVolume) els.videoVolume.value = String(val);
     updateVolumeUI();
@@ -1798,6 +2009,7 @@
   function setVideoSpeed(x) {
     const sp = clampSpeed(Number(x) || 1);
     try { videoEl.playbackRate = sp; } catch (e) { /* ignore */ }
+    if (mpvActive()) { try { api.mpvSetSpeed(sp); } catch (e) { /* ignore */ } }
     state.prefs.videoSpeed = sp;
     savePrefs({ videoSpeed: sp });
     if (els.videoSpeed) els.videoSpeed.value = String(sp);
@@ -1875,6 +2087,12 @@
     const d = v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0);
     if (!d) return false;
     const t = core.clamp(Number(sec) || 0, 0, Math.max(0, d - 0.05));
+    if (v.engine === 'mpv') {
+      v.seekPending = t; v.seekDeadline = Date.now() + 1500;
+      try { api.mpvSeek(t).catch(() => {}); } catch (e) { return false; }
+      v.ended = false;
+      return true;
+    }
     if (v.chunked) {
       if (v.cacheDone) return reloadNativeAt(t);
       if (!v.streaming) return false;
@@ -1888,7 +2106,7 @@
     return true;
   }
   function videoSeekBy(delta) {
-    return videoSeek((videoEl.currentTime || 0) + delta);
+    return videoSeek((mpvActive() ? (state.video.currentTime || 0) : (videoEl.currentTime || 0)) + delta);
   }
 
   function vdbg(msg) { try { if (api.debug) api.debug('[v ' + Math.round(performance.now()) + 'ms] ' + msg); } catch (e) { /* ignore */ } }
@@ -1934,13 +2152,15 @@
 
   function videoStateInfo() {
     const v = state.video;
+    const isMpv = v.engine === 'mpv';
     return {
-      active: v.active, ready: v.ready, mode: v.mode, converting: v.converting, convertProgress: v.convertProgress,
-      paused: v.active ? !!videoEl.paused : true, currentTime: v.active ? +(videoEl.currentTime || 0).toFixed(3) : 0,
-      duration: v.active ? +((v.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0)) || 0).toFixed(3) : 0,
+      active: v.active, ready: v.ready, mode: v.mode, engine: v.engine || 'html', converting: v.converting, convertProgress: v.convertProgress,
+      paused: v.active ? (isMpv ? !!v.paused : !!videoEl.paused) : true,
+      currentTime: v.active ? +(isMpv ? (v.currentTime || 0) : (videoEl.currentTime || 0)).toFixed(3) : 0,
+      duration: v.active ? +((v.duration || (isMpv ? 0 : (isFinite(videoEl.duration) ? videoEl.duration : 0))) || 0).toFixed(3) : 0,
       width: v.width, height: v.height, error: v.error, src: v.src || '', hwdec: v.hwdec || '',
-      muted: !!videoEl.muted, volume: Math.round((videoEl.volume || 0) * 100), speed: videoEl.playbackRate || 1,
-      buffered: v.buffered || 0, readyState: v.active ? videoEl.readyState : 0, pausedProp: v.active ? videoEl.paused : true, ended: v.active ? videoEl.ended : false, lastPlayError: v.lastPlayError || '', visibility: document.visibilityState, probe: v.probe ? { format: v.probe.format, videoCodec: v.probe.videoCodec, audioCodec: v.probe.audioCodec, subs: (v.probe.subs || []).length } : null,
+      muted: isMpv ? !!state.prefs.videoMuted : !!videoEl.muted, volume: isMpv ? Math.round(state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume) : Math.round((videoEl.volume || 0) * 100), speed: isMpv ? clampSpeed(Number(state.prefs.videoSpeed) || 1) : (videoEl.playbackRate || 1),
+      buffered: v.buffered || 0, readyState: isMpv ? (v.ready ? 4 : 0) : (v.active ? videoEl.readyState : 0), pausedProp: v.active ? (isMpv ? !!v.paused : videoEl.paused) : true, ended: v.active ? (isMpv ? !!v.ended : videoEl.ended) : false, lastPlayError: v.lastPlayError || '', visibility: document.visibilityState, probe: v.probe ? { format: v.probe.format, videoCodec: v.probe.videoCodec, audioCodec: v.probe.audioCodec, subs: (v.probe.subs || []).length } : null,
       subtitle: { enabled: !!state.sub.enabled, label: state.sub.label || '', cues: state.sub.cues.length, text: state.sub.lastText || '', items: (state.sub.items || []).length },
     };
   }
@@ -2013,7 +2233,7 @@
     const isAudio = itemIsAudio(item);
     v.active = true; v.ready = false; v.loading = true; v.mode = ''; v.error = null; v.duration = 0; v.currentTime = 0; v.buffered = 0;
     v.kind = isAudio ? 'audio' : 'video'; v.meta = null; v.streaming = false; v.streamProgress = 0; v.url = ''; v.chunked = false; v.seekTarget = 0;
-    v.cacheUrl = ''; v.cacheDone = false; v.streamJobId = 0; v.baseTime = 0; v.seekBusy = false; v.hwdec = '';
+    v.cacheUrl = ''; v.cacheDone = false; v.streamJobId = 0; v.baseTime = 0; v.seekBusy = false; v.hwdec = ''; v.engine = ''; v.subVisible = false; v.seekOffset = 0; v.seekPending = null; v.seekDeadline = 0;
     pendingNoResume = false; pendingHashSeek = null; pendingPauseAfterSeek = false;
     v.width = 0; v.height = 0; v.paused = true; v.ended = false; v.converting = false; v.convertProgress = 0; v.convertMode = '';
     v.probe = null; v.fallbackTried = false; v.jobId = 0; v.src = '';
@@ -2041,6 +2261,13 @@
     updateChrome();
     if (currentRowIndexNow() < 0 && state.folder && state.folderSource === 'tree' && !state.searchQuery) scheduleRevealCurrentFolder();
 
+    if (!isAudio && !mpvUnavailable && api.mpvInit && api.mpvLoad) {
+      const handled = await startMpvVideo(item, gen, o);
+      if (handled) return;
+      if (gen !== state.video.gen || !v.active) return;
+      v.engine = ''; v.mode = ''; v.error = null; v.ready = false; v.loading = true;
+      setVideoSpinner('正在加载视频…');
+    }
     if (isAudio) {
       let direct = core.isDirectAudio(item.name);
       if (direct) {
@@ -2365,8 +2592,8 @@
     const v = state.video;
     if (!v.active) return;
     updateVideoProgressBar();
-    const playing = v.ready && !videoEl.paused && !videoEl.ended;
-    v.paused = !playing;
+    const playing = v.ready && (mpvActive() ? (!v.paused && !v.ended) : (!videoEl.paused && !videoEl.ended));
+    if (!mpvActive()) v.paused = !playing;
     const active = state.slideshow.active || playing;
     if (els.progressFill.classList.contains('playing') !== playing) els.progressFill.classList.toggle('playing', playing);
     els.btnSlideshow.innerHTML = active ? ICONS.pause : ICONS.play;
@@ -2475,6 +2702,34 @@
   }
 
   async function chooseSubtitleItem(key) {
+    if (mpvActive()) {
+      const v = state.video;
+      if (key === 'off') {
+        state.sub.enabled = false;
+        savePrefs({ subtitleEnabled: false });
+        try { await api.mpvSetSubtitle('off', '', -1, state.sub.delayMs || 0, state.sub.size || 28, false); } catch (e) { /* ignore */ }
+        state.sub.cues = []; state.sub.label = ''; state.sub.lastText = ''; state.sub.activeSource = null; v.subVisible = false;
+        updateSubtitleButton();
+        return true;
+      }
+      if (key.indexOf('ext:') === 0 || key.indexOf('emb:') === 0) {
+        const pth = key.slice(4);
+        let s = (state.sub.items || []).find((x) => x.path === pth || x.name === pth);
+        if (!s && key.indexOf('emb:') === 0) s = (state.sub.items || []).filter((x) => x.embedded)[Number(pth)] || (state.sub.items || [])[Number(pth)];
+        if (!s) { showToast('未找到该字幕轨'); return false; }
+        state.sub.enabled = true;
+        savePrefs({ subtitleEnabled: true });
+        try { await api.mpvSetSubtitle('sid', '', s.mpvId, state.sub.delayMs || 0, state.sub.size || 28, true); } catch (e) { /* ignore */ }
+        state.sub.label = s.name;
+        state.sub.activeSource = Object.assign({ kind: 'mpv', itemPath: currentItem() ? currentItem().path : '' }, s);
+        state.sub.cues = [{ start: 0, end: 1e9, text: state.sub.lastText || '' }];
+        state.sub.lastText = '';
+        updateSubtitleButton();
+        showToast('已加载字幕：' + s.name);
+        return true;
+      }
+      return false;
+    }
     if (key === 'off') {
       state.sub.enabled = false;
       savePrefs({ subtitleEnabled: false });
@@ -2497,6 +2752,22 @@
   async function openSubtitleMenu() {
     const item = currentItem();
     if (!item || !itemIsVideo(item)) { showToast('当前不是视频'); return; }
+    if (mpvActive()) {
+      const entries = [{ key: 'off', label: '关闭字幕' }];
+      for (const s of state.sub.items || []) entries.push({ key: (s.embedded ? 'emb:' : 'ext:') + (s.embedded ? s.embeddedIndex : s.path), label: (s.embedded ? '内嵌字幕：' : '外挂字幕：') + s.name });
+      if (entries.length === 1) { showToast('未找到外挂或内嵌字幕'); return; }
+      const content = document.createElement('div');
+      content.className = 'sub-menu';
+      let closeModal = null;
+      entries.forEach((it) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn sub-item'; b.dataset.subKey = it.key; b.textContent = it.label;
+        b.addEventListener('click', () => { if (closeModal) closeModal(undefined); chooseSubtitleItem(it.key); });
+        content.appendChild(b);
+      });
+      openModal({ title: '选择字幕', content: content, buttons: [{ label: '取消', value: undefined }], onMount: (m) => { closeModal = m.close; } });
+      return;
+    }
     if (!state.video.probe) {
       try { const p = await api.videoProbe(item.path); if (p && p.ok) state.video.probe = p; } catch (e) { /* ignore */ }
     }
@@ -2532,14 +2803,17 @@
   function toggleSubtitle() {
     if (!currentIsVideo()) { showToast('字幕开关仅对视频有效'); return; }
     const s = state.sub;
-    if (!s.cues.length) {
+    if (!s.cues.length && !(mpvActive() && (state.sub.items || []).length)) {
       openSubtitleMenu();
       return;
     }
     s.enabled = !s.enabled;
     savePrefs({ subtitleEnabled: s.enabled });
+    if (mpvActive()) {
+      try { api.mpvSetSubtitle('visibility', '', -1, s.delayMs || 0, s.size || 28, s.enabled); } catch (e) { /* ignore */ }
+      state.video.subVisible = !!(s.enabled && state.video.subVisible);
+    } else updateSubtitleAt(state.video.currentTime || 0);
     updateSubtitleButton();
-    updateSubtitleAt(state.video.currentTime || 0);
     showToast(s.enabled ? '字幕：开' : '字幕：关');
   }
 
@@ -4224,7 +4498,10 @@
       clearTimeout(ss.timerId);
       ss.timerId = 0;
       stopProgressRaf();
-      if (state.video.ready && videoEl.paused) tryPlayVideo();
+      if (state.video.ready && (mpvActive() ? state.video.paused : videoEl.paused)) {
+        if (mpvActive()) { try { api.mpvSetPaused(false); } catch (e) { /* ignore */ } }
+        else tryPlayVideo();
+      }
       updateVideoUI();
       return;
     }
@@ -4245,7 +4522,8 @@
       clearTimeout(ss.timerId);
       ss.timerId = 0;
       stopProgressRaf();
-      try { videoEl.pause(); } catch (e) { /* ignore */ }
+      if (mpvActive()) { try { api.mpvSetPaused(true); } catch (e) { /* ignore */ } }
+      else { try { videoEl.pause(); } catch (e) { /* ignore */ } }
       updateVideoUI();
       return;
     }
@@ -4264,7 +4542,7 @@
   function toggleSlideshow() {
     if (state.video.active) {
       if (!state.video.ready) return;
-      if (state.slideshow.active || !videoEl.paused) pauseSlideshow();
+      if (state.slideshow.active || (mpvActive() ? !state.video.paused : !videoEl.paused)) pauseSlideshow();
       else startSlideshow();
       return;
     }
@@ -4280,7 +4558,7 @@
   function updateProgress() {
     if (state.video.active) {
       updateVideoProgressBar();
-      const playing = state.video.ready && !videoEl.paused && !state.video.converting;
+      const playing = state.video.ready && (mpvActive() ? !state.video.paused : !videoEl.paused) && !state.video.converting;
       if (els.progressFill.classList.contains('playing') !== playing) els.progressFill.classList.toggle('playing', playing);
       const v = state.video;
       const aria = String(v.error ? 0 : Math.round((v.currentTime || 0) * 100));
@@ -4417,7 +4695,7 @@
       const vc = v.probe && v.probe.videoCodec ? String(v.probe.videoCodec).toUpperCase() : '';
       const ac = v.probe && v.probe.audioCodec ? String(v.probe.audioCodec).toUpperCase() : '';
       const codecs = vc ? vc + (ac ? '/' + ac : '') : ac;
-      let modeTxt = v.mode === 'transcode' ? '转码' : (v.mode === 'remux' ? '转封装' : (v.mode === 'direct' ? '直连' : ''));
+      let modeTxt = v.engine === 'mpv' ? '' : (v.mode === 'transcode' ? '转码' : (v.mode === 'remux' ? '转封装' : (v.mode === 'direct' ? '直连' : '')));
       const pctNow = Math.round((v.streaming ? (v.streamProgress || 0) : (v.convertProgress || 0)) * 100);
       if (v.streaming) modeTxt = ((v.mode === 'remux' || v.convertMode === 'remux') ? '转封装中 ' : '转码中 ') + pctNow + '%';
       else if (v.converting) modeTxt = (v.convertMode === 'remux' ? '转封装中 ' : '转码中 ') + pctNow + '%';
@@ -4427,7 +4705,7 @@
       if (codecs) parts.push(codecs);
       parts.push(core.formatTime(v.duration));
       if (modeTxt) parts.push(modeTxt);
-      if (hwOn) parts.push('硬解');
+      if (hwOn) parts.push('硬解 ' + v.hwdec);
       setText(els.stVideo, parts.join(' · '));
       setTitle(els.stVideo, '视频 ' + fmt + (codecs ? ' · ' + codecs : '') + ' · ' + core.formatTime(v.duration) + (modeTxt ? ' · ' + modeTxt : '') + (hwOn ? ' · 硬解 ' + v.hwdec : ''));
       return;
@@ -6366,6 +6644,7 @@
         savedLastFolder: state.prefs.lastFolder || null,
         savedLastFile: state.prefs.lastFile || null,
         videoActive: state.video.active,
+        videoEngine: state.video.engine || 'html',
         mediaKind: state.video.kind || '',
         audioActive: state.video.active && state.video.kind === 'audio',
         audioTitle: (state.video.meta && state.video.meta.title) || '',
@@ -6377,9 +6656,9 @@
         audioCover: !!(state.video.meta && state.video.meta.cover),
         audioLayerVisible: els.audioLayer ? !els.audioLayer.hidden : false,
         videoReady: state.video.ready,
-        videoPaused: state.video.active ? !!videoEl.paused : true,
-        videoCurrentTime: state.video.active ? +(((state.video.baseTime || 0) + (videoEl.currentTime || 0))).toFixed(2) : 0,
-        videoDuration: state.video.active ? +((state.video.duration || (isFinite(videoEl.duration) ? videoEl.duration : 0)) || 0).toFixed(2) : 0,
+        videoPaused: state.video.active ? (state.video.engine === 'mpv' ? !!state.video.paused : !!videoEl.paused) : true,
+        videoCurrentTime: state.video.active ? (state.video.engine === 'mpv' ? +(state.video.currentTime || 0).toFixed(2) : +(((state.video.baseTime || 0) + (videoEl.currentTime || 0))).toFixed(2)) : 0,
+        videoDuration: state.video.active ? +((state.video.duration || (state.video.engine === 'mpv' ? 0 : (isFinite(videoEl.duration) ? videoEl.duration : 0))) || 0).toFixed(2) : 0,
         videoWidth: state.video.width,
         videoHeight: state.video.height,
         videoMode: state.video.mode,
@@ -6389,24 +6668,24 @@
         videoStreamProgress: state.video.streamProgress,
         videoChunked: !!state.video.chunked,
         videoHwdec: state.video.hwdec || '',
-        videoSeekableEnd: (function () { try { return videoEl.seekable && videoEl.seekable.length ? +videoEl.seekable.end(videoEl.seekable.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
-        videoBufferedEnd: (function () { try { return videoEl.buffered && videoEl.buffered.length ? +videoEl.buffered.end(videoEl.buffered.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
-        videoElDuration: (function () { try { return isFinite(videoEl.duration) ? +videoEl.duration.toFixed(1) : -1; } catch (e) { return -1; } })(),
+        videoSeekableEnd: state.video.engine === 'mpv' ? +(state.video.duration || 0).toFixed(1) : (function () { try { return videoEl.seekable && videoEl.seekable.length ? +videoEl.seekable.end(videoEl.seekable.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
+        videoBufferedEnd: state.video.engine === 'mpv' ? +(state.video.duration || 0).toFixed(1) : (function () { try { return videoEl.buffered && videoEl.buffered.length ? +videoEl.buffered.end(videoEl.buffered.length - 1).toFixed(1) : 0; } catch (e) { return 0; } })(),
+        videoElDuration: state.video.engine === 'mpv' ? +(state.video.duration || 0).toFixed(1) : (function () { try { return isFinite(videoEl.duration) ? +videoEl.duration.toFixed(1) : -1; } catch (e) { return -1; } })(),
         videoError: state.video.error,
-        videoSrc: state.video.active ? (videoEl.currentSrc || '') : '',
-        videoMuted: state.video.active ? !!videoEl.muted : !!state.prefs.videoMuted,
-        videoVolume: state.video.active ? Math.round((videoEl.volume || 0) * 100) : (state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume),
+        videoSrc: state.video.active ? (state.video.engine === 'mpv' ? (state.video.src || '') : (videoEl.currentSrc || '')) : '',
+        videoMuted: state.video.active ? (state.video.engine === 'mpv' ? !!state.prefs.videoMuted : !!videoEl.muted) : !!state.prefs.videoMuted,
+        videoVolume: state.video.active ? (state.video.engine === 'mpv' ? Math.round(state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume) : Math.round((videoEl.volume || 0) * 100)) : (state.prefs.videoVolume == null ? 100 : state.prefs.videoVolume),
         volumeSliderValue: els.videoVolume ? String(els.videoVolume.value) : '',
         videoElVolume: Math.round((videoEl.volume || 0) * 100),
         videoElMuted: !!videoEl.muted,
         muteButtonMuted: !!(els.btnVMute && els.btnVMute.classList.contains('active-toggle')),
-        videoSpeed: state.video.active ? (videoEl.playbackRate || 1) : (state.prefs.videoSpeed || 1),
+        videoSpeed: state.video.active ? (state.video.engine === 'mpv' ? clampSpeed(Number(state.prefs.videoSpeed) || 1) : (videoEl.playbackRate || 1)) : (state.prefs.videoSpeed || 1),
         videoBuffered: state.video.buffered || 0,
         subtitleEnabled: !!state.sub.enabled,
         subtitleLabel: state.sub.label || '',
         subtitleCueCount: state.sub.cues.length,
         subtitleText: state.sub.lastText || '',
-        subtitleVisible: els.videoSubtitle ? !els.videoSubtitle.hidden : false,
+        subtitleVisible: state.video.engine === 'mpv' ? !!(state.sub.enabled && state.video.subVisible && state.sub.lastText) : (els.videoSubtitle ? !els.videoSubtitle.hidden : false),
         subtitleItems: (state.sub.items || []).map((s) => s.name),
         embeddedSubs: (state.video.probe && state.video.probe.subs) ? state.video.probe.subs.length : 0,
         statusVideo: els.stVideo ? els.stVideo.textContent : '',
@@ -6781,6 +7060,30 @@
       const items = document.querySelectorAll('#ctx-menu .ctx-item');
       for (const b of items) { if (b.textContent === label) { b.click(); return true; } }
       return false;
+    },
+    mpvScreenshotStats: async function (path) {
+      try {
+        const r = await api.mpvScreenshot(path);
+        if (!r || !r.ok) return { error: (r && r.error) || 'screenshot failed' };
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        const url = api.fileUrl(path, Date.now());
+        await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('screenshot load failed')); img.src = url; });
+        const w = 64, h = 36;
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const d = ctx.getImageData(0, 0, w, h).data;
+        let sum = 0, nonBlack = 0, maxL = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          sum += l; if (l > 12) nonBlack++; if (l > maxL) maxL = l;
+        }
+        const n = d.length / 4;
+        return { ok: true, avgLuma: +(sum / n).toFixed(2), nonBlackRatio: +(nonBlack / n).toFixed(3), maxLuma: Math.round(maxL), w: img.naturalWidth, h: img.naturalHeight, path: r.path, size: r.size };
+      } catch (e) {
+        return { error: String((e && e.message) || e) };
+      }
     },
     videoFrameStats: function () {
       if (!state.video.active || !videoEl.videoWidth) return null;

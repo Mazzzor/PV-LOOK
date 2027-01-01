@@ -1,0 +1,374 @@
+{
+  "backend": "tauri",
+  "checks": [
+    {
+      "detail": {
+        "count": 1200,
+        "rows": 29
+      },
+      "name": "playlist_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "cells": 35
+      },
+      "name": "grid_virtualized",
+      "pass": true
+    },
+    {
+      "detail": {
+        "after": 2300,
+        "before": 2300,
+        "visible": true
+      },
+      "name": "long_list_scroll_anchor",
+      "pass": true
+    },
+    {
+      "detail": {
+        "engine": "mpv",
+        "hevcMs": 357,
+        "hevcOk": true,
+        "hwdec": "d3d11va",
+        "mkvMs": 371,
+        "mkvOk": true,
+        "mp4Engine": "mpv",
+        "mp4Hwdec": "d3d11va",
+        "mp4Ms": 731,
+        "mp4Ok": true,
+        "reopenMs": 323,
+        "reopenOk": true
+      },
+      "name": "video_playable",
+      "pass": true
+    },
+    {
+      "detail": {
+        "mp3DirectMs": 36,
+        "mp3Ok": true,
+        "wmaCachedMs": 262,
+        "wmaCachedOk": true,
+        "wmaOk": true,
+        "wmaTranscodeMs": 720
+      },
+      "name": "audio_playable",
+      "pass": true
+    },
+    {
+      "detail": {
+        "cacheFiles": 0,
+        "doneOk": true,
+        "engine": "mpv",
+        "firstFrameMs": 579,
+        "firstOk": true,
+        "hwdec": "d3d11va",
+        "mp4k": {
+          "engine": "mpv",
+          "firstFrameMs": 827,
+          "h": 2160,
+          "hwdec": "d3d11va",
+          "ok": true,
+          "w": 3840
+        },
+        "mp4kCpuSec": 3.08,
+        "mp4kFirstFrameMs": 827,
+        "mp4kWsMB": 300.1,
+        "reopenMs": 813,
+        "reopenOk": true,
+        "streamingAtReady": false,
+        "transcodeDoneMs": 579
+      },
+      "name": "hevc_stream_fast_start",
+      "pass": true
+    },
+    {
+      "detail": {
+        "growthMB": 0.1
+      },
+      "name": "memory_growth_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 1554368,
+        "limit": 167772160
+      },
+      "name": "blob_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "bytes": 0,
+        "limit": 50331648
+      },
+      "name": "thumb_cache_bounded",
+      "pass": true
+    },
+    {
+      "detail": {
+        "folder": "<project>\\test\\.data\\huge"
+      },
+      "name": "rapid_open_latest_wins",
+      "pass": true
+    },
+    {
+      "detail": {
+        "toast": "无法读取文件夹：文件夹不存在或已被移动"
+      },
+      "name": "missing_folder_friendly",
+      "pass": true
+    },
+    {
+      "detail": {
+        "ok": true,
+        "w": 640
+      },
+      "name": "long_path_ok",
+      "pass": true
+    }
+  ],
+  "consoleErrors": [],
+  "meta": {
+    "initElapsedMs": 1372,
+    "label": "v3.0.0"
+  },
+  "metrics": {
+    "audio": {
+      "mp3DirectMs": 36,
+      "mp3Ok": true,
+      "wmaCachedMs": 262,
+      "wmaCachedOk": true,
+      "wmaOk": true,
+      "wmaTranscodeMs": 720
+    },
+    "grid_many": {
+      "cellsInitial": 35,
+      "domNodes": 668,
+      "firstThumbsMs": 134.3,
+      "renderMs": 7.1,
+      "scrollStopsMs": [
+        93.8,
+        94.8,
+        99.4,
+        93.8
+      ]
+    },
+    "ipc": {
+      "listChildrenMedian": 5.8,
+      "listChildrenMs": [
+        5.8,
+        5.6,
+        7.8
+      ],
+      "listImagesMedian": 6.5,
+      "listImagesMs": [
+        7.7,
+        5.4,
+        6.5,
+        18.5,
+        4.6
+      ]
+    },
+    "large_image": {
+      "coldFirstContentMs": 99.3,
+      "coldFullMs": 99.3,
+      "dims": "8000x6000",
+      "ok": true,
+      "warmFirstContentMs": 25.3,
+      "warmFullMs": 25.3
+    },
+    "long_list_scroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "memory_stress": {
+      "memAfter": {
+        "peakWorkingSetMB": 37.33,
+        "privateMB": 8.14,
+        "workingSetMB": 29.29
+      },
+      "memBefore": {
+        "peakWorkingSetMB": 37.33,
+        "privateMB": 7.77,
+        "workingSetMB": 29.17
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "switchesMs": 2202,
+          "totalMs": 4397,
+          "workingSetMB": 29.19
+        },
+        {
+          "round": 2,
+          "switchesMs": 2383,
+          "totalMs": 5040,
+          "workingSetMB": 29.26
+        },
+        {
+          "round": 3,
+          "switchesMs": 2496,
+          "totalMs": 5543,
+          "workingSetMB": 29.33
+        }
+      ],
+      "workingSetGrowthRound1to3MB": 0.1
+    },
+    "mpv_bench": {
+      "cacheFiles": 0,
+      "doneOk": true,
+      "engine": "mpv",
+      "firstFrameMs": 579,
+      "firstOk": true,
+      "hwdec": "d3d11va",
+      "mp4k": {
+        "engine": "mpv",
+        "firstFrameMs": 827,
+        "h": 2160,
+        "hwdec": "d3d11va",
+        "ok": true,
+        "w": 3840
+      },
+      "mp4kCpuSec": 3.08,
+      "mp4kFirstFrameMs": 827,
+      "mp4kWsMB": 300.1,
+      "reopenMs": 813,
+      "reopenOk": true,
+      "streamingAtReady": false,
+      "transcodeDoneMs": 579
+    },
+    "open_many": {
+      "count": 1200,
+      "domNodes": 484,
+      "openMs": 23,
+      "openMsRuns": [
+        102,
+        23,
+        16
+      ],
+      "playlistRenderedRows": 29
+    },
+    "startup": {
+      "toReadyMs": 1372
+    },
+    "stats": {
+      "blobCacheBytes": 1554368,
+      "blobCacheEntries": 16,
+      "blobCacheHits": 26,
+      "blobCacheLimitBytes": 167772160,
+      "blobCacheLimitEntries": 16,
+      "blobCacheMisses": 1107,
+      "blobEvictions": 913,
+      "blobFetchBytes": 109439744,
+      "blobFetches": 929,
+      "displayUrlActive": false,
+      "fullFromCache": 26,
+      "fullLoads": 572,
+      "gridDomCells": 35,
+      "gridWindows": 5,
+      "lastBlobWaitMs": 19.6,
+      "lastDecodeMs": 2.6,
+      "lastFirstContentMs": null,
+      "lastFullLoadMs": 23.6,
+      "playlistDomRows": 36,
+      "playlistRowsTotal": 1201,
+      "playlistWindows": 1612,
+      "prefetchSkips": 0,
+      "prefetches": 562,
+      "previewCancelled": 1,
+      "previewFailed": 0,
+      "previewFromBlob": 0,
+      "previewFromThumb": 0,
+      "previewShown": 0,
+      "previewVisible": false,
+      "thumbActive": 0,
+      "thumbCacheBytes": 0,
+      "thumbCacheEntries": 0,
+      "thumbCacheLimitBytes": 50331648,
+      "thumbCacheLimitEntries": 400,
+      "thumbEvictions": 0,
+      "thumbQueueLength": 0,
+      "thumbsCacheHits": 0,
+      "thumbsCanceled": 127,
+      "thumbsDecoded": 99,
+      "thumbsFailed": 0,
+      "thumbsRequested": 215,
+      "treeRowCount": 1201
+    },
+    "switch_random": {
+      "avgMs": 27.43,
+      "worstMs": 61.6
+    },
+    "switch_seq_cold": {
+      "avgMs": 25.77,
+      "runs": [
+        29.25,
+        24.54,
+        25.77
+      ]
+    },
+    "video": {
+      "engine": "mpv",
+      "hevcMs": 357,
+      "hevcOk": true,
+      "hwdec": "d3d11va",
+      "mkvMs": 371,
+      "mkvOk": true,
+      "mp4Engine": "mpv",
+      "mp4Hwdec": "d3d11va",
+      "mp4Ms": 731,
+      "mp4Ok": true,
+      "reopenMs": 323,
+      "reopenOk": true
+    },
+    "zoom_pan": {
+      "zoom40OpsMs": 2.7
+    }
+  },
+  "ok": true,
+  "summary": {
+    "checksPassed": 12,
+    "checksTotal": 12,
+    "consoleErrors": 0,
+    "gridFirstThumbsMs": 134.3,
+    "gridRenderMs": 7.1,
+    "hugeFirstContentMs": 99.3,
+    "hugeWarmMs": 25.3,
+    "listChildrenMedianMs": 5.8,
+    "listIpcMedianMs": 6.5,
+    "longScroll": {
+      "afterScrollTop": 2300,
+      "beforeScrollTop": 2300,
+      "currentVisible": true
+    },
+    "openManyMs": 23,
+    "privateMB": 8.14,
+    "startupMs": 1372,
+    "switchColdAvgMs": 25.77,
+    "switchRandomAvgMs": 27.43,
+    "workingSetMB": 29.29
+  },
+  "time": "2027-01-01T15:29:46.428Z",
+  "real_4k_z": {
+    "file": "Z:\\影视\\电影\\天才游戏.mkv (read-only; HEVC Main10 3840x1608 24fps 15.6GB 1h36m + DTS 5.1)",
+    "engine": "mpv",
+    "hwdec": "d3d11va",
+    "width": 3840,
+    "height": 1608,
+    "durationSec": 5767.42,
+    "firstFrameMs": 936,
+    "seekToSec": 3600,
+    "posAfterSeekSec": 3601.13,
+    "mediaCacheFiles": 0,
+    "mpvCpuSecDuringStartPlaySeek": 1.69,
+    "mpvPeakWorkingSetMB": 361.6,
+    "mpvPeakPrivateMB": 471.6,
+    "appCpuSec": 2.86,
+    "appPeakWorkingSetMB": 71.4,
+    "appPeakPrivateMB": 39.8,
+    "mpvResidualAfterExit": 0,
+    "method": "测试脚本隐藏启动 release exe，只读打开该文件播放~1.5s后 seek 到 3600s，截图采样由 e2e/脚本验证；PowerShell 每100ms采样 mpv 与 app 进程峰值 CPU/WorkingSet/Private；退出后 tasklist 无 mpv.exe；文件未修改/移动"
+  }
+}

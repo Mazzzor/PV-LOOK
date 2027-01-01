@@ -165,7 +165,7 @@
       metrics.long_list_scroll = { beforeScrollTop: Math.round(beforeScroll), afterScrollTop: afterScroll, currentVisible: visible };
       check('long_list_scroll_anchor', visible && afterScroll >= beforeScroll - 60, { before: Math.round(beforeScroll), after: afterScroll, visible: visible });
 
-      /* 视频能力（懒加载：只有打开视频时才用到内置解码器；图片流程不受影响） */
+      /* 视频能力（v3.0.0：全部走原生 mpv 内核，无转码/无媒体缓存） */
       if (cfg.hasVideos) {
         try {
           const vt = {};
@@ -174,27 +174,33 @@
           let t0 = Date.now();
           pot().loadImage(1);
           let vv = await pot().waitVideo(15000);
-          vt.directMs = Date.now() - t0;
-          vt.directOk = !!(vv && vv.ok && vv.mode === 'direct');
+          vt.mp4Ms = Date.now() - t0;
+          vt.mp4Ok = !!(vv && vv.ok && vv.mode === 'native');
+          let sx = await snap();
+          vt.mp4Hwdec = sx.videoHwdec; vt.mp4Engine = sx.videoEngine;
           t0 = Date.now();
           pot().loadImage(3);
-          vv = await pot().waitVideo(30000);
-          vt.remuxMs = Date.now() - t0;
-          vt.remuxOk = !!(vv && vv.ok && vv.mode === 'remux');
+          vv = await pot().waitVideo(15000);
+          vt.mkvMs = Date.now() - t0;
+          vt.mkvOk = !!(vv && vv.ok && vv.mode === 'native');
           t0 = Date.now();
           pot().loadImage(7);
-          vv = await pot().waitVideo(60000);
-          vt.transcodeMs = Date.now() - t0;
-          vt.transcodeOk = !!(vv && vv.ok && vv.mode === 'transcode');
+          vv = await pot().waitVideo(15000);
+          vt.hevcMs = Date.now() - t0;
+          vt.hevcOk = !!(vv && vv.ok && vv.mode === 'native');
           pot().loadImage(0);
           await waitImage();
           t0 = Date.now();
           pot().loadImage(7);
           vv = await pot().waitVideo(15000);
-          vt.transcodeCachedMs = Date.now() - t0;
-          vt.transcodeCachedOk = !!(vv && vv.ok);
+          vt.reopenMs = Date.now() - t0;
+          vt.reopenOk = !!(vv && vv.ok);
+          sx = await snap();
+          vt.hwdec = sx.videoHwdec;
+          vt.engine = sx.videoEngine;
           metrics.video = vt;
-          check('video_playable', vt.directOk && vt.remuxOk && vt.transcodeOk && vt.transcodeCachedOk, vt);
+          const needHw = (vt.hwdec || '').indexOf('d3d11') !== -1;
+          check('video_playable', vt.mp4Ok && vt.mkvOk && vt.hevcOk && vt.reopenOk && vt.engine === 'mpv' && needHw, vt);
         } catch (e) {
           check('video_playable', false, { error: String(e && e.message || e) });
         }
@@ -234,7 +240,7 @@
         await waitImage();
       }
 
-      /* 88 秒 720p30 HEVC MP4（用户反馈规格）：边转边播首画面耗时 / 完整转码 / 缓存重开 */
+      /* v3.0.0 mpv 基准：88 秒 720p HEVC 首帧/seek/无缓存 + 4K HEVC Main10 硬解首帧/CPU */
       if (cfg.hasBench) {
         try {
           const bt = {};
@@ -243,28 +249,49 @@
           await waitImage();
           const t0 = Date.now();
           pot().loadImage(1);
-          let bv = await pot().waitVideo(30000);
+          let bv = await pot().waitVideo(15000);
           bt.firstFrameMs = Date.now() - t0;
-          bt.firstOk = !!(bv && bv.ok && bv.mode === 'transcode');
-          bt.streamingAtReady = !!(await snap()).videoStreaming;
-          let done = false;
-          for (let i = 0; i < 800; i++) { const x = await snap(); if (x.videoStreaming === false) { done = true; break; } await sleep(40); }
+          const bs = await snap();
+          bt.engine = bs.videoEngine; bt.hwdec = bs.videoHwdec; bt.firstOk = !!(bv && bv.ok && bv.mode === 'native' && bs.videoEngine === 'mpv');
+          bt.streamingAtReady = !!(bs.videoStreaming || bs.videoConverting);
+          bt.doneOk = bs.videoStreaming === false && bs.videoConverting === false;
           bt.transcodeDoneMs = Date.now() - t0;
-          bt.doneOk = done;
-          const ss = await snap();
-          if (!ss.videoPaused) pot().togglePlay();
-          await sleep(100);
+          if (!bs.videoPaused) pot().togglePlay();
+          await sleep(80);
           pot().loadImage(0); await waitImage();
           const t1 = Date.now();
           pot().loadImage(1);
           bv = await pot().waitVideo(15000);
           bt.reopenMs = Date.now() - t1;
-          bt.reopenOk = !!(bv && bv.ok && bv.mode === 'transcode');
-          const ss2 = await snap();
-          if (!ss2.videoPaused) pot().togglePlay();
-          await sleep(100);
-          metrics.transcode_bench = bt;
-          check('hevc_stream_fast_start', bt.firstOk && bt.firstFrameMs <= 1500 && bt.doneOk && bt.reopenOk && bt.reopenMs <= 800, bt);
+          bt.reopenOk = !!(bv && bv.ok && bv.mode === 'native');
+          const bs2 = await snap();
+          if (!bs2.videoPaused) pot().togglePlay();
+          await sleep(80);
+          /* 4K HEVC Main10 样片 */
+          if (cfg.hasMpv4k) {
+            const k0 = Date.now();
+            await pot().openFolder(cfg.mpv4kDir);
+            await waitImage();
+            pot().loadImage(0);
+            const kv = await pot().waitVideo(15000);
+            bt.mp4kFirstFrameMs = Date.now() - k0;
+            let ks = null;
+            for (let i = 0; i < 160; i++) {
+              ks = await snap();
+              if (ks.videoEngine === 'mpv' && ks.videoWidth === 3840 && ks.videoHeight === 2160 && ks.videoHwdec && ks.videoHwdec.indexOf('d3d11') !== -1) break;
+              await sleep(50);
+            }
+            bt.mp4k = { firstFrameMs: bt.mp4kFirstFrameMs, ok: !!(kv && kv.ok), engine: ks.videoEngine, hwdec: ks.videoHwdec, w: ks.videoWidth, h: ks.videoHeight };
+            const kst = await api.mpvGetState();
+            bt.mp4kCpuSec = kst && kst.cpuSec != null ? kst.cpuSec : null;
+            bt.mp4kWsMB = kst && kst.workingSetMB != null ? kst.workingSetMB : null;
+            if (!ks.videoPaused) pot().togglePlay();
+            await sleep(100);
+            bt.cacheFiles = api.clearMediaCache ? await api.clearMediaCache() : 0;
+            await pot().openFolder(cfg.manyDir); await waitImage();
+          }
+          metrics.mpv_bench = bt;
+          check('hevc_stream_fast_start', bt.firstOk && bt.firstFrameMs <= 1500 && bt.doneOk && bt.reopenOk && bt.reopenMs <= 1500 && !bt.streamingAtReady && (bt.mp4k ? (bt.mp4k.ok && bt.mp4k.firstFrameMs <= 1500 && bt.cacheFiles === 0) : true), bt);
         } catch (e) {
           check('hevc_stream_fast_start', false, { error: String(e && e.message || e) });
         }

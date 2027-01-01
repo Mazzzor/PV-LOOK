@@ -69,7 +69,7 @@ function cleanup() {
 }
 
 (async () => {
-  const main = await runPhase('main', {}, 180000);
+  const main = await runPhase('main', {}, 360000);
   const report = main.report;
   if (!report) {
     console.error('自测超时或未产生报告');
@@ -88,18 +88,26 @@ function cleanup() {
   });
   /* 重启校验：同一 userData 再启动一次，验证默认专辑纯内存（重启清空）且启动恢复不写入专辑 */
   if (report.ok) {
-    await mergePhase('restart', { restartCheckOnly: true }, 60000, null, 'album_restart_clear');
+    await mergePhase('restart', { restartCheckOnly: true }, 90000, null, 'album_restart_clear');
     /* 带命令行启动参数（文件关联/命令行路径）仍正常打开并播放视频；同一 userData 保留已保存树根作为对照 */
     if (cfg.hasVideos && cfg.videoFiles && cfg.videoFiles.mp4) {
-      await mergePhase('startup_args', { initialPathsCheckOnly: true }, 60000, null, 'startup_with_args', [cfg.videoFiles.mp4]);
+      await mergePhase('startup_args', { initialPathsCheckOnly: true }, 90000, null, 'startup_with_args', [cfg.videoFiles.mp4]);
     }
     /* 大目录截断：独立进程用低上限 POT_FOLDER_ITEM_LIMIT=20 验证 truncated 标记与 toast */
     if (cfg.longList) {
-      await mergePhase('truncation', { truncationCheckOnly: true }, 90000, { POT_FOLDER_ITEM_LIMIT: '20', POT_TREE_DATA_MAX_NODES: '5' }, 'huge_folder_truncated');
+      await mergePhase('truncation', { truncationCheckOnly: true }, 120000, { POT_FOLDER_ITEM_LIMIT: '20', POT_TREE_DATA_MAX_NODES: '5' }, 'huge_folder_truncated');
     }
     /* 强制软解 phase：POT_HWDEC=0，验证 videoHwdec === 'software' 且播放正常 */
     if (cfg.hasHevc) {
-      await mergePhase('hwdec_off', { hwdecOffCheckOnly: true }, 90000, { POT_HWDEC: '0' }, 'hevc_hwdec_off');
+      await mergePhase('hwdec_off', { hwdecOffCheckOnly: true }, 120000, { POT_USE_MPV: '0', POT_HWDEC: '0' }, 'ffmpeg_fallback_transcode');
+    }
+    {
+      let mpvCount = 0;
+      try {
+        const out = cp.execSync('tasklist /FI "IMAGENAME eq mpv.exe" /FO CSV /NH', { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+        mpvCount = (String(out).match(/mpv\.exe/gi) || []).length;
+      } catch (e) { mpvCount = 0; }
+      report.results.push({ name: 'mpv_no_residual', pass: mpvCount === 0, ms: 0, detail: { mpvProcesses: mpvCount } });
     }
     report.total = report.results.length;
     report.passed = report.results.filter((r) => r.pass).length;

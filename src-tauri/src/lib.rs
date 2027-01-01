@@ -4,6 +4,7 @@ mod codec_sniff;
 mod fs_ops;
 mod image_meta;
 mod imgserver;
+mod mpv;
 mod natural;
 mod pick;
 mod settings;
@@ -75,6 +76,11 @@ pub fn automation_mode() -> bool {
     })
 }
 
+fn exit_cleanup() {
+    mpv::shutdown();
+    video::shutdown_all_jobs();
+}
+
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var(name).ok().filter(|s| !s.is_empty()).map(PathBuf::from)
 }
@@ -139,6 +145,7 @@ fn renderer_ready(app: AppHandle, state: State<AppState>) {
         let _ = std::fs::write(out, serde_json::to_string(&payload).unwrap_or_default());
         let _ = app;
         std::thread::sleep(std::time::Duration::from_millis(30));
+        exit_cleanup();
         std::process::exit(0);
     }
     if !state.hide_window {
@@ -362,11 +369,13 @@ fn smoke_snapshot(app: AppHandle, state: State<AppState>, snapshot: Value) {
     println!("SMOKE_SNAPSHOT {}", serde_json::to_string(&payload).unwrap_or_default());
     let _ = app;
     std::thread::sleep(std::time::Duration::from_millis(60));
-    std::process::exit(0);
+    exit_cleanup();
+        std::process::exit(0);
 }
 
 #[tauri::command]
 fn selftest_done(state: State<AppState>, report: Value) {
+    exit_cleanup();
     let ok = report.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     if let Some(out) = &state.selftest_out {
         if let Some(dir) = out.parent() {
@@ -401,6 +410,7 @@ fn selftest_done(state: State<AppState>, report: Value) {
 
 #[tauri::command]
 fn perf_done(state: State<AppState>, report: Value) {
+    exit_cleanup();
     let ok = report.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     if let Some(out) = &state.perf_out {
         if let Some(dir) = out.parent() {
@@ -608,6 +618,43 @@ fn video_cancel(id: u32) -> bool {
 }
 
 #[tauri::command]
+fn mpv_init(app: AppHandle) -> Value { mpv::init(&app) }
+
+#[tauri::command]
+fn mpv_set_rect(app: AppHandle, x: f64, y: f64, w: f64, h: f64, visible: bool) -> Value {
+    let scale = app.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
+    mpv::set_rect(scale, x, y, w, h, visible)
+}
+#[tauri::command]
+fn mpv_load(path: String, start_seconds: f64, paused: bool, volume: f64, muted: bool, speed: f64) -> Value {
+    mpv::load(&path, start_seconds, paused, volume, muted, speed)
+}
+#[tauri::command]
+fn mpv_play_pause() -> Value { mpv::play_pause() }
+#[tauri::command]
+fn mpv_set_paused(paused: bool) -> Value { mpv::set_paused(paused) }
+#[tauri::command]
+fn mpv_seek(seconds: f64) -> Value { mpv::seek(seconds) }
+#[tauri::command]
+fn mpv_set_volume(volume: f64) -> Value { mpv::set_volume(volume) }
+#[tauri::command]
+fn mpv_set_muted(muted: bool) -> Value { mpv::set_muted(muted) }
+#[tauri::command]
+fn mpv_set_speed(speed: f64) -> Value { mpv::set_speed(speed) }
+#[tauri::command]
+fn mpv_set_subtitle(mode: String, path: String, sid: i64, delay_ms: i64, fontsize: f64, visible: bool) -> Value {
+    mpv::set_subtitle(&mode, &path, sid, delay_ms, fontsize, visible)
+}
+#[tauri::command]
+fn mpv_get_state() -> Value { mpv::get_state() }
+#[tauri::command]
+fn mpv_stop() -> Value { mpv::stop() }
+#[tauri::command]
+fn mpv_screenshot(path: String) -> Value { imgserver::allow_path(&path); mpv::screenshot(&path) }
+#[tauri::command]
+fn mpv_shutdown() -> Value { mpv::shutdown(); video::shutdown_all_jobs(); json!({ "ok": true }) }
+
+#[tauri::command]
 fn subtitle_find(path: String) -> Value {
     Value::Array(video::subtitle_find(&path))
 }
@@ -624,6 +671,7 @@ fn subtitle_extract(path: String, index: usize) -> Value {
 
 #[tauri::command]
 fn update_test_write(state: State<AppState>, report: Value) -> bool {
+    exit_cleanup();
     if let Some(out) = &state.update_out {
         if let Some(dir) = out.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -639,7 +687,8 @@ fn update_test_write(state: State<AppState>, report: Value) -> bool {
 fn update_test_fail(state: State<AppState>, report: Value) {
     let _ = update_test_write(state, report);
     std::thread::sleep(std::time::Duration::from_millis(40));
-    std::process::exit(1);
+    exit_cleanup();
+        std::process::exit(1);
 }
 
 #[tauri::command]
@@ -679,6 +728,7 @@ fn open_external(url: String) -> bool {
 
 #[tauri::command]
 fn persist_write(state: State<AppState>, report: Value) -> bool {
+    exit_cleanup();
     if let Some(out) = &state.persist_out {
         if let Some(dir) = out.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -694,7 +744,8 @@ fn persist_write(state: State<AppState>, report: Value) -> bool {
 fn persist_fail(state: State<AppState>, report: Value) {
     let _ = persist_write(state, report);
     std::thread::sleep(std::time::Duration::from_millis(40));
-    std::process::exit(1);
+    exit_cleanup();
+        std::process::exit(1);
 }
 
 #[tauri::command]
@@ -854,6 +905,20 @@ pub fn run() {
             resolve_path,
             probe_image,
             video_probe,
+            mpv_init,
+            mpv_set_rect,
+            mpv_load,
+            mpv_play_pause,
+            mpv_set_paused,
+            mpv_seek,
+            mpv_set_volume,
+            mpv_set_muted,
+            mpv_set_speed,
+            mpv_set_subtitle,
+            mpv_get_state,
+            mpv_stop,
+            mpv_screenshot,
+            mpv_shutdown,
             video_prepare,
             video_prepare_seek,
             cleanup_seek_temps,
@@ -906,12 +971,20 @@ pub fn run() {
                     if let tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed = event {
                         let snapshot = app.state::<AppState>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
                         let _ = settings::write(&snapshot);
+                        mpv::shutdown();
+                        video::shutdown_all_jobs();
                     }
                 }
             }
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 let snapshot = app.state::<AppState>().settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let _ = settings::write(&snapshot);
+                mpv::shutdown();
+                video::shutdown_all_jobs();
+            }
+            if let tauri::RunEvent::Exit = event {
+                mpv::shutdown();
+                video::shutdown_all_jobs();
             }
         });
 }
