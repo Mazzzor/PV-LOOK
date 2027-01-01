@@ -1,51 +1,27 @@
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 pub fn default_settings() -> Value {
     json!({
         "window": { "x": null, "y": null, "width": 1280, "height": 820, "maximized": false },
         "alwaysOnTop": false,
         "prefs": {
-            "lastFolder": null,
-            "lastFile": null,
-            "slideshowIntervalMs": 3000,
-            "sidebarVisible": true,
-            "wheelMode": "zoom",
-            "sortMode": "name-asc",
-            "treeRoots": [],
-            "hiddenFolders": [],
-            "videoVolume": 100,
-            "videoMuted": false,
-            "videoSpeed": 1,
-            "subtitleEnabled": true,
-            "subtitleSize": 28,
-            "subtitleDelayMs": 0,
-            "videoPositions": {},
-            "updateProxy": "auto"
+            "lastFolder": null, "lastFile": null, "slideshowIntervalMs": 3000, "sidebarVisible": true, "wheelMode": "zoom",
+            "sortMode": "name-asc", "treeRoots": [], "hiddenFolders": [], "videoVolume": 100, "videoMuted": false, "videoSpeed": 1,
+            "subtitleEnabled": true, "subtitleSize": 28, "subtitleDelayMs": 0, "videoPositions": {}, "updateProxy": "auto"
         }
     })
 }
 pub fn settings_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("POT_USER_DATA") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| dirs_fallback());
-    base.join("PVLOOK")
+    if let Ok(p) = std::env::var("POT_USER_DATA") { if !p.is_empty() { return PathBuf::from(p); } }
+    std::env::var("APPDATA").map(PathBuf::from).unwrap_or_else(|_| dirs_fallback()).join("PVLOOK")
 }
 fn legacy_settings_path() -> Option<PathBuf> {
-    let base = std::env::var("APPDATA").ok().map(PathBuf::from)?;
-    Some(base.join("PotImageViewer").join("settings.json"))
+    Some(std::env::var("APPDATA").ok()?.into())
 }
 fn dirs_fallback() -> PathBuf {
-    let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join("AppData").join("Roaming")
+    PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into())).join("AppData").join("Roaming")
 }
-pub fn settings_path() -> PathBuf {
-    settings_dir().join("settings.json")
-}
+pub fn settings_path() -> PathBuf { settings_dir().join("settings.json") }
 fn backup_corrupt(path: &std::path::Path) -> bool {
     let bak = path.with_file_name("settings.json.bak");
     let _ = std::fs::remove_file(&bak);
@@ -57,28 +33,35 @@ pub fn load() -> Value {
         Ok(bytes) => bytes,
         Err(_) => {
             if std::env::var("POT_USER_DATA").is_err() {
-                if let Some(legacy) = legacy_settings_path() {
+                if let Some(legacy) = legacy_settings_path().map(|b| b.join("PotImageViewer").join("settings.json")) {
                     if let Ok(s) = std::fs::read_to_string(legacy) {
-                        if let Ok(v) = serde_json::from_str::<Value>(&s) {
-                            return sanitize(&v);
-                        }
+                        if let Ok(v) = serde_json::from_str::<Value>(&s) { return sanitize(&v); }
                     }
                 }
             }
             return default_settings();
         }
     };
-    let parsed: Result<Value, ()> = match std::str::from_utf8(&raw) {
-        Ok(s) => serde_json::from_str::<Value>(s).map_err(|_| ()),
-        Err(_) => Err(()),
-    };
-    match parsed {
-        Ok(v) => sanitize(&v),
-        Err(_) => {
+    match std::str::from_utf8(&raw).ok().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
+        Some(v) => sanitize(&v),
+        None => {
             /* 损坏：先备份原文件（覆盖旧 bak），再返回默认值；写盘失败也不 panic */
             let _ = backup_corrupt(&path);
             default_settings()
         }
+    }
+}
+fn cp_bool(op: &mut Map<String, Value>, p: &Map<String, Value>, k: &str) {
+    if let Some(v) = p.get(k).and_then(|v| v.as_bool()) { op.insert(k.into(), json!(v)); }
+}
+fn cp_clamped(op: &mut Map<String, Value>, p: &Map<String, Value>, k: &str, lo: f64, hi: f64) {
+    if let Some(v) = p.get(k).and_then(|v| v.as_f64()) {
+        if v.is_finite() { op.insert(k.into(), json!(v.round().clamp(lo, hi) as i64)); }
+    }
+}
+fn cp_one_of(op: &mut Map<String, Value>, p: &Map<String, Value>, k: &str, allowed: &[&str]) {
+    if let Some(v) = p.get(k).and_then(|v| v.as_str()) {
+        if allowed.contains(&v) { op.insert(k.into(), json!(v)); }
     }
 }
 pub fn sanitize(raw: &Value) -> Value {
@@ -86,133 +69,73 @@ pub fn sanitize(raw: &Value) -> Value {
     if let Some(w) = raw.get("window").and_then(|w| w.as_object()) {
         let ow = out["window"].as_object_mut().unwrap();
         for k in ["x", "y", "width", "height"] {
-            if let Some(v) = w.get(k).and_then(|v| v.as_f64()) {
-                ow.insert(k.into(), json!(v as i64));
-            }
+            if let Some(v) = w.get(k).and_then(|v| v.as_f64()) { ow.insert(k.into(), json!(v as i64)); }
         }
-        if let Some(m) = w.get("maximized").and_then(|v| v.as_bool()) {
-            ow.insert("maximized".into(), json!(m));
+        if let Some(m) = w.get("maximized").and_then(|v| v.as_bool()) { ow.insert("maximized".into(), json!(m)); }
+    }
+    if let Some(a) = raw.get("alwaysOnTop").and_then(|v| v.as_bool()) { out["alwaysOnTop"] = json!(a); }
+    let Some(p) = raw.get("prefs").and_then(|p| p.as_object()) else { return out; };
+    let op = out["prefs"].as_object_mut().unwrap();
+    for k in ["lastFolder", "lastFile"] {
+        match p.get(k) {
+            Some(Value::String(s)) if !s.is_empty() => { op.insert(k.into(), json!(s)); }
+            Some(Value::Null) => { op.insert(k.into(), Value::Null); }
+            _ => {}
         }
     }
-    if let Some(a) = raw.get("alwaysOnTop").and_then(|v| v.as_bool()) {
-        out["alwaysOnTop"] = json!(a);
+    if let Some(v) = p.get("slideshowIntervalMs").and_then(|v| v.as_f64()) {
+        if (2000.0..=5000.0).contains(&v) { op.insert("slideshowIntervalMs".into(), json!(v as i64)); }
     }
-    if let Some(p) = raw.get("prefs").and_then(|p| p.as_object()) {
-        let op = out["prefs"].as_object_mut().unwrap();
-        for k in ["lastFolder", "lastFile"] {
-            match p.get(k) {
-                Some(Value::String(s)) if !s.is_empty() => {
-                    op.insert(k.into(), json!(s));
-                }
-                Some(Value::Null) => {
-                    op.insert(k.into(), Value::Null);
-                }
-                _ => {}
+    cp_bool(op, p, "sidebarVisible");
+    cp_one_of(op, p, "wheelMode", &["zoom", "page"]);
+    cp_one_of(op, p, "sortMode", &["name-asc", "name-desc", "time-desc", "time-asc"]);
+    for k in ["treeRoots", "hiddenFolders"] {
+        if let Some(arr) = p.get(k).and_then(|v| v.as_array()) {
+            let cleaned: Vec<String> = arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .filter(|s| !s.is_empty()).take(if k == "treeRoots" { 50 } else { 500 }).collect();
+            op.insert(k.into(), json!(cleaned));
+        }
+    }
+    /* 播放器设置（音量/静音/倍速/字幕/续播位置）—— 必须纳入白名单，否则 merge_patch/load 会把它们过滤掉 */
+    cp_clamped(op, p, "videoVolume", 0.0, 100.0);
+    cp_bool(op, p, "videoMuted");
+    if let Some(v) = p.get("videoSpeed").and_then(|v| v.as_f64()) {
+        if [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].contains(&v) { op.insert("videoSpeed".into(), json!(v)); }
+    }
+    cp_bool(op, p, "subtitleEnabled");
+    cp_clamped(op, p, "subtitleSize", 12.0, 72.0);
+    cp_clamped(op, p, "subtitleDelayMs", -10000.0, 10000.0);
+    if let Some(v) = p.get("updateProxy").and_then(|v| v.as_str()) {
+        let t = v.trim();
+        let scheme = t.starts_with("http://") || t.starts_with("https://") || t.starts_with("socks5://") || t.starts_with("socks5h://");
+        let ok = t.eq_ignore_ascii_case("auto") || t.eq_ignore_ascii_case("direct")
+            || (scheme && t.len() <= 200 && !t.chars().any(|c| c.is_whitespace() || c.is_control()));
+        if ok { op.insert("updateProxy".into(), json!(t)); }
+    }
+    if let Some(obj) = p.get("videoPositions").and_then(|v| v.as_object()) {
+        let mut map = Map::new();
+        for (k, v) in obj {
+            if k.is_empty() || map.len() >= 200 { continue; }
+            if let Some(n) = v.as_f64() {
+                if n.is_finite() && n > 0.0 && n < 100000.0 { map.insert(k.clone(), json!((n * 10.0).round() / 10.0)); }
             }
         }
-        if let Some(v) = p.get("slideshowIntervalMs").and_then(|v| v.as_f64()) {
-            if (2000.0..=5000.0).contains(&v) {
-                op.insert("slideshowIntervalMs".into(), json!(v as i64));
-            }
-        }
-        if let Some(v) = p.get("sidebarVisible").and_then(|v| v.as_bool()) {
-            op.insert("sidebarVisible".into(), json!(v));
-        }
-        if let Some(v) = p.get("wheelMode").and_then(|v| v.as_str()) {
-            if v == "zoom" || v == "page" {
-                op.insert("wheelMode".into(), json!(v));
-            }
-        }
-        if let Some(v) = p.get("sortMode").and_then(|v| v.as_str()) {
-            if ["name-asc", "name-desc", "time-desc", "time-asc"].contains(&v) {
-                op.insert("sortMode".into(), json!(v));
-            }
-        }
-        for k in ["treeRoots", "hiddenFolders"] {
-            if let Some(arr) = p.get(k).and_then(|v| v.as_array()) {
-                let cleaned: Vec<String> = arr
-                    .iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .filter(|s| !s.is_empty())
-                    .take(if k == "treeRoots" { 50 } else { 500 })
-                    .collect();
-                op.insert(k.into(), json!(cleaned));
-            }
-        }
-        /* 播放器设置（音量/静音/倍速/字幕/续播位置）—— 必须纳入白名单，否则 merge_patch/load 会把它们过滤掉 */
-        if let Some(v) = p.get("videoVolume").and_then(|v| v.as_f64()) {
-            if v.is_finite() {
-                op.insert("videoVolume".into(), json!(v.round().clamp(0.0, 100.0) as i64));
-            }
-        }
-        if let Some(v) = p.get("videoMuted").and_then(|v| v.as_bool()) {
-            op.insert("videoMuted".into(), json!(v));
-        }
-        if let Some(v) = p.get("videoSpeed").and_then(|v| v.as_f64()) {
-            if [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].contains(&v) {
-                op.insert("videoSpeed".into(), json!(v));
-            }
-        }
-        if let Some(v) = p.get("subtitleEnabled").and_then(|v| v.as_bool()) {
-            op.insert("subtitleEnabled".into(), json!(v));
-        }
-        if let Some(v) = p.get("subtitleSize").and_then(|v| v.as_f64()) {
-            if v.is_finite() {
-                op.insert("subtitleSize".into(), json!(v.round().clamp(12.0, 72.0) as i64));
-            }
-        }
-        if let Some(v) = p.get("subtitleDelayMs").and_then(|v| v.as_f64()) {
-            if v.is_finite() {
-                op.insert("subtitleDelayMs".into(), json!(v.round().clamp(-10000.0, 10000.0) as i64));
-            }
-        }
-        if let Some(v) = p.get("updateProxy").and_then(|v| v.as_str()) {
-            let t = v.trim();
-            let ok = t.eq_ignore_ascii_case("auto")
-                || t.eq_ignore_ascii_case("direct")
-                || ((t.starts_with("http://") || t.starts_with("https://") || t.starts_with("socks5://") || t.starts_with("socks5h://")) && t.len() <= 200 && !t.chars().any(|c| c.is_whitespace() || c.is_control()));
-            if ok {
-                op.insert("updateProxy".into(), json!(t));
-            }
-        }
-        if let Some(obj) = p.get("videoPositions").and_then(|v| v.as_object()) {
-            let mut map = serde_json::Map::new();
-            for (k, v) in obj {
-                if k.is_empty() || map.len() >= 200 {
-                    continue;
-                }
-                if let Some(n) = v.as_f64() {
-                    if n.is_finite() && n > 0.0 && n < 100000.0 {
-                        map.insert(k.clone(), json!((n * 10.0).round() / 10.0));
-                    }
-                }
-            }
-            op.insert("videoPositions".into(), Value::Object(map));
-        }
+        op.insert("videoPositions".into(), Value::Object(map));
     }
     out
 }
 pub fn merge_patch(current: &mut Value, patch: &Value) {
     let clean = sanitize(&json!({ "prefs": patch }));
-    let src = match clean.get("prefs").cloned().and_then(|v| v.as_object().cloned()) {
-        Some(o) => o,
-        None => return,
-    };
-    let keys: Vec<String> = match patch.as_object() {
-        Some(o) => o.keys().cloned().collect(),
-        None => return,
-    };
+    let Some(src) = clean.get("prefs").and_then(|v| v.as_object()) else { return; };
+    let Some(keys) = patch.as_object().map(|o| o.keys().cloned().collect::<Vec<String>>()) else { return; };
     if let Some(dst) = current.get_mut("prefs").and_then(|p| p.as_object_mut()) {
         for k in keys {
-            if let Some(v) = src.get(&k) {
-                dst.insert(k, v.clone());
-            }
+            if let Some(v) = src.get(&k) { dst.insert(k, v.clone()); }
         }
     }
 }
 pub fn set_window(current: &mut Value, x: i64, y: i64, width: i64, height: i64, maximized: bool) {
-    let w = current.get_mut("window").and_then(|v| v.as_object_mut());
-    if let Some(w) = w {
+    if let Some(w) = current.get_mut("window").and_then(|v| v.as_object_mut()) {
         w.insert("x".into(), json!(x));
         w.insert("y".into(), json!(y));
         w.insert("width".into(), json!(width));
@@ -222,9 +145,7 @@ pub fn set_window(current: &mut Value, x: i64, y: i64, width: i64, height: i64, 
 }
 pub fn write(current: &Value) -> std::io::Result<()> {
     let path = settings_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
     /* 原子替换：tmp 带 pid，直接 rename 覆盖旧文件（Windows Rust rename 覆盖已存在文件），中间不存在原文件消失窗口 */
     let tmp = path.with_file_name(format!("settings.{}.json.tmp", std::process::id()));
     let data = serde_json::to_string_pretty(current)?;
@@ -232,31 +153,23 @@ pub fn write(current: &Value) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
+    if std::fs::rename(&tmp, &path).is_ok() { return Ok(()); }
+    /* 回退策略：先备份旧文件，再替换；失败时恢复备份并清理自己的 tmp，绝不在成功前删除唯一有效文件 */
+    let bak = path.with_file_name("settings.json.bak");
+    let had_old = path.exists();
+    if had_old {
+        let _ = std::fs::remove_file(&bak);
+        let _ = std::fs::copy(&path, &bak);
+    }
     match std::fs::rename(&tmp, &path) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            /* 回退策略：先备份旧文件，再替换；失败时恢复备份并清理自己的 tmp，绝不在成功前删除唯一有效文件 */
-            let bak = path.with_file_name("settings.json.bak");
-            let had_old = path.exists();
-            if had_old {
-                let _ = std::fs::remove_file(&bak);
-                let _ = std::fs::copy(&path, &bak);
-            }
-            match std::fs::rename(&tmp, &path) {
-                Ok(()) => {
-                    if had_old {
-                        let _ = std::fs::remove_file(&bak);
-                    }
-                    Ok(())
-                }
-                Err(e2) => {
-                    if had_old && !path.exists() {
-                        let _ = std::fs::rename(&bak, &path);
-                    }
-                    let _ = std::fs::remove_file(&tmp);
-                    Err(e2)
-                }
-            }
+        Ok(()) => {
+            if had_old { let _ = std::fs::remove_file(&bak); }
+            Ok(())
+        }
+        Err(e2) => {
+            if had_old && !path.exists() { let _ = std::fs::rename(&bak, &path); }
+            let _ = std::fs::remove_file(&tmp);
+            Err(e2)
         }
     }
 }

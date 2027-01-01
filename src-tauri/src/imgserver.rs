@@ -10,82 +10,55 @@ pub const MAX_HEADER_TOTAL: usize = 32768;
 pub const MAX_CONNECTIONS: usize = 32;
 const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const ALLOWLIST_MAX: usize = 50_000;
-pub struct ImageServer {
-    pub base: String,
-    pub token: String,
-    stop: Arc<AtomicBool>,
-}
+pub struct ImageServer { pub base: String, pub token: String, stop: Arc<AtomicBool> }
 impl ImageServer {
-    pub fn shutdown(&self) {
-        self.stop.store(true, Ordering::SeqCst);
-    }
+    pub fn shutdown(&self) { self.stop.store(true, Ordering::SeqCst); }
 }
 pub fn start() -> std::io::Result<ImageServer> {
     let mut listener: Option<TcpListener> = None;
     let mut last_err: Option<std::io::Error> = None;
     for attempt in 0..5 {
         match TcpListener::bind("127.0.0.1:0") {
-            Ok(l) => {
-                listener = Some(l);
-                break;
-            }
+            Ok(l) => { listener = Some(l); break; }
             Err(e) => {
                 last_err = Some(e);
-                if attempt < 4 {
-                    std::thread::sleep(std::time::Duration::from_millis(30));
-                }
+                if attempt < 4 { std::thread::sleep(std::time::Duration::from_millis(30)); }
             }
         }
     }
-    let listener = match listener {
-        Some(l) => l,
-        None => {
-            return Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "无法绑定本地端口")));
-        }
+    let Some(listener) = listener else {
+        return Err(last_err.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "无法绑定本地端口")));
     };
     let port = listener.local_addr()?.port();
     let token = random_token();
     let stop = Arc::new(AtomicBool::new(false));
-    let stop2 = stop.clone();
-    let token_for_struct = token.clone();
+    let (stop2, token_for_struct) = (stop.clone(), token.clone());
     let active = Arc::new(AtomicUsize::new(0));
-    std::thread::Builder::new()
-        .name("pot-img-server".into())
-        .spawn(move || {
-            while !stop2.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
-                            let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                            let _ = respond(&mut stream, 503, "text/plain", b"too many connections");
-                            continue;
-                        }
-                        active.fetch_add(1, Ordering::SeqCst);
-                        let s2 = stop2.clone();
-                        let tk = token.clone();
-                        let act = active.clone();
-                        let _ = std::thread::Builder::new().name("pot-img-conn".into()).spawn(move || {
-                            struct Guard(Arc<AtomicUsize>);
-                            impl Drop for Guard {
-                                fn drop(&mut self) {
-                                    self.0.fetch_sub(1, Ordering::SeqCst);
-                                }
-                            }
-                            let _g = Guard(act);
-                            let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-                            let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                            let _ = handle(stream, &tk, &s2);
-                        });
+    std::thread::Builder::new().name("pot-img-server".into()).spawn(move || {
+        while !stop2.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                        let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+                        let _ = respond(&mut stream, 503, "text/plain", b"too many connections");
+                        continue;
                     }
-                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
+                    active.fetch_add(1, Ordering::SeqCst);
+                    let (s2, tk, act) = (stop2.clone(), token.clone(), active.clone());
+                    let _ = std::thread::Builder::new().name("pot-img-conn".into()).spawn(move || {
+                        struct Guard(Arc<AtomicUsize>);
+                        impl Drop for Guard { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); } }
+                        let _g = Guard(act);
+                        let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+                        let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+                        let _ = handle(stream, &tk, &s2);
+                    });
                 }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
             }
-        })?;
-    Ok(ImageServer {
-        base: format!("http://127.0.0.1:{}", port),
-        token: token_for_struct,
-        stop,
-    })
+        }
+    })?;
+    Ok(ImageServer { base: format!("http://127.0.0.1:{}", port), token: token_for_struct, stop })
 }
 pub fn random_token() -> String {
     use std::collections::hash_map::RandomState;
@@ -95,11 +68,7 @@ pub fn random_token() -> String {
     let stack_probe = 0u64;
     let stack_addr = &stack_probe as *const u64 as u64;
     let tid = format!("{:?}", std::thread::current().id());
-    let mut seed: u64 = (now.as_nanos() as u64)
-        .rotate_left(19)
-        ^ ((now.subsec_nanos() as u64) << 7)
-        ^ ((std::process::id() as u64) << 32)
-        ^ stack_addr;
+    let mut seed: u64 = (now.as_nanos() as u64).rotate_left(19) ^ ((now.subsec_nanos() as u64) << 7) ^ ((std::process::id() as u64) << 32) ^ stack_addr;
     let mut bytes = [0u8; 32];
     for chunk in 0..4usize {
         let mut h = RandomState::new().build_hasher();
@@ -113,11 +82,7 @@ pub fn random_token() -> String {
         bytes[chunk * 8..chunk * 8 + 8].copy_from_slice(&v.to_le_bytes());
         seed = seed.rotate_left(13) ^ v ^ ((chunk as u64).wrapping_add(1)).wrapping_mul(0x9e3779b97f4a7c15);
     }
-    let mut out = String::with_capacity(64);
-    for b in bytes.iter() {
-        out.push_str(&format!("{:02x}", b));
-    }
-    out
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 struct InstantSeed;
 impl InstantSeed {
@@ -142,222 +107,131 @@ pub struct PathAllowlist {
 }
 impl PathAllowlist {
     pub fn new(max: usize) -> Self {
-        PathAllowlist {
-            map: std::collections::HashMap::new(),
-            order: std::collections::BTreeMap::new(),
-            tick: 0,
-            max: max.max(1),
-            evictions: 0,
-        }
+        PathAllowlist { map: std::collections::HashMap::new(), order: std::collections::BTreeMap::new(), tick: 0, max: max.max(1), evictions: 0 }
     }
-    fn key(p: &str) -> String {
-        p.trim().replace('/', "\\").to_lowercase()
-    }
+    fn key(p: &str) -> String { p.trim().replace('/', "\\").to_lowercase() }
     pub fn allow(&mut self, p: &str) {
-        if p.trim().is_empty() {
-            return;
-        }
+        if p.trim().is_empty() { return; }
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         let k = Self::key(p);
-        if let Some(old) = self.map.insert(k.clone(), tick) {
-            self.order.remove(&old);
-        }
+        if let Some(old) = self.map.insert(k.clone(), tick) { self.order.remove(&old); }
         self.order.insert(tick, k);
         while self.map.len() > self.max {
-            match self.order.pop_first() {
-                Some((_, victim_key)) => {
-                    if self.map.remove(&victim_key).is_some() {
-                        self.evictions += 1;
-                    }
-                }
-                None => break,
-            }
+            let Some((_, victim_key)) = self.order.pop_first() else { break; };
+            if self.map.remove(&victim_key).is_some() { self.evictions += 1; }
         }
     }
     pub fn allow_batch<'a, I: IntoIterator<Item = &'a str>>(&mut self, it: I) {
-        for p in it {
-            self.allow(p);
-        }
+        for p in it { self.allow(p); }
     }
     pub fn is_allowed(&mut self, p: &str) -> bool {
         let k = Self::key(p);
-        if let Some(&old) = self.map.get(&k) {
-            self.tick = self.tick.wrapping_add(1);
-            let tick = self.tick;
-            self.order.remove(&old);
-            self.map.insert(k.clone(), tick);
-            self.order.insert(tick, k);
-            true
-        } else {
-            false
-        }
+        let Some(&old) = self.map.get(&k) else { return false; };
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        self.order.remove(&old);
+        self.map.insert(k.clone(), tick);
+        self.order.insert(tick, k);
+        true
     }
-    pub fn len(&self) -> usize {
-        self.map.len()
-    }
-    pub fn evictions(&self) -> usize {
-        self.evictions
-    }
+    pub fn len(&self) -> usize { self.map.len() }
+    pub fn evictions(&self) -> usize { self.evictions }
 }
 static ALLOWED: std::sync::OnceLock<std::sync::Mutex<PathAllowlist>> = std::sync::OnceLock::new();
 fn allowed() -> &'static std::sync::Mutex<PathAllowlist> {
     ALLOWED.get_or_init(|| std::sync::Mutex::new(PathAllowlist::new(ALLOWLIST_MAX)))
 }
 pub fn allow_path(p: &str) {
-    if let Ok(mut g) = allowed().lock() {
-        g.allow(p);
-    }
+    if let Ok(mut g) = allowed().lock() { g.allow(p); }
 }
 pub fn allow_paths<'a, I: IntoIterator<Item = &'a str>>(it: I) {
-    if let Ok(mut g) = allowed().lock() {
-        g.allow_batch(it);
-    }
+    if let Ok(mut g) = allowed().lock() { g.allow_batch(it); }
 }
 pub fn is_path_allowed(p: &str) -> bool {
-    match allowed().lock() {
-        Ok(mut g) => g.is_allowed(p),
-        Err(_) => false,
-    }
+    match allowed().lock() { Ok(mut g) => g.is_allowed(p), Err(_) => false }
 }
 fn read_line_limited<R: BufRead>(reader: &mut R, max: usize) -> std::io::Result<Option<Vec<u8>>> {
     let mut out: Vec<u8> = Vec::new();
     loop {
         let buf = reader.fill_buf()?;
-        if buf.is_empty() {
-            return Ok(if out.is_empty() { None } else { Some(out) });
-        }
+        if buf.is_empty() { return Ok(if out.is_empty() { None } else { Some(out) }); }
+        let too_long = || std::io::Error::new(std::io::ErrorKind::InvalidData, "line too long");
         if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-            if out.len() + pos + 1 > max {
-                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "line too long"));
-            }
+            if out.len() + pos + 1 > max { return Err(too_long()); }
             out.extend_from_slice(&buf[..pos + 1]);
-            let consume = pos + 1;
-            reader.consume(consume);
+            reader.consume(pos + 1);
             return Ok(Some(out));
         }
         let n = buf.len();
-        if out.len() + n > max {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "line too long"));
-        }
+        if out.len() + n > max { return Err(too_long()); }
         out.extend_from_slice(buf);
         reader.consume(n);
     }
+}
+fn fail(stream: &mut TcpStream, code: u16, msg: &'static [u8]) -> std::io::Result<()> {
+    respond(stream, code, "text/plain", msg)
 }
 fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let req_line_bytes = match read_line_limited(&mut reader, MAX_REQUEST_LINE) {
         Ok(Some(b)) => b,
         Ok(None) => return Ok(()),
-        Err(_) => {
-            respond(&mut stream, 431, "text/plain", b"request line too long")?;
-            return Ok(());
-        }
+        Err(_) => return fail(&mut stream, 431, b"request line too long"),
     };
     let request_line = String::from_utf8_lossy(&req_line_bytes);
     let line = request_line.trim_end_matches(['\r', '\n']);
     let mut parts = line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let target = parts.next().unwrap_or("");
-    let version = parts.next().unwrap_or("");
-    let extra = parts.next();
-    if method.is_empty() || target.is_empty() || version.is_empty() || extra.is_some() {
-        respond(&mut stream, 400, "text/plain", b"bad request")?;
-        return Ok(());
+    let (method, target, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    if method.is_empty() || target.is_empty() || version.is_empty() || parts.next().is_some() {
+        return fail(&mut stream, 400, b"bad request");
     }
-    if !version.starts_with("HTTP/1.") {
-        respond(&mut stream, 400, "text/plain", b"unsupported http version")?;
-        return Ok(());
-    }
-    if !target.starts_with('/') || target.len() > MAX_REQUEST_LINE {
-        respond(&mut stream, 400, "text/plain", b"bad target")?;
-        return Ok(());
-    }
+    if !version.starts_with("HTTP/1.") { return fail(&mut stream, 400, b"unsupported http version"); }
+    if !target.starts_with('/') || target.len() > MAX_REQUEST_LINE { return fail(&mut stream, 400, b"bad target"); }
     let mut range_header: Option<String> = None;
     let mut total_hdr = 0usize;
     loop {
         let b = match read_line_limited(&mut reader, MAX_HEADER_LINE) {
             Ok(Some(b)) => b,
             Ok(None) => break,
-            Err(_) => {
-                respond(&mut stream, 431, "text/plain", b"header too large")?;
-                return Ok(());
-            }
+            Err(_) => return fail(&mut stream, 431, b"header too large"),
         };
         total_hdr += b.len();
-        if total_hdr > MAX_HEADER_TOTAL {
-            respond(&mut stream, 431, "text/plain", b"headers too large")?;
-            return Ok(());
-        }
+        if total_hdr > MAX_HEADER_TOTAL { return fail(&mut stream, 431, b"headers too large"); }
         let l = String::from_utf8_lossy(&b);
         let l = l.trim_end_matches(['\r', '\n']);
-        if l.is_empty() {
-            break;
-        }
-        let lower = l.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("range:") {
-            if range_header.is_none() {
-                range_header = Some(rest.trim().to_string());
-            }
+        if l.is_empty() { break; }
+        if let Some(rest) = l.to_ascii_lowercase().strip_prefix("range:") {
+            if range_header.is_none() { range_header = Some(rest.trim().to_string()); }
         }
     }
     let head_only = method == "HEAD";
-    if method != "GET" && !head_only {
-        respond(&mut stream, 405, "text/plain", b"method not allowed")?;
-        return Ok(());
-    }
+    if method != "GET" && !head_only { return fail(&mut stream, 405, b"method not allowed"); }
     let path_only = target.split_once('?').map(|x| x.0).unwrap_or(target);
     let is_video_ep = path_only == "/video";
-    if path_only != "/video" && path_only != "/img" {
-        respond(&mut stream, 404, "text/plain", b"not found")?;
-        return Ok(());
-    }
+    if path_only != "/video" && path_only != "/img" { return fail(&mut stream, 404, b"not found"); }
     let query = target.split_once('?').map(|x| x.1).unwrap_or("");
-    if !percent_valid(query) {
-        respond(&mut stream, 400, "text/plain", b"bad percent encoding")?;
-        return Ok(());
-    }
+    if !percent_valid(query) { return fail(&mut stream, 400, b"bad percent encoding"); }
     let q = parse_query(query);
-    if q.get("token").map(|s| s.as_str()) != Some(token) {
-        respond(&mut stream, 403, "text/plain", b"forbidden")?;
-        return Ok(());
-    }
+    if q.get("token").map(|s| s.as_str()) != Some(token) { return fail(&mut stream, 403, b"forbidden"); }
     let path = match q.get("p") {
         Some(p) if if is_video_ep { is_video_file(p) || is_audio_file(p) } else { is_image_file(p) } => p.clone(),
-        Some(_) => {
-            respond(&mut stream, 403, "text/plain", b"forbidden type")?;
-            return Ok(());
-        }
-        None => {
-            respond(&mut stream, 400, "text/plain", b"bad request")?;
-            return Ok(());
-        }
+        Some(_) => return fail(&mut stream, 403, b"forbidden type"),
+        None => return fail(&mut stream, 400, b"bad request"),
     };
-    if !is_path_allowed(&path) {
-        respond(&mut stream, 403, "text/plain", b"forbidden path")?;
-        return Ok(());
-    }
+    if !is_path_allowed(&path) { return fail(&mut stream, 403, b"forbidden path"); }
     let lp = long_path(&path);
     let file = std::path::Path::new(&lp);
     if is_video_ep {
-        if crate::video::is_streaming_path(&path) && !head_only {
-            return serve_video_stream(&mut stream, file, &path);
-        }
+        if crate::video::is_streaming_path(&path) && !head_only { return serve_video_stream(&mut stream, file, &path); }
         return serve_video(&mut stream, file, &path, range_header.as_deref(), head_only);
     }
     /* /img：64KB 分块流式写出（不整文件读入内存），保留 Content-Length */
-    let mut f = match std::fs::File::open(file) {
-        Ok(f) => f,
-        Err(_) => {
-            respond(&mut stream, 404, "text/plain", b"not found")?;
-            return Ok(());
-        }
-    };
+    let Ok(mut f) = std::fs::File::open(file) else { return fail(&mut stream, 404, b"not found"); };
     let total = f.metadata().map(|m| m.len()).unwrap_or(0);
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        mime_of(&path),
-        total
+        mime_of(&path), total
     );
     stream.write_all(head.as_bytes())?;
     if head_only {
@@ -366,11 +240,7 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
     }
     let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = match f.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(_) => break,
-        };
+        let n = match f.read(&mut buf) { Ok(0) => break, Ok(n) => n, Err(_) => break };
         stream.write_all(&buf[..n])?;
     }
     let _ = stream.flush();
@@ -380,58 +250,43 @@ fn handle(mut stream: TcpStream, token: &str, _stop: &AtomicBool) -> std::io::Re
 pub fn parse_range(h: &str) -> Option<(u64, Option<u64>)> {
     let r = h.trim().strip_prefix("bytes=")?;
     let first = r.split(',').next()?.trim();
-    let mut it = first.splitn(2, '-');
-    let a = it.next()?.trim();
-    let b = it.next()?.trim();
-    if a.is_empty() {
-        return None;
-    }
-    let start: u64 = a.parse().ok()?;
-    let end = if b.is_empty() { None } else { Some(b.parse::<u64>().ok()?) };
-    Some((start, end))
+    let (a, b) = first.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() { return None; }
+    Some((a.parse().ok()?, if b.is_empty() { None } else { Some(b.parse::<u64>().ok()?) }))
 }
-enum RangeSpec {
-    FromTo(u64, u64),
-    From(u64),
-    Suffix(u64),
-}
+enum RangeSpec { FromTo(u64, u64), From(u64), Suffix(u64) }
 fn parse_range_spec(h: &str) -> Option<RangeSpec> {
     let t = h.trim();
-    if t.len() < 6 || !t[..6].eq_ignore_ascii_case("bytes=") {
-        return None;
-    }
-    let rest = &t[6..];
-    let first = rest.split(',').next()?.trim();
+    if t.len() < 6 || !t[..6].eq_ignore_ascii_case("bytes=") { return None; }
+    let first = t[6..].split(',').next()?.trim();
     let (a, b) = first.split_once('-')?;
-    let a = a.trim();
-    let b = b.trim();
+    let (a, b) = (a.trim(), b.trim());
     if a.is_empty() {
-        if b.is_empty() {
-            return None;
-        }
+        if b.is_empty() { return None; }
         return b.parse::<u64>().ok().map(RangeSpec::Suffix);
     }
     let start = a.parse::<u64>().ok()?;
-    if b.is_empty() {
-        Some(RangeSpec::From(start))
-    } else {
-        let end = b.parse::<u64>().ok()?;
-        Some(RangeSpec::FromTo(start, end))
-    }
+    if b.is_empty() { Some(RangeSpec::From(start)) } else { Some(RangeSpec::FromTo(start, b.parse::<u64>().ok()?)) }
 }
 fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str) -> std::io::Result<()> {
     use std::io::{Seek, SeekFrom};
     crate::video::mark_cache_access(path);
-    let ctype = mime_of(path);
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
-        ctype
+        mime_of(path)
     );
     stream.write_all(head.as_bytes())?;
     let _ = stream.flush();
-    let mut pos: u64 = 0;
+    let (mut pos, mut waits) = (0u64, 0usize);
     let mut buf = vec![0u8; 64 * 1024];
-    let mut waits = 0usize;
+    let send_chunk = |stream: &mut TcpStream, buf: &[u8]| -> std::io::Result<()> {
+        stream.write_all(format!("{:x}\r\n", buf.len()).as_bytes())?;
+        stream.write_all(buf)?;
+        stream.write_all(b"\r\n")?;
+        let _ = stream.flush();
+        Ok(())
+    };
     loop {
         let mut f = match std::fs::File::open(file) {
             Ok(f) => f,
@@ -444,38 +299,20 @@ fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str
                 break;
             }
         };
-        if f.seek(SeekFrom::Start(pos)).is_err() {
-            break;
-        }
+        if f.seek(SeekFrom::Start(pos)).is_err() { break; }
         match f.read(&mut buf) {
             Ok(n) if n > 0 => {
                 waits = 0;
-                stream.write_all(format!("{:x}\r\n", n).as_bytes())?;
-                stream.write_all(&buf[..n])?;
-                stream.write_all(b"\r\n")?;
-                let _ = stream.flush();
+                send_chunk(stream, &buf[..n])?;
                 pos += n as u64;
             }
             _ => {
-                if crate::video::is_streaming_path(path) {
-                    std::thread::sleep(std::time::Duration::from_millis(12));
+                if crate::video::is_streaming_path(path) { std::thread::sleep(std::time::Duration::from_millis(12)); continue; }
+                let n = std::fs::File::open(file).ok().and_then(|mut f2| { f2.seek(SeekFrom::Start(pos)).ok()?; f2.read(&mut buf).ok() }).unwrap_or(0);
+                if n > 0 {
+                    send_chunk(stream, &buf[..n])?;
+                    pos += n as u64;
                     continue;
-                }
-                let mut f2 = match std::fs::File::open(file) {
-                    Ok(f) => f,
-                    Err(_) => break,
-                };
-                if f2.seek(SeekFrom::Start(pos)).is_ok() {
-                    if let Ok(n) = f2.read(&mut buf) {
-                        if n > 0 {
-                            stream.write_all(format!("{:x}\r\n", n).as_bytes())?;
-                            stream.write_all(&buf[..n])?;
-                            stream.write_all(b"\r\n")?;
-                            let _ = stream.flush();
-                            pos += n as u64;
-                            continue;
-                        }
-                    }
                 }
                 break;
             }
@@ -488,30 +325,20 @@ fn serve_video_stream(stream: &mut TcpStream, file: &std::path::Path, path: &str
 fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range: Option<&str>, head_only: bool) -> std::io::Result<()> {
     use std::io::{Seek, SeekFrom};
     crate::video::mark_cache_access(path);
-    let mut f = match std::fs::File::open(file) {
-        Ok(f) => f,
-        Err(_) => return respond(stream, 404, "text/plain", b"not found"),
-    };
+    let Ok(mut f) = std::fs::File::open(file) else { return respond(stream, 404, "text/plain", b"not found"); };
     let total = f.metadata().map(|m| m.len()).unwrap_or(0);
     let ctype = mime_of(path);
-    let spec = range.and_then(parse_range_spec);
-    let (start, end, partial) = match spec {
+    let (start, end, partial) = match range.and_then(parse_range_spec) {
         Some(RangeSpec::FromTo(s, e)) => {
-            if total == 0 || s > e || s >= total {
-                return respond(stream, 416, "text/plain", b"range not satisfiable");
-            }
+            if total == 0 || s > e || s >= total { return respond(stream, 416, "text/plain", b"range not satisfiable"); }
             (s, e.min(total - 1), true)
         }
         Some(RangeSpec::From(s)) => {
-            if total == 0 || s >= total {
-                return respond(stream, 416, "text/plain", b"range not satisfiable");
-            }
+            if total == 0 || s >= total { return respond(stream, 416, "text/plain", b"range not satisfiable"); }
             (s, total - 1, true)
         }
         Some(RangeSpec::Suffix(n)) => {
-            if total == 0 || n == 0 {
-                return respond(stream, 416, "text/plain", b"range not satisfiable");
-            }
+            if total == 0 || n == 0 { return respond(stream, 416, "text/plain", b"range not satisfiable"); }
             (total.saturating_sub(n), total - 1, true)
         }
         None => (0, total.saturating_sub(1), false),
@@ -539,9 +366,7 @@ fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range
     while remaining > 0 {
         let want = remaining.min(buf.len() as u64) as usize;
         let n = f.read(&mut buf[..want])?;
-        if n == 0 {
-            break;
-        }
+        if n == 0 { break; }
         stream.write_all(&buf[..n])?;
         remaining -= n as u64;
     }
@@ -551,23 +376,13 @@ fn serve_video(stream: &mut TcpStream, file: &std::path::Path, path: &str, range
 }
 fn respond(stream: &mut TcpStream, code: u16, ctype: &str, body: &[u8]) -> std::io::Result<()> {
     let reason = match code {
-        200 => "OK",
-        206 => "Partial Content",
-        400 => "Bad Request",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        416 => "Range Not Satisfiable",
-        431 => "Request Header Fields Too Large",
-        503 => "Service Unavailable",
-        _ => "ERR",
+        200 => "OK", 206 => "Partial Content", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found",
+        405 => "Method Not Allowed", 416 => "Range Not Satisfiable", 431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable", _ => "ERR",
     };
     let head = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        code,
-        reason,
-        ctype,
-        body.len()
+        code, reason, ctype, body.len()
     );
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
@@ -580,9 +395,7 @@ fn percent_valid(s: &str) -> bool {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            if i + 2 >= b.len() || !b[i + 1].is_ascii_hexdigit() || !b[i + 2].is_ascii_hexdigit() {
-                return false;
-            }
+            if i + 2 >= b.len() || !b[i + 1].is_ascii_hexdigit() || !b[i + 2].is_ascii_hexdigit() { return false; }
             i += 3;
         } else {
             i += 1;
@@ -593,14 +406,10 @@ fn percent_valid(s: &str) -> bool {
 fn parse_query(q: &str) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     for pair in q.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
+        if pair.is_empty() { continue; }
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let key = percent_decode(k);
-        if out.contains_key(&key) {
-            continue;
-        }
+        if out.contains_key(&key) { continue; }
         out.insert(key, percent_decode(v));
     }
     out
@@ -617,19 +426,13 @@ fn percent_decode(s: &str) -> String {
                 if let (Some(h), Some(l)) = (hi, lo) {
                     out.push((h * 16 + l) as u8);
                     i += 3;
-                } else {
-                    out.push(b[i]);
-                    i += 1;
+                    continue;
                 }
-            }
-            b'+' => {
-                out.push(b' ');
+                out.push(b[i]);
                 i += 1;
             }
-            c => {
-                out.push(c);
-                i += 1;
-            }
+            b'+' => { out.push(b' '); i += 1; }
+            c => { out.push(c); i += 1; }
         }
     }
     String::from_utf8_lossy(&out).to_string()

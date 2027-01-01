@@ -1,6 +1,11 @@
 use serde::Serialize;
-pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "webp", "svg", "avif", "ico",
+pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "webp", "svg", "avif", "ico"];
+pub const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "m4v", "webm", "mov", "mkv", "avi", "flv", "wmv", "ts", "m2ts", "mts", "mpg", "mpeg", "ogv", "3gp", "3g2",
+    "rmvb", "rm", "asf", "vob", "f4v", "divx", "mxf", "m2v",
+];
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "wav", "m4a", "m4b", "aac", "ogg", "oga", "opus", "weba", "wma", "ape", "aiff", "aif", "mka", "amr", "ac3", "dts", "mp2", "wv", "tak",
 ];
 pub fn ext_of(name: &str) -> String {
     match name.rfind('.') {
@@ -8,120 +13,57 @@ pub fn ext_of(name: &str) -> String {
         _ => String::new(),
     }
 }
-pub fn is_image_file(name: &str) -> bool {
-    let e = ext_of(name);
-    IMAGE_EXTENSIONS.contains(&e.as_str())
-}
-pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "webm", "mov", "mkv", "avi", "flv", "wmv", "ts", "m2ts", "mts", "mpg", "mpeg", "ogv", "3gp", "3g2",
-    "rmvb", "rm", "asf", "vob", "f4v", "divx", "mxf", "m2v",
-];
-pub fn is_video_file(name: &str) -> bool {
-    let e = ext_of(name);
-    VIDEO_EXTENSIONS.contains(&e.as_str())
-}
-pub const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "flac", "wav", "m4a", "m4b", "aac", "ogg", "oga", "opus", "weba", "wma", "ape", "aiff", "aif", "mka", "amr", "ac3", "dts", "mp2", "wv", "tak",
-];
-pub fn is_audio_file(name: &str) -> bool {
-    let e = ext_of(name);
-    AUDIO_EXTENSIONS.contains(&e.as_str())
-}
-pub fn is_media_file(name: &str) -> bool {
-    is_image_file(name) || is_video_file(name) || is_audio_file(name)
-}
+pub fn is_image_file(name: &str) -> bool { IMAGE_EXTENSIONS.contains(&ext_of(name).as_str()) }
+pub fn is_video_file(name: &str) -> bool { VIDEO_EXTENSIONS.contains(&ext_of(name).as_str()) }
+pub fn is_audio_file(name: &str) -> bool { AUDIO_EXTENSIONS.contains(&ext_of(name).as_str()) }
+pub fn is_media_file(name: &str) -> bool { is_image_file(name) || is_video_file(name) || is_audio_file(name) }
 pub fn natural_compare(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let al = a.to_lowercase();
     let bl = b.to_lowercase();
-    let ac: Vec<char> = al.chars().collect();
-    let bc: Vec<char> = bl.chars().collect();
-    let mut i = 0usize;
-    let mut j = 0usize;
+    let (ac, bc): (Vec<char>, Vec<char>) = (al.chars().collect(), bl.chars().collect());
+    let (mut i, mut j) = (0usize, 0usize);
     while i < ac.len() && j < bc.len() {
-        let da = ac[i].is_ascii_digit();
-        let db = bc[j].is_ascii_digit();
-        if da && db {
+        if ac[i].is_ascii_digit() && bc[j].is_ascii_digit() {
             let mut i2 = i;
-            while i2 < ac.len() && ac[i2].is_ascii_digit() {
-                i2 += 1;
-            }
+            while i2 < ac.len() && ac[i2].is_ascii_digit() { i2 += 1; }
             let mut j2 = j;
-            while j2 < bc.len() && bc[j2].is_ascii_digit() {
-                j2 += 1;
-            }
-            let na: String = ac[i..i2].iter().collect::<String>()
-                .trim_start_matches('0')
-                .to_string();
-            let nb: String = bc[j..j2].iter().collect::<String>()
-                .trim_start_matches('0')
-                .to_string();
-            let na = if na.is_empty() { "0".to_string() } else { na };
-            let nb = if nb.is_empty() { "0".to_string() } else { nb };
-            if na.len() != nb.len() {
-                return if na.len() < nb.len() { Ordering::Less } else { Ordering::Greater };
-            }
-            if na != nb {
-                return na.cmp(&nb);
-            }
+            while j2 < bc.len() && bc[j2].is_ascii_digit() { j2 += 1; }
+            let clean = |s: String| { let t = s.trim_start_matches('0').to_string(); if t.is_empty() { "0".to_string() } else { t } };
+            let na = clean(ac[i..i2].iter().collect());
+            let nb = clean(bc[j..j2].iter().collect());
+            if na.len() != nb.len() { return if na.len() < nb.len() { Ordering::Less } else { Ordering::Greater }; }
+            if na != nb { return na.cmp(&nb); }
             i = i2;
             j = j2;
             continue;
         }
-        if ac[i] != bc[j] {
-            return ac[i].cmp(&bc[j]);
-        }
+        if ac[i] != bc[j] { return ac[i].cmp(&bc[j]); }
         i += 1;
         j += 1;
     }
-    if i < ac.len() {
-        return Ordering::Greater;
-    }
-    if j < bc.len() {
-        return Ordering::Less;
-    }
+    if i < ac.len() { return Ordering::Greater; }
+    if j < bc.len() { return Ordering::Less; }
     a.cmp(b)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum SortMode {
-    NameAsc,
-    NameDesc,
-    TimeDesc,
-    TimeAsc,
-}
+pub enum SortMode { NameAsc, NameDesc, TimeDesc, TimeAsc }
 impl SortMode {
     pub fn parse(s: &str) -> SortMode {
-        match s {
-            "name-desc" => SortMode::NameDesc,
-            "time-desc" => SortMode::TimeDesc,
-            "time-asc" => SortMode::TimeAsc,
-            _ => SortMode::NameAsc,
-        }
+        match s { "name-desc" => SortMode::NameDesc, "time-desc" => SortMode::TimeDesc, "time-asc" => SortMode::TimeAsc, _ => SortMode::NameAsc }
     }
     pub fn label(self) -> &'static str {
-        match self {
-            SortMode::NameAsc => "名称 ↑",
-            SortMode::NameDesc => "名称 ↓",
-            SortMode::TimeDesc => "时间（新→旧）",
-            SortMode::TimeAsc => "时间（旧→新）",
-        }
+        match self { SortMode::NameAsc => "名称 ↑", SortMode::NameDesc => "名称 ↓", SortMode::TimeDesc => "时间（新→旧）", SortMode::TimeAsc => "时间（旧→新）" }
     }
     pub fn next(self) -> SortMode {
         match self {
-            SortMode::NameAsc => SortMode::NameDesc,
-            SortMode::NameDesc => SortMode::TimeDesc,
-            SortMode::TimeDesc => SortMode::TimeAsc,
-            SortMode::TimeAsc => SortMode::NameAsc,
+            SortMode::NameAsc => SortMode::NameDesc, SortMode::NameDesc => SortMode::TimeDesc,
+            SortMode::TimeDesc => SortMode::TimeAsc, SortMode::TimeAsc => SortMode::NameAsc,
         }
     }
     pub fn id(self) -> &'static str {
-        match self {
-            SortMode::NameAsc => "name-asc",
-            SortMode::NameDesc => "name-desc",
-            SortMode::TimeDesc => "time-desc",
-            SortMode::TimeAsc => "time-asc",
-        }
+        match self { SortMode::NameAsc => "name-asc", SortMode::NameDesc => "name-desc", SortMode::TimeDesc => "time-desc", SortMode::TimeAsc => "time-asc" }
     }
 }
 pub fn compare_by_sort_mode(name_a: &str, mtime_a: f64, name_b: &str, mtime_b: f64, mode: SortMode) -> std::cmp::Ordering {
@@ -129,60 +71,31 @@ pub fn compare_by_sort_mode(name_a: &str, mtime_a: f64, name_b: &str, mtime_b: f
     match mode {
         SortMode::NameAsc => name_cmp,
         SortMode::NameDesc => name_cmp.reverse(),
-        SortMode::TimeDesc => mtime_b
-            .partial_cmp(&mtime_a)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(name_cmp),
-        SortMode::TimeAsc => mtime_a
-            .partial_cmp(&mtime_b)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(name_cmp),
+        SortMode::TimeDesc => mtime_b.partial_cmp(&mtime_a).unwrap_or(std::cmp::Ordering::Equal).then(name_cmp),
+        SortMode::TimeAsc => mtime_a.partial_cmp(&mtime_b).unwrap_or(std::cmp::Ordering::Equal).then(name_cmp),
     }
 }
-pub fn name_matches(name: &str, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-    name.to_lowercase().contains(&query.to_lowercase())
-}
+pub fn name_matches(name: &str, query: &str) -> bool { query.is_empty() || name.to_lowercase().contains(&query.to_lowercase()) }
 pub fn validate_rename(old_name: &str, raw_new: &str) -> Result<String, String> {
-    let new_name = raw_new.trim();
-    if new_name.is_empty() {
-        return Err("文件名不能为空".into());
-    }
-    if new_name == old_name {
-        return Err("新名称与原名称相同".into());
-    }
-    if new_name == "." || new_name == ".." {
-        return Err("文件名无效".into());
-    }
-    if new_name
-        .chars()
-        .any(|c| matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || (c as u32) < 32)
-    {
-        return Err("文件名不能包含 < > : \" / \\ | ? *".into());
-    }
-    if new_name.ends_with('.') || new_name.ends_with(' ') {
-        return Err("文件名不能以空格或点结尾".into());
-    }
-    let lower = new_name.to_lowercase();
+    let n = raw_new.trim();
+    let lower = n.to_lowercase();
     let stem = lower.split('.').next().unwrap_or("");
-    let reserved = ["con", "prn", "aux", "nul"]
-        .iter()
-        .any(|p| *p == stem)
-        || (stem.len() == 4
-            && ((stem.starts_with("com") && stem[3..].chars().all(|c| c.is_ascii_digit() && c != '0'))
-                || (stem.starts_with("lpt") && stem[3..].chars().all(|c| c.is_ascii_digit() && c != '0'))));
-    if reserved {
-        return Err("该名称为系统保留名称".into());
+    let reserved = ["con", "prn", "aux", "nul"].contains(&stem)
+        || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem[3..].chars().all(|c| c.is_ascii_digit() && c != '0'));
+    let bad: [(bool, &str); 8] = [
+        (n.is_empty(), "文件名不能为空"),
+        (n == old_name, "新名称与原名称相同"),
+        (n == "." || n == "..", "文件名无效"),
+        (n.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || (c as u32) < 32), "文件名不能包含 < > : \" / \\ | ? *"),
+        (n.ends_with('.') || n.ends_with(' '), "文件名不能以空格或点结尾"),
+        (reserved, "该名称为系统保留名称"),
+        (n.chars().count() > 200, "文件名过长"),
+        (!is_media_file(n), "新文件名必须保留图片、视频或音频扩展名（如 .png/.jpg/.mp4/.mkv/.mp3）"),
+    ];
+    for (cond, msg) in bad {
+        if cond { return Err(msg.into()); }
     }
-    if new_name.chars().count() > 200 {
-        return Err("文件名过长".into());
-    }
-    if !is_media_file(new_name) {
-        return Err("新文件名必须保留图片、视频或音频扩展名（如 .png/.jpg/.mp4/.mkv/.mp3）".into());
-    }
-    Ok(new_name.to_string())
+    Ok(n.to_string())
 }
 #[cfg(test)]
 mod tests {

@@ -51,19 +51,6 @@ fn env_timeout_ms(name: &str, default_ms: u64, min_ms: u64, max_ms: u64) -> u64 
 fn probe_timeout() -> std::time::Duration {
     std::time::Duration::from_millis(env_timeout_ms("POT_PROBE_TIMEOUT_MS", 15_000, 1_000, 120_000))
 }
-fn extract_timeout() -> std::time::Duration {
-    let d = std::env::var("POT_PROBE_TIMEOUT_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|n| n.clamp(1_000, 120_000) * 2).unwrap_or(30_000);
-    std::time::Duration::from_millis(d.clamp(1_000, 120_000))
-}
-fn job_total_timeout(duration_ms: u64) -> std::time::Duration {
-    if let Some(n) = std::env::var("POT_JOB_TIMEOUT_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
-        if n >= 1_000 {
-            return std::time::Duration::from_millis(n.min(86_400_000));
-        }
-    }
-    let scaled = duration_ms.saturating_mul(30);
-    std::time::Duration::from_millis(scaled.max(15 * 60 * 1000))
-}
 fn run_capture_timeout(mut cmd: Command, timeout: std::time::Duration, timeout_msg: &str, spawn_label: &str) -> Result<std::process::Output, String> {
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
@@ -176,24 +163,6 @@ pub fn cache_is_complete(out_path: &Path, expect_mode: Option<&str>) -> bool {
     }
     true
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CacheHit {
-    Missing,
-    Valid,
-    Incomplete,
-}
-pub fn cache_hit_state(out_path: &Path, mode: &str) -> CacheHit {
-    let has_file = out_path.exists();
-    let has_sidecar = sidecar_path(out_path).exists();
-    if !has_file && !has_sidecar {
-        return CacheHit::Missing;
-    }
-    if cache_is_complete(out_path, Some(mode)) {
-        CacheHit::Valid
-    } else {
-        CacheHit::Incomplete
-    }
-}
 pub fn cleanup_orphan_cache_dir(dir: &Path, keep: &HashSet<String>) -> usize {
     let mut removed = 0usize;
     let rd = match std::fs::read_dir(dir) {
@@ -300,6 +269,7 @@ pub struct SubStream { pub index: usize, pub stream_index: usize, pub codec: Str
 #[serde(rename_all = "camelCase")]
 pub struct ProbeInfo { pub ok: bool, pub format: String, pub duration_ms: u64, pub video_codec: String, pub width: u32, pub height: u32, pub fps: f64, pub audio_codec: String, pub channels: u32, pub sample_rate: u32, pub bitrate_kbps: u32, pub start_seconds: f64, pub media: String, pub subs: Vec<SubStream>, pub mode: String, pub error: Option<String> }
 
+fn lk<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 fn dur_ms(h: &str, m: &str, sec: &str) -> u64 {
     let ms = (sec.parse::<f64>().unwrap_or(0.0) * 1000.0) as u64;
     h.parse::<u64>().unwrap_or(0) * 3_600_000 + m.parse::<u64>().unwrap_or(0) * 60_000 + ms
@@ -420,7 +390,7 @@ pub fn mark_cache_access(path: &str) {
 fn active_cache_keep_set(include_recent: bool) -> HashSet<String> {
     let mut keep: HashSet<String> = HashSet::new();
     for j in jobs().lock().unwrap_or_else(|e| e.into_inner()).values() {
-        if j.state.lock().unwrap_or_else(|e| e.into_inner()).state == "running" { keep.insert(stream_key(&j.out_path.to_string_lossy())); }
+        if lk(&j.state).state == "running" { keep.insert(stream_key(&j.out_path.to_string_lossy())); }
     }
     if include_recent {
         if let Ok(m) = cache_access_map().lock() {
@@ -451,19 +421,19 @@ fn spawn_audio_job(input: String, out_path: PathBuf, duration_ms: u64) -> u32 {
     });
     {
         let mut map = jobs().lock().unwrap_or_else(|e| e.into_inner());
-        for k in plan_job_evictions(&map.iter().map(|(k, j)| (*k, j.state.lock().unwrap_or_else(|e| e.into_inner()).state == "running", false)).collect::<Vec<_>>(), 64) { map.remove(&k); }
+        for k in plan_job_evictions(&map.iter().map(|(k, j)| (*k, lk(&j.state).state == "running", false)).collect::<Vec<_>>(), 64) { map.remove(&k); }
         map.insert(id, job.clone());
     }
     std::thread::spawn(move || {
-        let exe = match ffmpeg_path() { Ok(e) => e, Err(e) => { let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner()); st.state = "error".into(); st.error = Some(e); return; } };
+        let exe = match ffmpeg_path() { Ok(e) => e, Err(e) => { let mut st = lk(&job.state); st.state = "error".into(); st.error = Some(e); return; } };
         let lp = crate::fs_ops::long_path(&input);
         let part = out_part.clone();
         let mut cmd = Command::new(&exe);
         cmd.args(audio_args(&lp, &part)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         no_window(&mut cmd);
-        let mut child = match cmd.spawn() { Ok(c) => c, Err(e) => { let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner()); st.state = "error".into(); st.error = Some(format!("无法启动解码器：{}", e)); return; } };
+        let mut child = match cmd.spawn() { Ok(c) => c, Err(e) => { let mut st = lk(&job.state); st.state = "error".into(); st.error = Some(format!("无法启动解码器：{}", e)); return; } };
         let outp = child.stdout.take(); let errp = child.stderr.take();
-        *job.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+        *lk(&job.child) = Some(child);
         let err_buf = Arc::new(Mutex::new(String::new()));
         let eb = err_buf.clone();
         let err_thread = std::thread::spawn(move || { if let Some(mut r) = errp { let mut s = String::new(); let _ = r.read_to_string(&mut s); if let Ok(mut g) = eb.lock() { g.push_str(&s); } } });
@@ -471,19 +441,19 @@ fn spawn_audio_job(input: String, out_path: PathBuf, duration_ms: u64) -> u32 {
         if let Some(r) = outp {
             for line in BufReader::new(r).lines().map_while(Result::ok) {
                 if let Some(v) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")) {
-                    if let Ok(us) = v.trim().parse::<f64>() { let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner()); st.progress = (us / dur_us).clamp(0.0, 1.0); }
+                    if let Ok(us) = v.trim().parse::<f64>() { let mut st = lk(&job.state); st.progress = (us / dur_us).clamp(0.0, 1.0); }
                 }
             }
         }
         let status = loop {
-            let waited = { let mut guard = job.child.lock().unwrap_or_else(|e| e.into_inner()); match guard.as_mut() { Some(c) => c.try_wait(), None => Ok(None) } };
+            let waited = { let mut guard = lk(&job.child); match guard.as_mut() { Some(c) => c.try_wait(), None => Ok(None) } };
             match waited {
                 Ok(Some(s)) => break Some(s),
                 Ok(None) => {
                     if job.cancelled.load(Ordering::SeqCst) {
-                        if let Some(c) = job.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { let _ = c.kill(); }
+                        if let Some(c) = lk(&job.child).as_mut() { let _ = c.kill(); }
                         let _ = std::thread::sleep(std::time::Duration::from_millis(20));
-                        let _ = job.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|c| c.wait());
+                        let _ = lk(&job.child).as_mut().map(|c| c.wait());
                         break None;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(40));
@@ -492,11 +462,11 @@ fn spawn_audio_job(input: String, out_path: PathBuf, duration_ms: u64) -> u32 {
             }
         };
         let _ = err_thread.join();
-        *job.child.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if job.cancelled.load(Ordering::SeqCst) { let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner()); if st.state == "running" { st.state = "cancelled".into(); } let _ = std::fs::remove_file(&part); return; }
+        *lk(&job.child) = None;
+        if job.cancelled.load(Ordering::SeqCst) { let mut st = lk(&job.state); if st.state == "running" { st.state = "cancelled".into(); } let _ = std::fs::remove_file(&part); return; }
         let ok = matches!(status, Some(s) if s.success());
-        if ok { let _ = std::fs::rename(&part, &out_path); let _ = write_cache_sidecar(&out_path, "audio"); let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner()); st.state = "done".into(); st.progress = 1.0; }
-        else { let _ = std::fs::remove_file(&part); let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner()); st.state = "error".into(); let msg = err_buf.lock().map(|g| g.trim().lines().rev().take(2).collect::<Vec<_>>().join(" | ")).unwrap_or_default(); st.error = Some(format!("音频转码失败{}", if msg.is_empty() { String::new() } else { format!("：{}", msg) })); }
+        if ok { let _ = std::fs::rename(&part, &out_path); let _ = write_cache_sidecar(&out_path, "audio"); let mut st = lk(&job.state); st.state = "done".into(); st.progress = 1.0; }
+        else { let _ = std::fs::remove_file(&part); let mut st = lk(&job.state); st.state = "error".into(); let msg = err_buf.lock().map(|g| g.trim().lines().rev().take(2).collect::<Vec<_>>().join(" | ")).unwrap_or_default(); st.error = Some(format!("音频转码失败{}", if msg.is_empty() { String::new() } else { format!("：{}", msg) })); }
         let _ = maybe_prune_media_cache(false);
     });
     id
@@ -539,7 +509,7 @@ pub fn cleanup_orphan_cache() -> usize {
 }
 pub fn job_status(id: u32) -> Value {
     match jobs().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned() {
-        Some(job) => { let st = job.state.lock().unwrap_or_else(|e| e.into_inner()); json!({"ok": true, "jobId": id, "state": st.state, "progress": (st.progress * 1000.0).round() / 1000.0, "mode": job.mode, "outPath": job.out_path.to_string_lossy(), "streaming": false, "streamReady": false, "outTimeMs": 0, "fallback": false, "hwdec": "software", "error": st.error}) }
+        Some(job) => { let st = lk(&job.state); json!({"ok": true, "jobId": id, "state": st.state, "progress": (st.progress * 1000.0).round() / 1000.0, "mode": job.mode, "outPath": job.out_path.to_string_lossy(), "streaming": false, "streamReady": false, "outTimeMs": 0, "fallback": false, "hwdec": "software", "error": st.error}) }
         None => json!({"ok": false, "state": "missing", "error": "任务不存在"}),
     }
 }
@@ -547,16 +517,16 @@ pub fn shutdown_all_jobs() {
     let list: Vec<Arc<Job>> = jobs().lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
     for job in list {
         job.cancelled.store(true, Ordering::SeqCst);
-        if let Some(child) = job.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { let _ = child.kill(); }
-        let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(child) = lk(&job.child).as_mut() { let _ = child.kill(); }
+        let mut st = lk(&job.state);
         if st.state == "running" { st.state = "cancelled".into(); }
     }
 }
 pub fn cancel(id: u32) {
     if let Some(job) = jobs().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned() {
         job.cancelled.store(true, Ordering::SeqCst);
-        if let Some(child) = job.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() { let _ = child.kill(); }
-        let mut st = job.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(child) = lk(&job.child).as_mut() { let _ = child.kill(); }
+        let mut st = lk(&job.state);
         if st.state == "running" { st.state = "cancelled".into(); }
     }
 }
@@ -643,7 +613,7 @@ pub fn maybe_prune_media_cache(force: bool) -> Option<PruneResult> {
     static LAST_PRUNE: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
     let m = LAST_PRUNE.get_or_init(|| Mutex::new(None));
     {
-        let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = lk(&m);
         if !force {
             if let Some(t) = *g {
                 if t.elapsed() < std::time::Duration::from_secs(60) {

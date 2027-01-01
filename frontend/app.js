@@ -11,19 +11,7 @@
     return el;
   }
   const els = {};
-  [
-    'menubar', 'stage-wrap', 'stage', 'preview', 'image', 'video-layer', 'video', 'video-subtitle', 'video-spinner',
-    'video-spinner-text', 'video-msg', 'video-bigplay', 'audio-layer', 'audio-cover-img', 'audio-title', 'audio-artist',
-    'audio-album', 'audio-file', 'audio-bigplay', 'empty-state', 'empty-title', 'empty-sub', 'empty-open-file',
-    'empty-open-folder', 'error-state', 'error-name', 'drop-overlay', 'grid-view', 'grid-info', 'grid-list', 'grid-inner',
-    'grid-empty', 'sidebar', 'side-title', 'playlist-wrap', 'playlist', 'pl-sticky', 'side-empty', 'tab-album', 'tab-tree',
-    'album-badge', 'album-wrap', 'album-list', 'album-empty', 'btn-sidebar-close', 'btn-tree-add', 'btn-tree-remove',
-    'btn-tree-sort', 'tree-search', 'btn-prev', 'btn-slideshow', 'btn-next', 'interval-select', 'ctl-video', 'btn-v-mute',
-    'video-volume', 'video-speed', 'btn-v-sub', 'progress-buffered', 'progress-wrap', 'progress-track', 'progress-fill',
-    'progress-text', 'btn-zoom-out', 'zoom-label', 'btn-zoom-in', 'btn-fit', 'btn-actual', 'btn-rotate-left',
-    'btn-rotate-right', 'btn-grid', 'btn-rename', 'btn-delete', 'btn-fullscreen', 'st-name', 'st-dims', 'st-index',
-    'st-zoom', 'st-video', 'modal-root', 'toast',
-  ].forEach((id) => { els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = document.getElementById(id); });
+  'menubar stage-wrap stage preview image video-layer video video-subtitle video-spinner video-spinner-text video-msg video-bigplay audio-layer audio-cover-img audio-title audio-artist audio-album audio-file audio-bigplay empty-state empty-title empty-sub empty-open-file empty-open-folder error-state error-name drop-overlay grid-view grid-info grid-list grid-inner grid-empty sidebar side-title playlist-wrap playlist pl-sticky side-empty tab-album tab-tree album-badge album-wrap album-list album-empty btn-sidebar-close btn-tree-add btn-tree-remove btn-tree-sort tree-search btn-prev btn-slideshow btn-next interval-select ctl-video btn-v-mute video-volume video-speed btn-v-sub progress-buffered progress-wrap progress-track progress-fill progress-text btn-zoom-out zoom-label btn-zoom-in btn-fit btn-actual btn-rotate-left btn-rotate-right btn-grid btn-rename btn-delete btn-fullscreen st-name st-dims st-index st-zoom st-video modal-root toast'.split(' ').forEach((id) => { els[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = document.getElementById(id); });
   els.treePane = document.getElementById('side-tree-pane');
   els.albumPane = document.getElementById('side-album-pane');
   const LIMITS = {
@@ -35,7 +23,7 @@
     'previewShown', 'previewFromThumb', 'previewFromBlob', 'previewCancelled', 'previewFailed', 'thumbsRequested', 'thumbsDecoded',
     'thumbsFailed', 'thumbsCanceled', 'thumbsCacheHits', 'thumbEvictions', 'prefetches', 'prefetchSkips', 'playlistWindows',
     'gridWindows', 'playlistRowsRendered', 'playlistRowsTotal', 'gridCellsRendered'];
-  const perfStats = { lastFullLoadMs: null, lastFirstContentMs: null, lastBlobWaitMs: null, lastDecodeMs: null };
+  const perfStats = { lastFullLoadMs: null, lastFirstContentMs: null, lastBlobWaitMs: null, lastDecodeMs: null, errors: 0, searchRebuilds: 0, treeDataPurged: 0 };
   PERF_KEYS.forEach((k) => { perfStats[k] = 0; });
   const SVG_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">';
   const ICONS = {
