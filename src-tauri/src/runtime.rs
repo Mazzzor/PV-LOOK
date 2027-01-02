@@ -100,6 +100,50 @@ pub fn parse_manifest(v: &Value, keys: &[&str]) -> Result<Vec<AssetSpec>, String
     Ok(out)
 }
 
+/* 清理 <runtime_dir> 中不属于当前构建的旧运行时条目：
+ * - 旧 `mpv-*` 目录（非当前 `mpv-<MPV_VER>-<hash>`）
+ * - 旧 `ffmpeg-*.exe`（非当前 `ffmpeg-<FFMPEG_VER>-<hash>.exe`）
+ * 只处理符合以上命名模式的条目；POT_MPV_PATH / POT_FFMPEG_PATH 指向（或位于）的条目保留；失败忽略。 */
+pub fn cleanup_stale() -> usize {
+    let dir = runtime_dir();
+    cleanup_stale_in(&dir)
+}
+fn path_norm(p: &Path) -> String { p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase() }
+fn path_within(target: &Path, base: &Path) -> bool {
+    let (t, b) = (path_norm(target), path_norm(base));
+    if b.is_empty() { return false; }
+    t == b || t.starts_with(&format!("{}\\", b))
+}
+fn old_override_paths() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for k in ["POT_MPV_PATH", "POT_FFMPEG_PATH"] {
+        if let Ok(v) = std::env::var(k) {
+            let t = v.trim();
+            if !t.is_empty() { out.push(PathBuf::from(t)); }
+        }
+    }
+    out
+}
+pub fn cleanup_stale_in(dir: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0; };
+    let cur_mpv = format!("mpv-{}-{}", crate::mpv::MPV_VER, crate::mpv::mpv_hash());
+    let cur_ff = format!("ffmpeg-{}-{}.exe", crate::video::FFMPEG_VER, crate::video::ffmpeg_hash());
+    let keep = old_override_paths();
+    let mut removed = 0usize;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let low = name.to_ascii_lowercase();
+        let path = e.path();
+        let is_old_mpv = low.starts_with("mpv-") && !low.eq_ignore_ascii_case(&cur_mpv) && path.is_dir();
+        let is_old_ff = low.starts_with("ffmpeg-") && low.ends_with(".exe") && !low.eq_ignore_ascii_case(&cur_ff) && path.is_file();
+        if !is_old_mpv && !is_old_ff { continue; }
+        if keep.iter().any(|k| path_within(k, &path)) { continue; }
+        let ok = if is_old_mpv { std::fs::remove_dir_all(&path).is_ok() } else { std::fs::remove_file(&path).is_ok() };
+        if ok { removed += 1; }
+    }
+    removed
+}
+
 pub fn runtime_status() -> Value {
     json!({
         "ok": true,
@@ -227,6 +271,9 @@ fn run_job(job: &Arc<RtJob>, kind: &str, proxy_pref: &str) -> Result<(), String>
     let _ = std::fs::remove_dir_all(&tmp_dir);
     if res.is_err() {
         for p in installed.iter().rev() { let _ = std::fs::remove_file(p); }
+    } else {
+        /* 安装成功后清理旧版运行时（旧 mpv-* 目录 / 旧 ffmpeg-*.exe）；失败忽略 */
+        cleanup_stale();
     }
     res
 }
@@ -387,6 +434,44 @@ mod tests {
         /* 大小不符 → 未就绪 */
         let f = std::fs::OpenOptions::new().write(true).open(&ff).unwrap(); f.set_len(3).unwrap(); drop(f);
         assert_eq!(runtime_status()["ffmpeg"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cleanup_stale_removes_old_runtime_keeps_current_and_unrelated() {
+        let _lock = crate::env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let _env = EnvGuard::new(&["POT_MPV_PATH", "POT_FFMPEG_PATH"]);
+        std::env::remove_var("POT_MPV_PATH"); std::env::remove_var("POT_FFMPEG_PATH");
+        let dir = temp_dir("cleanup");
+        let cur_mpv = dir.join(format!("mpv-{}-{}", crate::mpv::MPV_VER, crate::mpv::mpv_hash()));
+        let cur_ff = dir.join(format!("ffmpeg-{}-{}.exe", crate::video::FFMPEG_VER, crate::video::ffmpeg_hash()));
+        let old_mpv = dir.join("mpv-v0.0.1-deadbeef");
+        let old_ff = dir.join("ffmpeg-1.0.0-deadbeef.exe");
+        std::fs::create_dir_all(&cur_mpv).unwrap(); std::fs::write(cur_mpv.join("mpv.exe"), b"cur").unwrap();
+        std::fs::create_dir_all(&old_mpv).unwrap(); std::fs::write(old_mpv.join("mpv.exe"), b"old").unwrap();
+        std::fs::write(&cur_ff, b"curff").unwrap();
+        std::fs::write(&old_ff, b"oldff").unwrap();
+        /* 无关文件 / 不匹配命名模式的文件不能动 */
+        let keep_files = ["notes.txt", "mpv-notes.txt", "ffmpeg-notes.txt", "ffmpeg-old.zip", "user.exe"];
+        for f in keep_files { std::fs::write(dir.join(f), b"keep").unwrap(); }
+        let in_mpv_named_dir = dir.join("mpv-backup");
+        std::fs::create_dir_all(&in_mpv_named_dir).unwrap();
+        /* 第一次：POT_MPV_PATH 指向旧目录中的 mpv.exe → 旧目录必须保留，仅删除旧 ffmpeg */
+        std::env::set_var("POT_MPV_PATH", old_mpv.join("mpv.exe"));
+        assert_eq!(cleanup_stale_in(&dir), 2);
+        assert!(old_mpv.exists(), "POT_MPV_PATH 指向的旧 mpv 目录被误删");
+        assert!(!old_ff.exists(), "旧 ffmpeg 未清理");
+        assert!(!in_mpv_named_dir.exists(), "旧命名 mpv-* 目录未清理");
+        assert!(cur_mpv.exists() && cur_ff.exists());
+        for f in keep_files { assert!(dir.join(f).exists(), "无关文件被删：{}", f); }
+        /* 第二次：去掉覆盖 → 旧 mpv 目录被清理，其余保留 */
+        std::env::remove_var("POT_MPV_PATH");
+        assert_eq!(cleanup_stale_in(&dir), 1);
+        assert!(!old_mpv.exists());
+        assert!(cur_mpv.exists() && cur_ff.exists());
+        for f in keep_files { assert!(dir.join(f).exists(), "无关文件被删：{}", f); }
+        /* 不存在的目录：安全返回 0 */
+        assert_eq!(cleanup_stale_in(&dir.join("no-such-dir")), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

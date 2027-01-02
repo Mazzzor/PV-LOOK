@@ -22,6 +22,38 @@ pub(crate) fn curl_exe() -> PathBuf {
     PathBuf::from("curl.exe")
 }
 fn update_dir() -> PathBuf { crate::video::base_cache_dir().join("update") }
+/* 启动时清理更新缓存目录中的残留临时文件（*.part / probe-*.json / apply-update-*.ps1|.log / *.tmp）；
+ * 仍在运行中的下载任务所对应的文件不动；失败忽略。 */
+pub fn cleanup_stale() -> usize { cleanup_stale_in(&update_dir()) }
+fn is_update_temp_name(low: &str) -> bool {
+    low.ends_with(".part") || low.ends_with(".tmp") || low.starts_with("probe-")
+        || (low.starts_with("apply-update-") && (low.ends_with(".ps1") || low.ends_with(".log")))
+}
+pub fn cleanup_stale_in(dir: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0; };
+    let active: Vec<PathBuf> = {
+        let map = lk(dl_jobs());
+        let mut v = Vec::new();
+        for job in map.values() {
+            let running = { lk(&job.state).state == "running" };
+            if running { v.push(job.part.clone()); v.push(job.final_path.clone()); }
+        }
+        v
+    };
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    let active_norm: Vec<String> = active.iter().map(|p| norm(p)).collect();
+    let mut removed = 0usize;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let low = name.to_ascii_lowercase();
+        if !is_update_temp_name(&low) { continue; }
+        let path = e.path();
+        if !path.is_file() { continue; }
+        if active_norm.iter().any(|a| *a == norm(&path)) { continue; }
+        if std::fs::remove_file(&path).is_ok() { removed += 1; }
+    }
+    removed
+}
 fn temp_counter() -> u32 {
     static C: AtomicU32 = AtomicU32::new(1);
     C.fetch_add(1, Ordering::SeqCst)
@@ -629,5 +661,22 @@ mod tests {
         assert_eq!(safe_filename("C:/a/b/PVLOOK-Portable-2.3.0.exe"), "PVLOOK-Portable-2.3.0.exe");
         assert_eq!(safe_filename("a<b>c?.exe"), "abc.exe");
         assert_eq!(safe_filename(""), "PVLOOK-Update.exe");
+    }
+    #[test]
+    fn cleanup_stale_removes_update_temp_files_only() {
+        let dir = std::env::temp_dir().join(format!("pvlook-upd-cleanup-{}-{}", std::process::id(), temp_counter()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let temps = ["PVLOOK-Portable-0.0.9.exe.part", "probe-123-1.json", "apply-update-42.ps1", "apply-update-42.log", "x.tmp"];
+        for f in temps { std::fs::write(dir.join(f), b"t").unwrap(); }
+        let keeps = ["PVLOOK-Portable-0.0.9.exe", "keep.json", "notes.part.bak", "other.txt"];
+        for f in keeps { std::fs::write(dir.join(f), b"k").unwrap(); }
+        std::fs::create_dir_all(dir.join("sub.part")).unwrap();
+        assert_eq!(cleanup_stale_in(&dir), temps.len());
+        for f in temps { assert!(!dir.join(f).exists(), "残留临时文件未清理：{}", f); }
+        for f in keeps { assert!(dir.join(f).exists(), "非临时文件被误删：{}", f); }
+        assert!(dir.join("sub.part").is_dir(), "目录不应被当作临时文件删除");
+        assert_eq!(cleanup_stale_in(&dir.join("missing")), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,6 @@
 {
   "name": "pv-look",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "description": "PV LOOK —— 图片视频音频三合一查看器（Tauri 2，内置解码器）",
   "author": "Mazzzor",

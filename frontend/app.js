@@ -2887,11 +2887,21 @@
     let el = document.getElementById('update-toast');
     if (!el) {
       el = mk('button', 'update-toast'); Object.assign(el, { id: 'update-toast', type: 'button' });
-      el.addEventListener('click', () => { hideUpdateToast(); openUpdateModal('offer'); });
+      el.addEventListener('click', () => { hideUpdateToast(); openUpdateForCurrentState(); });
       document.body.appendChild(el);
     }
-    Object.assign(el, { textContent: '发现新版本 v' + u.latest + ' · 点击查看', hidden: false }); clearTimeout(showUpdateToast._t);
+    const d = u.download || {};
+    let text = '发现新版本 v' + u.latest + ' · 点击查看';
+    if (d.state === 'running' && d.jobId) text = '发现新版本 v' + u.latest + ' · 后台下载中…';
+    else if (d.state === 'done' && d.file) text = '发现新版本 v' + u.latest + ' · 已下载，点击重启更新';
+    Object.assign(el, { textContent: text, hidden: false }); clearTimeout(showUpdateToast._t);
     showUpdateToast._t = setTimeout(() => { try { el.hidden = true; } catch (e) { /* ignore */ } }, 15000);
+  }
+  function openUpdateForCurrentState() {
+    const d = state.update.download || {};
+    if (d.state === 'running' && d.jobId) openUpdateModal('downloading');
+    else if (d.state === 'done' && d.file) openUpdateModal('downloaded');
+    else openUpdateModal('offer');
   }
   async function checkForUpdates(opts) {
     const o = opts || {}; const u = state.update;
@@ -2907,8 +2917,16 @@
     }
     Object.assign(u, { current: r.current || currentVersion(), latest: r.latest || '', release: r.release || null, asset: r.asset || null, route: r.route || '', error: null, status: r.status });
     if (r.status === 'update') {
-      updateBadge(true); if (o.manual) openUpdateModal('offer');
-      else showUpdateToast();
+      updateBadge(true);
+      if (o.manual) {
+        openUpdateForCurrentState();
+      } else {
+        /* 后台静默检查发现新版：自动在后台下载更新包（不弹模态、不打扰）；已下载/下载中则只刷新提示 */
+        const d = u.download || {};
+        const active = (d.state === 'running' && d.jobId) || (d.state === 'done' && d.file);
+        if (u.asset && u.asset.url && !active) { showUpdateToast(); startUpdateDownload({ silent: true }); }
+        else showUpdateToast();
+      }
     } else {
       updateBadge(false); hideUpdateToast();
       if (o.manual) openUpdateLatestDialog();
@@ -3092,9 +3110,19 @@
     head.append(h, cur);
     const meta = mk('div', 'update-meta');
     meta.id = 'upd-meta';
-    meta.textContent = asset
+    meta.textContent = (asset
       ? ('更新包：' + asset.name + '（' + core.formatBytes(asset.size || 0) + '）' + (asset.digest ? ' · SHA256 校验' : ' · 仅校验大小'))
-      : '该版本未提供 exe 附件，请前往 Release 页面下载';
+      : '该版本未提供 exe 附件，请前往 Release 页面下载') + ' · 仅程序本体，不含运行时资源';
+    /* 0.0.4+ 运行时资源按需下载：异步补充本机缓存状态提示（不阻塞弹窗、不改变已有断言字段） */
+    if (api.runtimeStatus) {
+      Promise.resolve().then(() => api.runtimeStatus()).then((st) => {
+        if (!st || !st.ok || !meta.isConnected) return;
+        const hint = (st.mpv && st.ffmpeg)
+          ? '本机运行时资源已缓存，更新后无需重新下载'
+          : '首次播放对应媒体时会按需下载运行时资源';
+        meta.textContent = meta.textContent + ' · ' + hint;
+      }, () => { /* ignore */ });
+    }
     const notes = mk('pre', 'update-notes', rel.body || '（无更新说明）');
     notes.id = 'upd-notes'; content.append(head, meta, mk('div', 'update-notes-title', '更新说明'), notes);
     const progWrap = mk('div', 'update-progress');
@@ -3129,7 +3157,8 @@
     fill.style.width = (frac * 100).toFixed(1) + '%';
     if (d.state === 'running') text.textContent = '已下载 ' + core.formatBytes(d.bytes || 0) + ' / ' + core.formatBytes(total) + '（' + Math.round(frac * 100) + '%）';
   }
-  async function startUpdateDownload() {
+  async function startUpdateDownload(opts) {
+    const silent = !!(opts && opts.silent);
     const u = state.update, asset = u.asset;
     if (!asset || !asset.url) { showToast('该版本没有可下载的 exe 附件'); return; }
     if (u.download.jobId && u.download.state === 'running') return;
@@ -3138,12 +3167,14 @@
     try { r = await api.updateDownload(asset.url, asset.digest || '', asset.size || 0, asset.name || 'PVLOOK-Update.exe', proxyPref()); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
     if (!r || !r.ok) {
       u.download = { jobId: 0, state: 'error', bytes: 0, total: asset.size || 0, error: (r && r.error) || '无法开始下载', file: '', route: '' };
+      if (silent) { showUpdateToast(); return; }
       openUpdateModal('dl-error'); return;
     }
     u.download = { jobId: r.jobId, state: 'running', bytes: 0, total: asset.size || r.total || 0, error: '', file: '', route: '' };
-    openUpdateModal('downloading'); startUpdatePoll();
+    if (silent) { showUpdateToast(); startUpdatePoll(true); return; }
+    openUpdateModal('downloading'); startUpdatePoll(false);
   }
-  function startUpdatePoll() {
+  function startUpdatePoll(silent) {
     const u = state.update;
     clearInterval(u.pollTimer);
     const jobId = u.download.jobId;
@@ -3156,11 +3187,16 @@
       updateDownloadProgressDom();
       if (st.state === 'done') {
         clearInterval(u.pollTimer); u.pollTimer = 0;
-        openUpdateModal('downloaded');
+        if (silent && u.modalPhase !== 'downloading') showUpdateToast();
+        else openUpdateModal('downloaded');
       } else if (st.state === 'error') {
         clearInterval(u.pollTimer); u.pollTimer = 0;
-        openUpdateModal('dl-error');
-      } else if (st.state === 'cancelled') { clearInterval(u.pollTimer); u.pollTimer = 0; }
+        if (silent && u.modalPhase !== 'downloading') showUpdateToast();
+        else openUpdateModal('dl-error');
+      } else if (st.state === 'cancelled') {
+        clearInterval(u.pollTimer); u.pollTimer = 0;
+        if (silent && u.modalPhase !== 'downloading') showUpdateToast();
+      }
     };
     u.pollTimer = setInterval(tick, 150); tick();
   }
@@ -3170,6 +3206,7 @@
     if (id) { try { await api.updateCancelDownload(id); } catch (e) { /* ignore */ } }
     u.download = { jobId: 0, state: 'cancelled', bytes: u.download.bytes || 0, total: u.download.total || 0, error: '', file: '', route: '' };
     if (u.modalPhase === 'downloading') openUpdateModal('offer');
+    else if (u.status === 'update') showUpdateToast();
   }
   async function applyUpdateNow() {
     const u = state.update;

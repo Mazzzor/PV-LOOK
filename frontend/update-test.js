@@ -126,13 +126,28 @@
       }
 
       if (phase === 'startup_silent') {
-        /* 不手动触发：等待启动后的后台静默检查 */
-        await waitUntil(() => st().status === 'update', 20000, 'background check found update');
+        /* 不手动触发：等待启动后的后台静默检查 + 后台自动下载更新包完成 */
+        await waitUntil(() => {
+          const x = st();
+          return x.status === 'update' && x.download.state === 'done' && !!x.download.file;
+        }, 30000, 'background check + silent download done');
         const s = st();
         check('toast_shown', s.toastVisible === true && s.toastText.indexOf('v0.0.9') !== -1 && s.latest === '0.0.9', s.toastText);
+        check('toast_restart_hint', s.toastText.indexOf('已下载') !== -1 && s.toastText.indexOf('重启') !== -1, s.toastText);
+        check('download_done', s.download.state === 'done' && s.download.bytes === s.download.total && s.download.bytes > 0, s.download);
         check('menu_badge', s.menuBadge === true, s);
         check('no_modal', s.modalOpen === false, s);
-        await api.updateTestWrite({ ok: true, phase: phase, checks: checks, latest: s.latest });
+        /* 点击已下载 toast → 直接打开 downloaded 阶段弹窗（立即重启更新 / 稍后 / 前往 Release 页） */
+        const toastEl = document.getElementById('update-toast');
+        check('toast_clickable', !!toastEl, null);
+        toastEl.click();
+        await waitUntil(() => { const x = st(); return x.modalOpen === true && x.modalPhase === 'downloaded'; }, 5000, 'downloaded modal from toast');
+        const m = st();
+        check('modal_apply_buttons', m.buttons.some((b) => b.id === 'upd-apply') && m.buttons.some((b) => b.id === 'upd-later') && m.buttons.some((b) => b.id === 'upd-release'), m.buttons);
+        check('modal_downloaded_text', m.modalText.indexOf('下载完成并通过校验') !== -1, m.modalText.slice(0, 200));
+        click('upd-later');
+        await waitUntil(() => st().modalOpen === false, 5000, 'modal closed');
+        await api.updateTestWrite({ ok: true, phase: phase, checks: checks, latest: s.latest, toastText: s.toastText, bytes: s.download.bytes });
         await api.quit();
         return;
       }

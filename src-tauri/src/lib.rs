@@ -368,6 +368,8 @@ pub fn run() {
     debug_log_line("run() entered"); let start = std::time::Instant::now();
     /* 后台缓存治理：窗口就绪约 1 秒后清理遗留 seek 临时文件并按配额清理 media-cache（不阻塞启动） */
     std::thread::spawn(|| {
+        /* 启动清理：旧版运行时资源（mpv-* / ffmpeg-*.exe）与更新临时残留，后台执行不阻塞启动 */
+        runtime::cleanup_stale(); update::cleanup_stale();
         std::thread::sleep(std::time::Duration::from_millis(1000)); video::cleanup_orphan_cache();
         video::maybe_prune_media_cache(false);
     });

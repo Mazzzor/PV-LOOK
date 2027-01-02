@@ -1,4 +1,4 @@
-# PV LOOK v0.0.4 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + ffmpeg 音频解码器（首次使用按需下载）· 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v0.0.5 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + ffmpeg 音频解码器（首次使用按需下载）· 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题的本地图片、视频、音频三合一查看器：顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 约 **4.4 MB**（0.0.4 起不再内嵌解码器资源）。首次播放视频/音频时按需下载 **原生 mpv 视频内核**（v0.42.0-269-gafd386480，`--wid` 子窗口 + `d3d11va` 硬解 + `gpu-next` D3D11 渲染，视频不再转码、不写媒体缓存）与 ffmpeg 9.0.2 静态解码器（音频转码/旧视频回退）到 `%LOCALAPPDATA%\PVLOOK\bin\`（zstd 压缩资产，校验 sha256/大小后解压）；离线可在 exe 同目录放置 `PVLOOK-Runtime\` 文件夹直接使用。
@@ -7,7 +7,14 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 > **版本号规则**：自 **v0.0.1** 起重新计数——小改动第三位 +0.0.1（如 0.0.9→0.0.10→0.0.11，不回进位；0.21.50 亦合法），大改动第二位 +0.1。更新比较沿用 `src-tauri/src/update.rs` 的 `parse_semver`（按数值逐段比较，支持多位段）。此前 v3.0.0 及更早的更新说明保留为历史记录。
 
-> **桥接发布说明**：当前版本 **0.0.4**（`PVLOOK-Portable-0.0.4.exe`，约 4.4 MB；运行时资源 mpv/ffmpeg 单独放在固定 Release tag **`runtime`**）。0.0.1 曾作为桥接版本发布在 Release tag **v3.0.1**（tag 与附件应用版本不同），用于保留旧版 v3.0.0 的更新通道；0.0.1 起的新版更新检查按 release 列表里的 `PVLOOK-Portable-<ver>.exe` 附件解析应用版本、只认 0.x 候选（忽略旧的 2.x/3.x release 以及非数字 tag 的 `runtime` 资源 Release）。0.0.2 发布为 Release tag **v0.0.2**，附件 `PVLOOK-Portable-0.0.2.exe`；0.0.3 发布为 Release tag **v0.0.3**，附件 `PVLOOK-Portable-0.0.3.exe`；0.0.4 发布为 Release tag **v0.0.4**，附件 `PVLOOK-Portable-0.0.4.exe`，运行时资源作为固定 tag `runtime` 的独立附件（`manifest.json` + 4 个 `pvlook-runtime-*.zst`）。**仍在使用 v3.0.0 的用户请尽快通过应用内更新提示升级，或手动下载新版 exe 替换。**
+> **桥接发布说明**：当前版本 **0.0.5**（`PVLOOK-Portable-0.0.5.exe`，约 4.4 MB；运行时资源 mpv/ffmpeg 单独放在固定 Release tag **`runtime`**）。0.0.1 曾作为桥接版本发布在 Release tag **v3.0.1**（tag 与附件应用版本不同），用于保留旧版 v3.0.0 的更新通道；0.0.1 起的新版更新检查按 release 列表里的 `PVLOOK-Portable-<ver>.exe` 附件解析应用版本、只认 0.x 候选（忽略旧的 2.x/3.x release 以及非数字 tag 的 `runtime` 资源 Release）。0.0.2 发布为 Release tag **v0.0.2**，附件 `PVLOOK-Portable-0.0.2.exe`；0.0.3 发布为 Release tag **v0.0.3**，附件 `PVLOOK-Portable-0.0.3.exe`；0.0.4 发布为 Release tag **v0.0.4**，附件 `PVLOOK-Portable-0.0.4.exe`，运行时资源作为固定 tag `runtime` 的独立附件（`manifest.json` + 4 个 `pvlook-runtime-*.zst`）；0.0.5 发布为 Release tag **v0.0.5**，附件 `PVLOOK-Portable-0.0.5.exe`（仍为小 exe，运行时资源继续复用固定 tag `runtime`）。**仍在使用 v3.0.0 的用户请尽快通过应用内更新提示升级，或手动下载新版 exe 替换。**
+
+**v0.0.5 更新（更新体验适配「小 exe + 运行时按需下载」：后台静默下载更新包、更新文案适配、旧运行时与更新残留自动清理）**：
+- **更新文案适配运行时拆分**：`frontend/app.js` 更新弹窗 `upd-meta` 注明「仅程序本体，不含运行时资源」；异步调用 `runtimeStatus()` 追加提示——本机 mpv/ffmpeg 都已就绪显示「本机运行时资源已缓存，更新后无需重新下载」，有缺失显示「首次播放对应媒体时会按需下载运行时资源」（不阻塞弹窗，原有 `upd-version` / `upd-notes` / `upd-meta` 字段与前缀不变）。
+- **后台静默自动下载更新**：启动后台检查发现新版本时仍点亮帮助菜单红点并显示 toast，同时在后台自动下载并校验更新包（不弹模态、不打断使用）。下载中 toast 显示「后台下载中…」，点击 toast/红点打开更新弹窗可查看进度或取消；下载并校验完成后 toast 变为「已下载，点击重启更新」，点击直接进入已下载弹窗（立即重启更新 / 稍后 / 前往 Release 页）；后台下载失败静默恢复为「发现新版本 vX · 点击查看」，点击进入 offer 弹窗可重试，不自动重启、不弹错误。手动「检查更新」流程（offer → 下载 → downloaded → 立即重启）保持不变；自动化/测试模式仍不跑后台检查。
+- **旧运行时与更新残留清理**：`src-tauri/src/runtime.rs` 新增 `cleanup_stale()` / `cleanup_stale_in()`：安装运行时成功后及应用启动（`lib.rs` 后台线程）清理 `<runtime_dir>` 下不属于当前构建的旧 `mpv-*` 目录与旧 `ffmpeg-*.exe`，只匹配这两种命名模式（不碰其它文件），`POT_MPV_PATH` / `POT_FFMPEG_PATH` 指向的条目保留，失败忽略。`src-tauri/src/update.rs` 新增 `cleanup_stale()`：启动时清理更新缓存目录残留的 `*.part`、`probe-*.json`、`apply-update-*.ps1` / `*.log`、`*.tmp`（运行中的下载任务文件不动）；`apply_update` 成功后的临时文件删除逻辑保留。
+- **验证**：前端 36/36；Rust 74/74（新增 `cleanup_stale_removes_old_runtime_keeps_current_and_unrelated`、`cleanup_stale_removes_update_temp_files_only`）；隐藏 e2e 55/55（release 与打包 `PVLOOK-Portable-0.0.5.exe` 均通过，consoleErrors=0）；update 9/9（`startup_silent` 扩展为等待后台下载完成，校验 toast 含版本号与可重启提示、下载状态 done、无弹窗、点击 toast 打开已下载弹窗且按钮齐全）；persist 4/4；perf 12/12。
+- **体积**：`PVLOOK-Portable-0.0.5.exe` 4,583,424 字节（4.37 MB），sha256 `27c39f53e650fdbdcdc03a2b0694213b032c2a02f79a93a76b35c78e99f1a0d6`。
 
 **v0.0.4 更新（彻底拆分运行时资源：主 exe 不再内嵌 mpv / ffmpeg，首次使用按需下载；更新只下小 exe）**：
 - **主 exe 体积**：`PVLOOK-Portable-0.0.4.exe` 由 83.95 MB 降到 **4.36 MB**（4,576,768 字节）；mpv（zstd 47.1 MB）与 ffmpeg（zstd 34.5 MB）不再内嵌，日常更新只下载这个小 exe。
