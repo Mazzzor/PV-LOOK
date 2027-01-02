@@ -69,6 +69,8 @@ pub fn mpv_path() -> Result<PathBuf, String> {
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
         pub fn GetProcessTimes(h: *mut c_void, creation: *mut FILETIME, exit: *mut FILETIME, kernel: *mut FILETIME, user: *mut FILETIME) -> i32;
         pub fn CloseHandle(h: *mut c_void) -> i32; pub fn K32GetProcessMemoryInfo(h: *mut c_void, pmc: *mut PMC, cb: u32) -> i32;
+        pub fn GetCurrentThreadId() -> u32; pub fn OpenThread(access: u32, inherit: i32, tid: u32) -> *mut c_void;
+        pub fn TerminateThread(h: *mut c_void, code: u32) -> i32;
     }
 }
 fn child_stats(ctx: &Ctx) -> (Option<f64>, Option<f64>) {
@@ -116,6 +118,7 @@ fn child_stats(ctx: &Ctx) -> (Option<f64>, Option<f64>) {
     extern "system" {
         pub fn CreateWindowExW(ex_style: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: HWND, menu: *mut c_void, inst: *mut c_void, param: *mut c_void) -> HWND;
         pub fn DestroyWindow(hwnd: HWND) -> i32; pub fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
+        pub fn PostQuitMessage(code: i32); pub fn PostThreadMessageW(tid: u32, msg: u32, wparam: usize, lparam: isize) -> i32;
         pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32; pub fn GetModuleHandleW(name: *const u16) -> *mut c_void;
         pub fn IsWindow(hwnd: HWND) -> i32;
         pub fn GetMessageW(msg: *mut MSG, hwnd: HWND, min: u32, max: u32) -> i32;
@@ -139,6 +142,11 @@ const CHILD_CLASS: &str = "PVLookMpvChild";
 static WV_TARGET: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static PARENT_MAIN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 static CLASS_REG: OnceLock<()> = OnceLock::new();
+/* 子窗口消息泵线程：销毁必须回到创建线程（PostMessage WM_CLOSE → WndProc DestroyWindow + PostQuitMessage） */
+#[cfg(windows)]
+static PUMP_TID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(windows)]
+static PUMP_DONE: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
 #[cfg(windows)]
 fn target_wv() -> isize {
     let wv = WV_TARGET.load(Ordering::SeqCst);
@@ -169,6 +177,14 @@ unsafe extern "system" fn child_wnd_proc(hwnd: win::HWND, msg: u32, wparam: usiz
             /* 滚轮：lParam 本身是屏幕坐标，原样转发 */
             let wv = target_wv();
             if wv != 0 && wv != hwnd as isize { PostMessageW(wv as HWND, msg, wparam, lparam); }
+            0
+        }
+        0x0010 => { /* WM_CLOSE：在消息泵线程内销毁子窗口 */
+            DestroyWindow(hwnd);
+            0
+        }
+        0x0002 => { /* WM_DESTROY：退出消息循环，泵线程结束 */
+            PostQuitMessage(0);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -214,19 +230,50 @@ fn find_webview_hwnd(parent: isize) -> isize {
 }
 #[cfg(not(windows))]
 fn find_webview_hwnd(_parent: isize) -> isize { 0 }
+#[cfg(windows)]
+extern "system" fn enum_z_cb(hwnd: win::HWND, lparam: isize) -> i32 {
+    use win::*;
+    let list = unsafe { &mut *(lparam as *mut Vec<(isize, String)>) };
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    let name = if n > 0 { String::from_utf16_lossy(&buf[..n as usize]) } else { String::new() };
+    list.push((hwnd as isize, name));
+    1
+}
+/* 枚举主窗口子窗口 Z 序（从顶到底）：mpv 子窗口是否排在 WebView2 宿主 WRY_WEBVIEW 之前 */
+#[cfg(windows)]
+fn mpv_above_webview(hwnd: isize) -> bool {
+    use win::*;
+    let parent = PARENT_MAIN.load(Ordering::SeqCst);
+    if parent == 0 || hwnd == 0 { return false; }
+    let mut list: Vec<(isize, String)> = Vec::new();
+    unsafe { EnumChildWindows(parent as HWND, enum_z_cb, &mut list as *mut _ as isize); }
+    let ci = list.iter().position(|(h, _)| *h == hwnd);
+    let wi = list.iter().position(|(_, n)| n == "WRY_WEBVIEW");
+    match (ci, wi) {
+        (Some(c), Some(w)) => c < w,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+#[cfg(not(windows))]
+fn mpv_above_webview(_hwnd: isize) -> bool { false }
 fn create_child_window(parent: isize) -> Result<isize, String> {
     #[cfg(windows)]
     {
         /* 子窗口由独立消息泵线程创建并持有：异步命令在线程池执行，跨线程 SetWindowPos/ShowWindow 的同步消息需要窗口线程持续抽消息 */
         register_child_class();
         let (tx, rx) = mpsc::channel::<Result<isize, String>>();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        *lk(&PUMP_DONE) = Some(done_rx);
         std::thread::spawn(move || {
             use win::*;
+            PUMP_TID.store(unsafe { win_ps::GetCurrentThreadId() }, Ordering::SeqCst);
             let cls: Vec<u16> = CHILD_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
             let ex = 0x0000_0020u32 | 0x0800_0000u32; // WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
             let style = 0x4000_0000u32 | 0x0200_0000u32 | 0x0400_0000u32; // WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS
             let h = unsafe { CreateWindowExW(ex, cls.as_ptr(), std::ptr::null(), style, 0, 0, 16, 16, parent as HWND, std::ptr::null_mut(), GetModuleHandleW(std::ptr::null()), std::ptr::null_mut()) };
-            if h.is_null() { let _ = tx.send(Err("创建 mpv 子窗口失败".into())); return; }
+            if h.is_null() { let _ = tx.send(Err("创建 mpv 子窗口失败".into())); PUMP_TID.store(0, Ordering::SeqCst); let _ = done_tx.send(()); return; }
             let _ = tx.send(Ok(h as isize));
             unsafe {
                 let mut msg: MSG = std::mem::zeroed();
@@ -234,6 +281,8 @@ fn create_child_window(parent: isize) -> Result<isize, String> {
                     TranslateMessage(&msg); DispatchMessageW(&msg);
                 }
             }
+            PUMP_TID.store(0, Ordering::SeqCst);
+            let _ = done_tx.send(());
         });
         rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "创建 mpv 子窗口超时".to_string())?
     }
@@ -245,7 +294,13 @@ fn show_child(hwnd: isize, visible: bool) {
     unsafe {
         use win::*;
         if hwnd == 0 { return; }
-        ShowWindow(hwnd as HWND, if visible { 4 } else { 0 }); /* 4 = SW_SHOWNOACTIVATE */
+        if visible {
+            ShowWindow(hwnd as HWND, 4); /* 4 = SW_SHOWNOACTIVATE */
+            /* 显示时显式置顶到兄弟窗口最上层，确保盖在 WebView2 之上 */
+            SetWindowPos(hwnd as HWND, std::ptr::null_mut(), 0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010 | 0x0040); // NOMOVE|NOSIZE|NOACTIVATE|SHOWWINDOW
+        } else {
+            ShowWindow(hwnd as HWND, 0);
+        }
     }
     #[cfg(not(windows))] { let _ = (hwnd, visible); }
 }
@@ -254,13 +309,31 @@ fn move_child(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
     unsafe {
         use win::*;
         if hwnd == 0 { return; }
-        SetWindowPos(hwnd as HWND, std::ptr::null_mut(), x, y, w.max(1), h.max(1), 0x0010 | 0x0004); // NOACTIVATE|NOZORDER
+        /* 不带 NOZORDER：hWndInsertAfter=null(HWND_TOP) 每次可见移动都置顶，避免被 WebView2 重新盖住 */
+        SetWindowPos(hwnd as HWND, std::ptr::null_mut(), x, y, w.max(1), h.max(1), 0x0010 | 0x0040); // NOACTIVATE|SHOWWINDOW
     }
     #[cfg(not(windows))] { let _ = (hwnd, x, y, w, h); }
 }
 fn destroy_child(hwnd: isize) {
     #[cfg(windows)]
-    if hwnd != 0 { unsafe { win::DestroyWindow(hwnd as win::HWND); } }
+    unsafe {
+        use win::*;
+        if hwnd == 0 { return; }
+        /* 窗口在消息泵线程创建：PostMessage WM_CLOSE 让该线程 DestroyWindow + PostQuitMessage */
+        PostMessageW(hwnd as HWND, 0x0010, 0, 0);
+        let done = lk(&PUMP_DONE).take();
+        if let Some(rx) = done {
+            if rx.recv_timeout(Duration::from_secs(2)).is_err() {
+                /* 超时强制：终止泵线程并兜底销毁窗口 */
+                let tid = PUMP_TID.swap(0, Ordering::SeqCst);
+                if tid != 0 {
+                    let h = win_ps::OpenThread(0x0001, 0, tid); // THREAD_TERMINATE
+                    if !h.is_null() { win_ps::TerminateThread(h, 0); win_ps::CloseHandle(h); }
+                }
+                if IsWindow(hwnd as HWND) != 0 { DestroyWindow(hwnd as HWND); }
+            }
+        }
+    }
     #[cfg(not(windows))] { let _ = hwnd; }
 }
 #[derive(Default, Clone)] struct MState {
@@ -639,6 +712,7 @@ pub fn get_state() -> Value {
         "fileFormat": st.file_format, "hwdec": st.hwdec, "volume": st.volume, "muted": st.muted, "speed": st.speed,
         "eof": st.eof, "subtitleText": st.sub_text, "subtitleVisible": st.sub_visible, "subtitleLabel": sub_label,
         "subtitleCount": sub_count, "tracks": tracks, "trackSeq": 0, "error": st.error, "cpuSec": cpu_sec, "workingSetMB": ws_mb,
+        "aboveWebview": mpv_above_webview(*lk(&ctx.hwnd)),
     })
 }
 pub fn stop() -> Value {

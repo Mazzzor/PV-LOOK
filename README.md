@@ -1,4 +1,4 @@
-# PV LOOK v0.0.2 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + 内置 ffmpeg 音频解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v0.0.3 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + 内置 ffmpeg 音频解码器 · 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题的本地图片、视频、音频三合一查看器：顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条。
 Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 **原生 mpv 视频内核**（v0.42.0-269-gafd386480，`--wid` 子窗口 + `d3d11va` 硬解 + `gpu-next` D3D11 渲染，视频不再转码、不写媒体缓存）与 ffmpeg 9.0.2 静态解码器（音频转码/旧视频回退；均 zstd 压缩、按需解压）。
@@ -7,7 +7,13 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 > **版本号规则**：自 **v0.0.1** 起重新计数——小改动第三位 +0.0.1（如 0.0.9→0.0.10→0.0.11，不回进位；0.21.50 亦合法），大改动第二位 +0.1。更新比较沿用 `src-tauri/src/update.rs` 的 `parse_semver`（按数值逐段比较，支持多位段）。此前 v3.0.0 及更早的更新说明保留为历史记录。
 
-> **桥接发布说明**：当前版本 **0.0.2**（`PVLOOK-Portable-0.0.2.exe`）。0.0.1 曾作为桥接版本发布在 Release tag **v3.0.1**（tag 与附件应用版本不同），用于保留旧版 v3.0.0 的更新通道；0.0.1 起的新版更新检查按 release 列表里的 `PVLOOK-Portable-<ver>.exe` 附件解析应用版本、只认 0.x 候选（忽略旧的 2.x/3.x release）。0.0.2 发布为 Release tag **v0.0.2**，附件 `PVLOOK-Portable-0.0.2.exe`；0.0.1 用户检查更新会看到 0.0.2 并可升级。**仍在使用 v3.0.0 的用户请尽快通过应用内更新提示升级，或手动下载新版 exe 替换。**
+> **桥接发布说明**：当前版本 **0.0.3**（`PVLOOK-Portable-0.0.3.exe`）。0.0.1 曾作为桥接版本发布在 Release tag **v3.0.1**（tag 与附件应用版本不同），用于保留旧版 v3.0.0 的更新通道；0.0.1 起的新版更新检查按 release 列表里的 `PVLOOK-Portable-<ver>.exe` 附件解析应用版本、只认 0.x 候选（忽略旧的 2.x/3.x release）。0.0.2 发布为 Release tag **v0.0.2**，附件 `PVLOOK-Portable-0.0.2.exe`；0.0.3 发布为 Release tag **v0.0.3**，附件 `PVLOOK-Portable-0.0.3.exe`，0.0.2 及更早用户检查更新会看到 0.0.3 并可升级。**仍在使用 v3.0.0 的用户请尽快通过应用内更新提示升级，或手动下载新版 exe 替换。**
+
+**v0.0.3 更新（修复 0.0.2 播放所有视频黑屏：mpv 子窗口被 WebView2 盖住）**：
+- **根因**：0.0.2 性能修复把 `mpv::move_child` 的 `SetWindowPos` 改成 `SWP_NOACTIVATE|SWP_NOZORDER`（0.0.1 为 `SWP_NOACTIVATE|SWP_SHOWWINDOW`，不带 `NOZORDER`、`hWndInsertAfter=null(HWND_TOP)` 即置顶），`show_child` 的 `ShowWindow(SW_SHOWNOACTIVATE)` 也不改 Z 序；mpv 子窗口 `PVLookMpvChild` 在同级子窗口 Z 序里掉到 `WRY_WEBVIEW` 之下，被不透明 WebView2（video-layer 黑底）盖住，播放任何视频都是黑屏。e2e 未发现是因为隐藏窗口 + `mpv_screenshot` 走 mpv 内部抓帧，不依赖窗口层级。
+- **修复**：`src-tauri/src/mpv.rs`：`move_child` 恢复 `SetWindowPos(hwnd, null(HWND_TOP), x, y, w, h, SWP_NOACTIVATE|SWP_SHOWWINDOW)`（去掉 `SWP_NOZORDER`），每次可见 `set_rect` 都保证子窗口置顶；`show_child(visible=true)` 显示后追加 `SetWindowPos(HWND_TOP, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)`；保留 0.0.2 的 rAF 合并/去重与鼠标/滚轮 WndProc 转发逻辑不动。`mpv_get_state` 新增 `aboveWebview` 字段（`EnumChildWindows` 枚举主窗口直接子窗口 Z 序，判断 `PVLookMpvChild` 在 `WRY_WEBVIEW` 之上），`frontend/selftest.js` 的 `video_mixed_list` 步骤加入断言防回归。顺带修复 `destroy_child` 跨线程：子窗口由消息泵线程创建，`shutdown` 改为 `PostMessage(WM_CLOSE)`，在 WndProc 中 `DestroyWindow` + `PostQuitMessage` 让泵线程退出，并等待线程结束（2s 超时则 `TerminateThread` 强制回收并兜底销毁窗口），修复退出时从 tokio 线程调用 `DestroyWindow` 失败导致的窗口/线程泄漏。
+- **验证**：Rust 69/69；前端 36/36；隐藏 e2e 55/55（release 与打包 `PVLOOK-Portable-0.0.3.exe` 均通过，consoleErrors=0；`video_mixed_list` 的 `aboveWebview=true`，`mpv_no_residual` 0 个残留 mpv 进程）；update 9/9；隐藏窗口播放中枚举主窗口直接子窗口 Z 序（顶→底）：`PVLookMpvChild` → `TAURI_DRAG_RESIZE_BORDERS` → `WRY_WEBVIEW`（0.0.2 中 `PVLookMpvChild` 在最底）。
+- **体积**：`PVLOOK-Portable-0.0.3.exe` 88,026,112 字节（83.95 MB），sha256 `377db9cdecaa88e1846631e9aca3ebd4bc6ace027de9d6166b2392770fa63750`。
 
 **v0.0.2 更新（修复视频播放中拖动窗口缩放非常卡顿；修复视频区滚轮音量/鼠标点击被 mpv 子窗口吞掉）**：
 - **根因**：播放视频时拖动窗口缩放，前端每个 `resize` 事件 + `ResizeObserver` 回调都同步 `relayout → getBoundingClientRect → mpv_set_rect` IPC（每秒几十次、无合并、无去重）；Rust `mpv::set_rect` 对同一矩形连续 `MoveWindow + SetWindowPos`（两次 WM_SIZE），且每次都 `ShowWindow`；mpv 命令为同步 `#[tauri::command]`（主线程执行），`SetWindowPos` 跨进程等待 mpv 窗口线程，mpv `gpu-next` 每次 WM_SIZE 重建 D3D11 swapchain 时堆积事件卡住主线程；每 80ms 的 `mpv_get_state` 内还同步查询 `time-pos`（阻塞主线程最多 4s）。
@@ -222,17 +228,17 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-0.0.2.exe`（单文件，**88,024,576 字节 = 83.95 MB**，sha256 `80a17c1ab234c979fe0660bb4c5ebe85230e826de79c8e7481d89f9cd4707156`；旧版 `PVLOOK-Portable-0.0.1.exe` 仍保留在 `dist/`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-0.0.3.exe`（单文件，**88,026,112 字节 = 83.95 MB**，sha256 `377db9cdecaa88e1846631e9aca3ebd4bc6ace027de9d6166b2392770fa63750`；旧版 `PVLOOK-Portable-0.0.2.exe`、`PVLOOK-Portable-0.0.1.exe` 仍保留在 `dist/`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
 - **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除；默认配额 2 GiB，超出自动按 mtime 清理旧文件，最近 30 分钟访问过的文件保留；每个缓存带 `<key>.done` sidecar，无 sidecar 或大小不符的半截缓存不会被误用并会被自动清理；「文件 → 清空媒体缓存」可手动全清；可用 `POT_MEDIA_CACHE_DIR` / `POT_MEDIA_CACHE_MB` 覆盖目录与配额）。
 - **命令行传路径**（图片、视频、音频、文件夹均可）：
   ```bat
-  PVLOOK-Portable-0.0.2.exe "D:\pics\photo.png"
-  PVLOOK-Portable-0.0.2.exe "D:\videos\movie.mkv"
-  PVLOOK-Portable-0.0.2.exe "D:\music\song.flac"
-  PVLOOK-Portable-0.0.2.exe "D:\pics"
+  PVLOOK-Portable-0.0.3.exe "D:\pics\photo.png"
+  PVLOOK-Portable-0.0.3.exe "D:\videos\movie.mkv"
+  PVLOOK-Portable-0.0.3.exe "D:\music\song.flac"
+  PVLOOK-Portable-0.0.3.exe "D:\pics"
   ```
 - **重新打包**：
   ```bash
@@ -254,7 +260,7 @@ cd <project>
 npm run fetch:ffmpeg                                # 获取内嵌解码器（vendor/ffmpeg 已存在时跳过）
 cargo build --manifest-path src-tauri/Cargo.toml --release
 # 产物：src-tauri/target/release/pv-look.exe（或 $CARGO_TARGET_DIR/release/pv-look.exe）
-./dist/PVLOOK-Portable-0.0.2.exe "D:\pics\photo.png"
+./dist/PVLOOK-Portable-0.0.3.exe "D:\pics\photo.png"
 ```
 
 环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）；`POT_MEDIA_CACHE_DIR=<目录>` 覆盖媒体缓存目录（测试隔离）；`POT_MEDIA_CACHE_MB=<MB>` 覆盖缓存配额（默认 2048）；`POT_PROBE_TIMEOUT_MS=<ms>` 覆盖媒体探测/字幕提取超时（默认 15000/30000，夹取 1000–120000）；`POT_JOB_TIMEOUT_MS=<ms>` 覆盖转码任务总时长上限；`POT_FOLDER_ITEM_LIMIT=<n>` 覆盖单目录媒体条目上限（默认 50000）；`POT_TREE_DATA_MAX_NODES=<n>` 覆盖目录树已加载折叠节点内存上限（默认 400，钳制 5–100000）；`POT_HWDEC=<auto|0|off|none|software|d3d11va|cuda|qsv|dxva2>` 控制旧 ffmpeg 转码回退路径的硬件解码；`POT_USE_MPV=0` 禁用 mpv 内核回退旧 ffmpeg 视频路径（默认启用）；`POT_MPV_HWDEC=<d3d11va|no|...>` 覆盖 mpv hwdec（默认 d3d11va）；`POT_MPV_PATH=<mpv.exe>` 指定外置 mpv（构建/运行均可用）。
@@ -448,7 +454,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 ├─ vendor/ffmpeg/            # 构建用 ffmpeg.exe（gitignore）
 ├─ docs/                     # perf-report.md、perf-v2.2.json、perf-v2.1.json、perf-tauri.json(v2.0.0)、startup-*.json、selftest-report.json、packaged-smoke.json
 ├─ test/                     # test/.data 测试数据（gitignore）
-├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-0.0.2.exe、PVLOOK-Portable-0.0.1.exe、PVLOOK-Portable-3.0.0.exe、v2.12.3 及更早 exe、archive/ 旧 Electron 1.x exe
+├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-0.0.3.exe、PVLOOK-Portable-0.0.2.exe、PVLOOK-Portable-0.0.1.exe、PVLOOK-Portable-3.0.0.exe、v2.12.3 及更早 exe、archive/ 旧 Electron 1.x exe
 ├─ package.json / LICENSE / README.md
 ```
 

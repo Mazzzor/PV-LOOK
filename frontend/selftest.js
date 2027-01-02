@@ -1086,7 +1086,10 @@
       s = await snap();
       assert(s.subtitleItems.indexOf('02-clip.srt') !== -1 && s.subtitleEnabled === true, 'subtitle item ' + JSON.stringify(s.subtitleItems));
       assert(s.subtitleLabel === '02-clip.srt', 'subtitle label ' + s.subtitleLabel);
-      return { count: s.count, duration: s.videoDuration, subtitle: s.subtitleLabel };
+      /* 回归：mpv 子窗口必须位于 WebView2 宿主（WRY_WEBVIEW）之上，否则视频被盖住黑屏 */
+      const mst = await window.potApi.mpvGetState();
+      assert(mst && mst.aboveWebview === true, 'mpv child above webview z-order ' + JSON.stringify({ aboveWebview: mst && mst.aboveWebview }));
+      return { count: s.count, duration: s.videoDuration, subtitle: s.subtitleLabel, aboveWebview: mst.aboveWebview };
     });
 
     await step('video_playback_controls', async () => {
