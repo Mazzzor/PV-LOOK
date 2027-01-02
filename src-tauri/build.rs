@@ -52,12 +52,14 @@ fn main() {
             if !out_dir.join("ffmpeg.hash").exists() || !fresh {
                 let _ = std::fs::write(out_dir.join("ffmpeg.hash"), &hash);
             }
+            let _ = std::fs::write(out_dir.join("ffmpeg.size"), size.to_string());
             embedded = true;
         }
     }
     if !embedded {
         let _ = std::fs::File::create(&zst_path);
-        println!("cargo:warning=未找到 vendor/ffmpeg/ffmpeg.exe（可运行 node scripts/fetch-ffmpeg.js 获取），本次构建不内置视频解码器");
+        let _ = std::fs::write(out_dir.join("ffmpeg.size"), "0");
+        println!("cargo:warning=未找到 vendor/ffmpeg/ffmpeg.exe（可运行 node scripts/fetch-ffmpeg.js 获取），本次构建无 ffmpeg 资源");
     }
     println!("cargo:rustc-env=POT_FFMPEG_EMBEDDED={}", if embedded { "1" } else { "0" });
     println!("cargo:rustc-env=POT_FFMPEG_SIZE={}", size);
@@ -92,10 +94,18 @@ fn main() {
         }
     };
     let (mpv_ok, mpv_size, mpv_hash) = compress_file(&mpv_exe, &out_dir.join("mpv.zst"), 3);
-    let _ = compress_file(&mpv_dll, &out_dir.join("mpv_dll.zst"), 3);
-    let _ = compress_file(&mpv_fonts, &out_dir.join("mpv_fonts.zst"), 3);
+    let (dll_ok, dll_size, dll_hash) = compress_file(&mpv_dll, &out_dir.join("mpv_dll.zst"), 3);
+    let (fonts_ok, fonts_size, fonts_hash) = compress_file(&mpv_fonts, &out_dir.join("mpv_fonts.zst"), 3);
+    /* 发版资源脚本（scripts/build-runtime.js）读取 OUT_DIR 的 hash/size 文件生成 manifest.json 与资产文件名 */
+    let _ = std::fs::write(out_dir.join("mpv.hash"), &mpv_hash);
+    let _ = std::fs::write(out_dir.join("mpv.size"), mpv_size.to_string());
+    let _ = std::fs::write(out_dir.join("mpv_dll.hash"), &dll_hash);
+    let _ = std::fs::write(out_dir.join("mpv_dll.size"), dll_size.to_string());
+    let _ = std::fs::write(out_dir.join("mpv_fonts.hash"), &fonts_hash);
+    let _ = std::fs::write(out_dir.join("mpv_fonts.size"), fonts_size.to_string());
+    let _ = (dll_ok, fonts_ok);
     if !mpv_ok {
-        println!("cargo:warning=未找到 vendor/mpv/mpv.exe（可设置 POT_MPV_PATH），本次构建不内置 mpv 内核，视频将回退 ffmpeg 转码");
+        println!("cargo:warning=未找到 vendor/mpv/mpv.exe（可设置 POT_MPV_PATH），本次构建无 mpv 资源");
     }
     println!("cargo:rustc-env=POT_MPV_EMBEDDED={}", if mpv_ok { "1" } else { "0" });
     println!("cargo:rustc-env=POT_MPV_SIZE={}", mpv_size);

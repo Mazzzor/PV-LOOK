@@ -7,6 +7,7 @@ mod imgserver;
 mod mpv;
 mod natural;
 mod pick;
+mod runtime;
 mod settings;
 mod update;
 mod video;
@@ -23,6 +24,12 @@ pub struct AppState {
     pub update_config: Option<Value>, pub argv_paths: Vec<String>, pub always_on_top: Mutex<bool>, pub ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 fn lk<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+/* 测试中修改进程级环境变量（POT_RUNTIME_DIR / POT_MPV_PATH 等）时串行化，避免并行用例互相干扰 */
+#[cfg(test)]
+pub(crate) fn env_test_lock() -> &'static std::sync::Mutex<()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    &L
+}
 fn parse_tree_data_max_nodes(value: Option<&str>) -> usize {
     match value.and_then(|s| s.trim().parse::<usize>().ok()) { Some(n) => n.clamp(5, 100_000), None => 400 }
 }
@@ -332,6 +339,11 @@ fn finish_fail(report: Value, out: &Option<PathBuf>) {
 #[tauri::command] fn update_cancel_download(id: u32) -> bool { update::cancel_download(id); true }
 #[tauri::command] fn update_apply(new_file: String, target_override: Option<String>) -> Value { update::apply_update(&new_file, target_override) }
 #[tauri::command] fn open_external(url: String) -> bool { update::open_external(&url) }
+#[tauri::command] fn runtime_status() -> Value { runtime::runtime_status() }
+#[tauri::command] fn runtime_download_start(kind: String, proxy_pref: Option<String>) -> Value {
+    runtime::start_runtime_download(&kind, &proxy_pref.unwrap_or_else(|| "auto".into()))
+}
+#[tauri::command] fn runtime_download_status(job_id: u32) -> Value { runtime::runtime_download_status(job_id) }
 #[tauri::command] fn persist_write(state: State<AppState>, report: Value) -> bool { exit_cleanup(); write_report(&state.persist_out, &report) }
 #[tauri::command] fn persist_fail(state: State<AppState>, report: Value) { finish_fail(report, &state.persist_out); }
 #[tauri::command] fn audio_meta(path: String) -> Value { audio_meta::read_meta(&path) }
@@ -406,7 +418,7 @@ pub fn run() {
             mpv_set_subtitle, mpv_get_state, mpv_stop, mpv_screenshot, mpv_shutdown, video_prepare, clear_media_cache,
             video_job, video_cancel, audio_meta, media_codecs, file_info, persist_write, persist_fail, update_test_write,
             update_test_fail, update_check, update_download, update_download_status, update_cancel_download, update_apply,
-            open_external, window_probe, window_set_size, window_move_to, window_move_to_top, rename_image, trash_image,
+            open_external, runtime_status, runtime_download_start, runtime_download_status, window_probe, window_set_size, window_move_to, window_move_to_top, rename_image, trash_image,
             reveal, pick_file, pick_folder, save_settings, flush_settings, save_window_state, set_always_on_top, app_memory,
             smoke_snapshot, selftest_done, perf_done, path_exists, remove_tree, debug_log, emit_open_paths
         ])

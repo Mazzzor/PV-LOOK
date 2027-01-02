@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 const cp = require('child_process');
 const { prepare } = require('./fixtures');
-const { findExe } = require('./exe-path');
+const { findExe, runtimeEnv } = require('./exe-path');
 
 const ROOT = path.join(__dirname, '..');
 const args = process.argv.slice(2);

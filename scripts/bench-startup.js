@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const cp = require('child_process');
-const { findExe } = require('./exe-path');
+const { findExe, runtimeEnv } = require('./exe-path');
 
 const ROOT = path.join(__dirname, '..');
 const args = process.argv.slice(2);
@@ -31,7 +31,7 @@ const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length 
       prefs: { lastFolder: sampleDir, lastFile: null, slideshowIntervalMs: 3000, sidebarVisible: true, wheelMode: 'zoom', sortMode: 'name-asc', treeRoots: [sampleDir], hiddenFolders: [] },
     }));
     const outFile = path.join(userData, 'ready.json');
-    const env = Object.assign({}, process.env, { POT_HIDE_WINDOW: '1', POT_USER_DATA: userData, POT_STARTUP_OUT: outFile });
+    const env = Object.assign({}, process.env, runtimeEnv(userData), { POT_HIDE_WINDOW: '1', POT_USER_DATA: userData, POT_STARTUP_OUT: outFile });
     const t0 = Date.now();
     const child = cp.spawn(exe, [], { env, stdio: 'ignore', windowsHide: true });
     let wall = null;

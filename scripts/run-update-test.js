@@ -11,7 +11,7 @@ const os = require('os');
 const http = require('http');
 const cp = require('child_process');
 const crypto = require('crypto');
-const { findExe } = require('./exe-path');
+const { findExe, runtimeEnv } = require('./exe-path');
 
 const ROOT = path.join(__dirname, '..');
 const argv = process.argv.slice(2);
@@ -129,7 +129,7 @@ function runPhase(exe, opts) {
   return new Promise((resolve) => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'pvupd-user-'));
     const outFile = path.join(userData, 'report.json');
-    const env = Object.assign({}, process.env, {
+    const env = Object.assign({}, process.env, runtimeEnv(userData), {
       POT_HIDE_WINDOW: '1',
       POT_USER_DATA: userData,
       POT_MEDIA_CACHE_DIR: path.join(userData, 'media-cache'),

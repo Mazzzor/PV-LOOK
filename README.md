@@ -1,13 +1,22 @@
-# PV LOOK v0.0.3 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + 内置 ffmpeg 音频解码器 · 资源管理器播放列表面板 · 免安装单文件）
+# PV LOOK v0.0.4 —— Windows 图片视频音频三合一查看器（Tauri 2 · Rust 后端 · 原生 mpv 视频内核 + ffmpeg 音频解码器（首次使用按需下载）· 资源管理器播放列表面板 · 免安装单文件）
 
 深色主题的本地图片、视频、音频三合一查看器：顶部标题/菜单栏/信息条 + 中间黑底画面区 + 右侧播放列表面板 + 底部控制条/进度条。
-Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 内嵌 **原生 mpv 视频内核**（v0.42.0-269-gafd386480，`--wid` 子窗口 + `d3d11va` 硬解 + `gpu-next` D3D11 渲染，视频不再转码、不写媒体缓存）与 ffmpeg 9.0.2 静态解码器（音频转码/旧视频回退；均 zstd 压缩、按需解压）。
+Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 exe 约 **4.4 MB**（0.0.4 起不再内嵌解码器资源）。首次播放视频/音频时按需下载 **原生 mpv 视频内核**（v0.42.0-269-gafd386480，`--wid` 子窗口 + `d3d11va` 硬解 + `gpu-next` D3D11 渲染，视频不再转码、不写媒体缓存）与 ffmpeg 9.0.2 静态解码器（音频转码/旧视频回退）到 `%LOCALAPPDATA%\PVLOOK\bin\`（zstd 压缩资产，校验 sha256/大小后解压）；离线可在 exe 同目录放置 `PVLOOK-Runtime\` 文件夹直接使用。
 
 > **更名说明**：本应用原名「Pot 看图 / PotImageViewer」，自 v2.2.0 起改名 **PV LOOK**，GitHub 仓库同步改名为 [`Mazzzor/PV-LOOK`](https://github.com/Mazzzor/PV-LOOK)（旧链接自动重定向）。历史 tag 与 Release（v1.3.0 / v2.0.0 / v2.1.0 / v2.2.0）保留不变。
 
 > **版本号规则**：自 **v0.0.1** 起重新计数——小改动第三位 +0.0.1（如 0.0.9→0.0.10→0.0.11，不回进位；0.21.50 亦合法），大改动第二位 +0.1。更新比较沿用 `src-tauri/src/update.rs` 的 `parse_semver`（按数值逐段比较，支持多位段）。此前 v3.0.0 及更早的更新说明保留为历史记录。
 
-> **桥接发布说明**：当前版本 **0.0.3**（`PVLOOK-Portable-0.0.3.exe`）。0.0.1 曾作为桥接版本发布在 Release tag **v3.0.1**（tag 与附件应用版本不同），用于保留旧版 v3.0.0 的更新通道；0.0.1 起的新版更新检查按 release 列表里的 `PVLOOK-Portable-<ver>.exe` 附件解析应用版本、只认 0.x 候选（忽略旧的 2.x/3.x release）。0.0.2 发布为 Release tag **v0.0.2**，附件 `PVLOOK-Portable-0.0.2.exe`；0.0.3 发布为 Release tag **v0.0.3**，附件 `PVLOOK-Portable-0.0.3.exe`，0.0.2 及更早用户检查更新会看到 0.0.3 并可升级。**仍在使用 v3.0.0 的用户请尽快通过应用内更新提示升级，或手动下载新版 exe 替换。**
+> **桥接发布说明**：当前版本 **0.0.4**（`PVLOOK-Portable-0.0.4.exe`，约 4.4 MB；运行时资源 mpv/ffmpeg 单独放在固定 Release tag **`runtime`**）。0.0.1 曾作为桥接版本发布在 Release tag **v3.0.1**（tag 与附件应用版本不同），用于保留旧版 v3.0.0 的更新通道；0.0.1 起的新版更新检查按 release 列表里的 `PVLOOK-Portable-<ver>.exe` 附件解析应用版本、只认 0.x 候选（忽略旧的 2.x/3.x release 以及非数字 tag 的 `runtime` 资源 Release）。0.0.2 发布为 Release tag **v0.0.2**，附件 `PVLOOK-Portable-0.0.2.exe`；0.0.3 发布为 Release tag **v0.0.3**，附件 `PVLOOK-Portable-0.0.3.exe`；0.0.4 发布为 Release tag **v0.0.4**，附件 `PVLOOK-Portable-0.0.4.exe`，运行时资源作为固定 tag `runtime` 的独立附件（`manifest.json` + 4 个 `pvlook-runtime-*.zst`）。**仍在使用 v3.0.0 的用户请尽快通过应用内更新提示升级，或手动下载新版 exe 替换。**
+
+**v0.0.4 更新（彻底拆分运行时资源：主 exe 不再内嵌 mpv / ffmpeg，首次使用按需下载；更新只下小 exe）**：
+- **主 exe 体积**：`PVLOOK-Portable-0.0.4.exe` 由 83.95 MB 降到 **4.36 MB**（4,576,768 字节）；mpv（zstd 47.1 MB）与 ffmpeg（zstd 34.5 MB）不再内嵌，日常更新只下载这个小 exe。
+- **按需下载**：首次播放视频需要下载视频内核（约 48MB：`mpv.exe` + `d3dcompiler_43.dll` + `mpv\fonts.conf`），首次播放音频需要下载音频解码器（约 35MB：`ffmpeg.exe`）；弹窗显示进度条/百分比/字节，失败可「重试」或「前往 Release 页」。下载到 `%LOCALAPPDATA%\PVLOOK\bin\`（mpv：`mpv-v0.42.0-269-gafd386480-<hash>\`，ffmpeg：`ffmpeg-9.0.2-<hash>.exe`），完成后仅需一次。Rust 新增 `runtime.rs`（`runtime_status` / `runtime_download_start` / `runtime_download_status`）：从固定 Release tag **`runtime`** 读取 `manifest.json`（`schema:1`，各资产 `name/sha256/size/rawSize`），要求资产文件名含本构建哈希（不匹配报「运行时版本不匹配」），逐文件校验 sha256 与大小 → zstd 解压 → 校验解压后大小；失败清理临时文件；复用更新通道的 curl 代理链（与「更新代理设置」共用）与下载进度。
+- **离线支持**：把 `PVLOOK-Runtime\` 文件夹放在 exe 同目录（内含 `mpv.exe`、`d3dcompiler_43.dll`、`mpv\fonts.conf`、`ffmpeg.exe` 原始文件），应用优先直接使用，不联网下载；`POT_MPV_PATH` / `POT_FFMPEG_PATH` 覆盖保持不变；`POT_RUNTIME_DIR` 可覆盖缓存目录（默认 `%LOCALAPPDATA%\PVLOOK\bin`），`POT_RUNTIME_BASE` 可覆盖下载基址（默认 `https://github.com/Mazzzor/PV-LOOK/releases/download/runtime/`）。
+- **更新链路**：`release_app_version` 对非数字 tag（如 `runtime`）返回 `None`，运行时资源 Release 不会被当成应用版本候选；应用更新仍只下载 `PVLOOK-Portable-*.exe` 小 exe。
+- **资源发布**：`npm run pack:runtime`（`scripts/build-runtime.js`）从最新 release OUT_DIR 复制 4 个 zst 到 `dist/runtime/` 并按内容哈希命名：`pvlook-runtime-mpv-a4345ec2.zst`（47,059,474 字节）、`pvlook-runtime-mpv-dll-a4345ec2.zst`（1,941,912 字节）、`pvlook-runtime-mpv-fonts-a4345ec2.zst`（1,032 字节）、`pvlook-runtime-ffmpeg-f197b0b5.zst`（34,468,029 字节），同时生成 `manifest.json`（schema:1）；发布到 GitHub Release tag `runtime` 时上传这 5 个文件。
+- **验证**：Rust 72/72（新增 manifest 解析/期望文件名匹配/临时 `POT_RUNTIME_DIR` 下 `runtime_status`/本地 HTTP mock 下载→解压→ready 与坏 sha256→error 用例）；前端 36/36；隐藏 e2e 55/55（release 与打包 `PVLOOK-Portable-0.0.4.exe` 均通过，consoleErrors=0）；update 9/9；persist 4/4；perf 12/12；测试脚本（selftest/perf/persist/update/bench）默认用 vendor 文件设置 `POT_MPV_PATH`/`POT_FFMPEG_PATH` 并把 `POT_RUNTIME_DIR` 隔离到临时目录。
+- **体积**：`PVLOOK-Portable-0.0.4.exe` 4,576,768 字节（4.36 MB），sha256 `525d4726fe7a3ff1b3c520bbee1b67ad1c5be9bae9a5c473a4b2853f1dfbbb0d`。
 
 **v0.0.3 更新（修复 0.0.2 播放所有视频黑屏：mpv 子窗口被 WebView2 盖住）**：
 - **根因**：0.0.2 性能修复把 `mpv::move_child` 的 `SetWindowPos` 改成 `SWP_NOACTIVATE|SWP_NOZORDER`（0.0.1 为 `SWP_NOACTIVATE|SWP_SHOWWINDOW`，不带 `NOZORDER`、`hWndInsertAfter=null(HWND_TOP)` 即置顶），`show_child` 的 `ShowWindow(SW_SHOWNOACTIVATE)` 也不改 Z 序；mpv 子窗口 `PVLookMpvChild` 在同级子窗口 Z 序里掉到 `WRY_WEBVIEW` 之下，被不透明 WebView2（video-layer 黑底）盖住，播放任何视频都是黑屏。e2e 未发现是因为隐藏窗口 + `mpv_screenshot` 走 mpv 内部抓帧，不依赖窗口层级。
@@ -228,25 +237,26 @@ Tauri 2 重写：Rust 后端 + 系统自带 WebView2 + 前端；单文件便携 
 
 ## 1. 免安装便携版（推荐直接使用）
 
-**文件**：`PVLOOK-Portable-0.0.3.exe`（单文件，**88,026,112 字节 = 83.95 MB**，sha256 `377db9cdecaa88e1846631e9aca3ebd4bc6ace027de9d6166b2392770fa63750`；旧版 `PVLOOK-Portable-0.0.2.exe`、`PVLOOK-Portable-0.0.1.exe` 仍保留在 `dist/`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
+**文件**：`PVLOOK-Portable-0.0.4.exe`（单文件，**4,576,768 字节 = 4.36 MB**，sha256 `525d4726fe7a3ff1b3c520bbee1b67ad1c5be9bae9a5c473a4b2853f1dfbbb0d`；运行时资源 `dist/runtime/`：`manifest.json` + 4 个 `pvlook-runtime-*.zst` 共约 81.5 MB，随 Release tag `runtime` 分发；旧版 `PVLOOK-Portable-0.0.3.exe`、`PVLOOK-Portable-0.0.2.exe`、`PVLOOK-Portable-0.0.1.exe` 仍保留在 `dist/`）。exe 不纳入 git 版本库，随 GitHub Release 附件分发；本地构建产物位于 `dist/`（已 gitignore）。
 
 - **双击即可运行**：不写安装目录、不写注册表，不请求管理员权限；无需解压缓存。
 - **运行前提**：Windows 10/11 x64 自带的 **WebView2 Runtime**（Windows 11 预装；Windows 10 若缺失请安装微软 Evergreen Runtime）。
 - **用户数据**：设置保存在 `%APPDATA%\PVLOOK\settings.json`（窗口大小/位置、上次打开的目录与文件、幻灯片间隔、侧栏开关、排序模式、树根目录、隐藏目录、**视频/音频音量与静音（每次改动立即写盘，重启恢复）**、倍速、字幕开关/字号/延迟、音视频续播位置 `videoPositions`）。**首次运行会自动读取旧版 `%APPDATA%\PotImageViewer\settings.json` 并沿用**（不修改旧文件）。解码器解压缓存位于 `%LOCALAPPDATA%\PVLOOK\bin\`，转封装/转码缓存位于 `%LOCALAPPDATA%\PVLOOK\media-cache\`（可随时删除；默认配额 2 GiB，超出自动按 mtime 清理旧文件，最近 30 分钟访问过的文件保留；每个缓存带 `<key>.done` sidecar，无 sidecar 或大小不符的半截缓存不会被误用并会被自动清理；「文件 → 清空媒体缓存」可手动全清；可用 `POT_MEDIA_CACHE_DIR` / `POT_MEDIA_CACHE_MB` 覆盖目录与配额）。
 - **命令行传路径**（图片、视频、音频、文件夹均可）：
   ```bat
-  PVLOOK-Portable-0.0.3.exe "D:\pics\photo.png"
-  PVLOOK-Portable-0.0.3.exe "D:\videos\movie.mkv"
-  PVLOOK-Portable-0.0.3.exe "D:\music\song.flac"
-  PVLOOK-Portable-0.0.3.exe "D:\pics"
+  PVLOOK-Portable-0.0.4.exe "D:\pics\photo.png"
+  PVLOOK-Portable-0.0.4.exe "D:\videos\movie.mkv"
+  PVLOOK-Portable-0.0.4.exe "D:\music\song.flac"
+  PVLOOK-Portable-0.0.4.exe "D:\pics"
   ```
 - **重新打包**：
   ```bash
   npm run fetch:ffmpeg        # 首次：下载 ffmpeg 静态构建到 vendor/ffmpeg/ffmpeg.exe（构建用；已 gitignore）
   npm run pack:portable       # cargo build --release → 复制到 dist/PVLOOK-Portable-<version>.exe 并打印大小/sha256
+  npm run pack:runtime        # 从最新 release OUT_DIR 生成 dist/runtime/（4 个 zst + manifest.json，用于 Release tag runtime）
   ```
   需要 Rust 工具链（rustc/cargo，本机实测 1.100.1）与 Tauri 2 依赖。Windows 上建议设置较短的 `CARGO_TARGET_DIR`（如 `C:\cargo-target\pv-look`）避免长路径链接失败；默认使用 `src-tauri/target`（在 `<project>` 这类短路径下可直接使用）。未提供 `vendor/ffmpeg/ffmpeg.exe` 时仍可构建，但视频/音频解码功能不可用（构建脚本会给出警告）。
-- **体积说明**：v2.0.0 为 3.63 MB；v2.1.0 起内嵌 ffmpeg 9.0.2 essentials 静态构建（105.4 MB，zstd 压缩后 34.4 MB）→ 36.93 MB。代价：启动相对 v2.0.0 慢约 10–13%（见 `docs/perf-report.md`）。
+- **体积说明**：v2.0.0 为 3.63 MB；v2.1.0 起内嵌 ffmpeg 9.0.2 essentials 静态构建（105.4 MB，zstd 压缩后 34.4 MB）→ 36.93 MB；v3.0.0 起内嵌 mpv → 83.95 MB；**v0.0.4 起运行时资源拆分**：主 exe 仅 4.36 MB，mpv/ffmpeg 首次使用时按需下载（离线可用 `PVLOOK-Runtime\` 文件夹）。
 - **打包后实测**（`docs/packaged-smoke.json`、`docs/selftest-report-packaged.json`；打包 exe 上完整 e2e 48/48、音量持久化 4/4、在线更新自测 9/9）：传目录启动 `ready=true`、`panelTitle=播放列表`、`treeRootCount=1`、`treeRowCount=13`、`count=12`、首图 1280×720；视频/音频混排与转码、字幕、贴顶缝隙补偿全部通过；自动退出无残留进程。
 
 ---
@@ -260,10 +270,10 @@ cd <project>
 npm run fetch:ffmpeg                                # 获取内嵌解码器（vendor/ffmpeg 已存在时跳过）
 cargo build --manifest-path src-tauri/Cargo.toml --release
 # 产物：src-tauri/target/release/pv-look.exe（或 $CARGO_TARGET_DIR/release/pv-look.exe）
-./dist/PVLOOK-Portable-0.0.3.exe "D:\pics\photo.png"
+./dist/PVLOOK-Portable-0.0.4.exe "D:\pics\photo.png"
 ```
 
-环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖内置/外置解码器路径（构建与运行均可用）；`POT_MEDIA_CACHE_DIR=<目录>` 覆盖媒体缓存目录（测试隔离）；`POT_MEDIA_CACHE_MB=<MB>` 覆盖缓存配额（默认 2048）；`POT_PROBE_TIMEOUT_MS=<ms>` 覆盖媒体探测/字幕提取超时（默认 15000/30000，夹取 1000–120000）；`POT_JOB_TIMEOUT_MS=<ms>` 覆盖转码任务总时长上限；`POT_FOLDER_ITEM_LIMIT=<n>` 覆盖单目录媒体条目上限（默认 50000）；`POT_TREE_DATA_MAX_NODES=<n>` 覆盖目录树已加载折叠节点内存上限（默认 400，钳制 5–100000）；`POT_HWDEC=<auto|0|off|none|software|d3d11va|cuda|qsv|dxva2>` 控制旧 ffmpeg 转码回退路径的硬件解码；`POT_USE_MPV=0` 禁用 mpv 内核回退旧 ffmpeg 视频路径（默认启用）；`POT_MPV_HWDEC=<d3d11va|no|...>` 覆盖 mpv hwdec（默认 d3d11va）；`POT_MPV_PATH=<mpv.exe>` 指定外置 mpv（构建/运行均可用）。
+环境变量：`POT_HIDE_WINDOW=1` 保持窗口隐藏；`POT_USER_DATA=<目录>` 覆盖设置目录；`POT_SMOKE_EXIT_MS`/`POT_SMOKE_FILE` 为隐藏窗口冒烟自退；`POT_STARTUP_OUT` 写出“界面就绪”探针；`POT_SELFTEST_OUT`/`POT_SELFTEST_CONFIG` 与 `POT_PERF_OUT`/`POT_PERF_CONFIG` 为隐藏端到端/性能基准入口；`POT_DEBUG_LOG=<文件>` 输出 Rust 侧阶段日志与播放器事件日志；`POT_FFMPEG_PATH=<ffmpeg.exe>` 可覆盖解码器路径（构建/运行均可用）；`POT_MPV_PATH=<mpv.exe>` 可覆盖 mpv 路径；`POT_RUNTIME_DIR=<目录>` 覆盖运行时资源缓存目录（默认 `%LOCALAPPDATA%\PVLOOK\bin`）；`POT_RUNTIME_BASE=<url>` 覆盖运行时资源下载基址（默认 `https://github.com/Mazzzor/PV-LOOK/releases/download/runtime/`）；`POT_MEDIA_CACHE_DIR=<目录>` 覆盖媒体缓存目录（测试隔离）；`POT_MEDIA_CACHE_MB=<MB>` 覆盖缓存配额（默认 2048）；`POT_PROBE_TIMEOUT_MS=<ms>` 覆盖媒体探测/字幕提取超时（默认 15000/30000，夹取 1000–120000）；`POT_JOB_TIMEOUT_MS=<ms>` 覆盖转码任务总时长上限；`POT_FOLDER_ITEM_LIMIT=<n>` 覆盖单目录媒体条目上限（默认 50000）；`POT_TREE_DATA_MAX_NODES=<n>` 覆盖目录树已加载折叠节点内存上限（默认 400，钳制 5–100000）；`POT_HWDEC=<auto|0|off|none|software|d3d11va|cuda|qsv|dxva2>` 控制旧 ffmpeg 转码回退路径的硬件解码；`POT_USE_MPV=0` 禁用 mpv 内核回退旧 ffmpeg 视频路径（默认启用）；`POT_MPV_HWDEC=<d3d11va|no|...>` 覆盖 mpv hwdec（默认 d3d11va）；`POT_MPV_PATH=<mpv.exe>` 指定外置 mpv（构建/运行均可用）。
 
 ---
 
@@ -354,7 +364,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --release
 
 - **探测**：`ffmpeg -i` 解析容器/时长/视频编码/分辨率/帧率/音频编码/声道/采样率/码率/字幕轨（`video_probe` 命令，解析函数有单元测试）。
 - **缓存**：转封装/转码产物写入 `%LOCALAPPDATA%\PVLOOK\media-cache\<hash>.<mp4|webm|mp3>`（hash = 源路径+修改时间+大小+模式）；再次打开同一文件直接命中（实测 92 ms）；源文件改动自动重新生成；切换时取消未完成任务。
-- **解码器内嵌**：`build.rs` 读取 `vendor/ffmpeg/ffmpeg.exe`（`npm run fetch:ffmpeg` 从 PyPI `imageio-ffmpeg` Windows wheel 获取 gyan.dev essentials 构建，ffmpeg 9.0.2，含 libx264/libx265/libvpx/libaom/libmp3lame/libopus/wmav2 及 nvenc/qsv/amf/mediafoundation），zstd 压缩到 34.4 MB 嵌入 exe；首次需要时解压到 `%LOCALAPPDATA%\PVLOOK\bin\ffmpeg-9.0.2-<hash>.exe`（不需联网）。
+- **解码器资源（v0.0.4 拆分）**：`build.rs` 读取 `vendor/ffmpeg/ffmpeg.exe`（`npm run fetch:ffmpeg` 从 PyPI `imageio-ffmpeg` Windows wheel 获取 gyan.dev essentials 构建，ffmpeg 9.0.2，含 libx264/libx265/libvpx/libaom/libmp3lame/libopus/wmav2 及 nvenc/qsv/amf/mediafoundation），zstd 压缩写入 OUT_DIR（供 `npm run pack:runtime` 生成 `dist/runtime/` 的 Release 资源，不再嵌入 exe）；应用首次播放音频时按需下载到 `%LOCALAPPDATA%\PVLOOK\bin\ffmpeg-9.0.2-<hash>.exe`，或直接使用 exe 同目录 `PVLOOK-Runtime\ffmpeg.exe`（离线）。
 - **边转边播（v2.2.2）**：转码/转封装（mp4 流式）输出 fragmented MP4 并直接写入缓存路径；`imgserver /video` 对注册为“流式写入中”的文件走 chunked 动态流式响应（只追加文件边写边发，转码完成注销登记后读完剩余并结束）；前端在 `video_job` 报告首片段就绪（已产出 ≥0.25s 且文件 >8KB）时立刻开播，后台任务继续写缓存。流式播放中 seek：播放中 `-ss 目标时间` 起一个临时流式转码任务（写 `media-cache/seek-*.mp4`，停止/切换时清理），`baseTime` 偏移保证时间/进度/续播显示为绝对时间；缓存写完后 seek 走普通 Range 文件（`reloadNativeAt`）。
 - **字幕**：`subtitle_find` 扫同目录 `.srt/.ass/.ssa/.vtt`（同名或 `<视频名>.xx.ext`）；`subtitle_read` 自动识别 UTF-8/GBK；`subtitle_extract` 用内置 ffmpeg 把 mkv 内嵌字幕轨 `-map 0:s:N -f srt -` 抽成 SRT；前端 `core.js` 解析为 cue 列表并按播放时间二分查找显示。
 
@@ -436,7 +446,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 │  ├─ selftest.js / perf.js  # 隐藏窗口 e2e 与性能基准（含 ts_variants / context_menu / window_top_edge_gap）
 │  ├─ persist.js / update-test.js  # 跨重启音量、在线更新的隐藏自测脚本
 ├─ src-tauri/
-│  ├─ Cargo.toml（package pv-look）/ build.rs（ffmpeg zstd 压缩内嵌）/ tauri.conf.json（productName PV LOOK、identifier com.mazzzor.pvlook）
+│  ├─ Cargo.toml（package pv-look）/ build.rs（把 mpv/ffmpeg 压缩到 OUT_DIR 并写 hash/size，供发版资源脚本生成 dist/runtime）/ tauri.conf.json（productName PV LOOK、identifier com.mazzzor.pvlook）
 │  ├─ capabilities/default.json / icons/icon.ico
 │  └─ src/
 │     ├─ main.rs / lib.rs    # 入口、Tauri 命令、AppState、启动/冒烟/selftest/perf
@@ -446,15 +456,16 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 │     ├─ audio_meta.rs       # 音频元数据/封面（ID3v2、FLAC、WAV、MPEG 头）
 │     ├─ codec_sniff.rs      # ISO-BMFF 编码嗅探（mp4/mov 的 stsd fourcc：HEVC 不直连）
 │     ├─ imgserver.rs        # 127.0.0.1 本地 HTTP（/img 图片、/video Range 视频/音频）
-│     ├─ video.rs            # 内嵌 ffmpeg 解压、探测、转封装/转码/音频转码任务（分片 MP4 流式 + 编码器探测 + seek 流）、字幕查找/抽取
+│     ├─ video.rs            # ffmpeg 运行期路径解析（env/离线/缓存）、探测、转封装/转码/音频转码任务（分片 MP4 流式 + 编码器探测 + seek 流）、字幕查找/抽取
+│     ├─ runtime.rs          # 运行时资源按需下载：manifest 校验（期望文件名/sha256/size/rawSize）、curl 代理链、zstd 解压安装、进度任务
 │     ├─ update.rs           # 在线更新：GitHub Release 检查、curl 代理链、下载任务（进度/取消/SHA256）、替换重启脚本
 │     ├─ settings.rs（%APPDATA%\PVLOOK，含旧目录迁移读取）/ pick.rs / capture.rs
-├─ scripts/                  # fixtures / fetch-ffmpeg / run-selftest / run-perf / run-persist / run-update-test / bench-startup / build-portable / exe-path
+├─ scripts/                  # fixtures / fetch-ffmpeg / run-selftest / run-perf / run-persist / run-update-test / bench-startup / build-portable / build-runtime / exe-path
 ├─ tests/js/core.test.js     # 前端逻辑单元测试
 ├─ vendor/ffmpeg/            # 构建用 ffmpeg.exe（gitignore）
 ├─ docs/                     # perf-report.md、perf-v2.2.json、perf-v2.1.json、perf-tauri.json(v2.0.0)、startup-*.json、selftest-report.json、packaged-smoke.json
 ├─ test/                     # test/.data 测试数据（gitignore）
-├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-0.0.3.exe、PVLOOK-Portable-0.0.2.exe、PVLOOK-Portable-0.0.1.exe、PVLOOK-Portable-3.0.0.exe、v2.12.3 及更早 exe、archive/ 旧 Electron 1.x exe
+├─ dist/                     # 便携 exe（gitignore）：PVLOOK-Portable-0.0.4.exe、0.0.3/0.0.2/0.0.1、PVLOOK-Portable-3.0.0.exe、v2.12.3 及更早 exe、archive/ 旧 Electron 1.x exe；dist/runtime/（manifest.json + 4 个 zst，Release tag runtime 资产）
 ├─ package.json / LICENSE / README.md
 ```
 
@@ -462,16 +473,16 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 
 ## 8. 已知限制
 
-- **启动/体积**：exe 83.97 MB（内嵌 mpv 视频内核 + ffmpeg 音频/回退解码器）；首次使用视频会解压 mpv 到 `%LOCALAPPDATA%\PVLOOK\bin`（一次性约 0.5–1 秒）。
+- **启动/体积**：主 exe 4.36 MB（0.0.4 起不再内嵌 mpv/ffmpeg）；首次播放视频需下载 mpv（约 48MB，一次性，之后秒开）、首次播放音频需下载 ffmpeg（约 35MB）；离线环境可把 `PVLOOK-Runtime\` 文件夹（`mpv.exe`、`d3dcompiler_43.dll`、`mpv\fonts.conf`、`ffmpeg.exe`）放到 exe 同目录直接使用。
 - **启动不自动恢复（v2.12.0）**：无参数启动不打开上次文件/文件夹，需手动打开或拖入（目录树历史根仍展示，点开即懒加载）；带命令行/文件关联路径启动仍自动打开。
-- **首次打开媒体**：音频转码/旧回退路径首次需解压 ffmpeg（~0.6 秒）；视频默认由 mpv 直接硬解播放，不再产生转码缓存。
+- **首次打开媒体**：首次播放视频/音频会先按需下载对应运行时资源（带进度弹窗，可重试/前往 Release 页；下载到 `%LOCALAPPDATA%\PVLOOK\bin`）；就绪后视频由 mpv 直接硬解播放，不再产生转码缓存。
 - **音频**：m4a/wma/ogg 等不解析内嵌标签与封面（仅 mp3 ID3v2 / flac / wav）；原始 ADTS aac / wma / alac 等需转码后播放。
 - **视频**：缩略图网格中为占位卡片；视频默认由 mpv 渲染内嵌/外挂字幕（ASS/SRT/VTT 等）；mpv 子窗口覆盖 stage 视频区，使用透明鼠标穿透让 WebView 接收点击/右键/双击；窗口非激活/隐藏时画面仍由 mpv 渲染到子窗口；`POT_USE_MPV=0` 时退回旧 WebView2/ffmpeg 路径（旧路径限制见历史说明）。
 - **右键菜单**：输入框（重命名/搜索）内仍使用系统编辑菜单以便剪切/粘贴；视频由 mpv 直接硬解（4K HEVC Main10 等不再转码/写缓存），mpv 不可用或 `POT_USE_MPV=0` 时才走旧 ffmpeg 转码路径。
 - **硬件解码（v2.9.0）**：仅转码路径；本机 `d3d11va` 可用但 720p HEVC 转码墙钟比软件解码慢、CPU 更低；不同显卡/驱动/分辨率表现可能不同，可用 `POT_HWDEC` 切换（`0` 强制软解，指定名称强制该 hwaccel）。
 - **直连失败回退**：扩展名判断为直连但实际编码不受支持（如 mp4 内 HEVC、m4a 内 ALAC）时自动回退 ffmpeg 探测并转码/转音频。
 - **其他**：未实现二次启动单实例转发；拖入文件、全屏、置顶未纳入静默自动化；exe 未签名（SmartScreen 可能提示未知发布者）；依赖系统 WebView2 Runtime；>260 字符超长路径回收站删除受系统 API 限制可能失败并提示。
-- **在线更新**：需要能访问 `api.github.com` 与 `github.com`（直连不通时在「更新代理设置」里填 `socks5h://127.0.0.1:10808` 等）；依赖系统自带 `curl.exe`（Windows 10 1803+ / Windows 11 自带）；替换发生在程序所在目录，若该目录需要管理员权限（如 Program Files）会提示手动替换；更新提示只在有新版时出现，检查失败静默不打扰。
+- **在线更新**：需要能访问 `api.github.com` 与 `github.com`（直连不通时在「更新代理设置」里填 `socks5h://127.0.0.1:10808` 等）；运行时资源下载复用同一代理链；依赖系统自带 `curl.exe`（Windows 10 1803+ / Windows 11 自带）；替换发生在程序所在目录，若该目录需要管理员权限（如 Program Files）会提示手动替换；更新提示只在有新版时出现，检查失败静默不打扰。
 - **贴顶缝隙**：补偿量取自系统度量（`SM_CYSIZEFRAME + SM_CXPADDEDBORDER`，随 DPI 缩放，本机 7px）；若第三方工具修改窗口样式或极端 DPI 缩放组合仍出现 1px 级别残差，可在「检查更新」同级菜单反馈。
 - **截图**：见顶部说明（本次未生成新截图）。
 
@@ -488,7 +499,7 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 | `POT_SELFTEST_OUT` / `POT_SELFTEST_CONFIG` | 隐藏窗口端到端自测入口与配置 |
 | `POT_PERF_OUT` / `POT_PERF_CONFIG` / `POT_PERF_LABEL` | 隐藏窗口性能基准入口与配置 |
 | `POT_DEBUG_LOG=<file>` | Rust 侧阶段日志 + 前端播放器事件日志 |
-| `POT_FFMPEG_PATH=<ffmpeg.exe>` | 覆盖内置/外置解码器路径（构建与运行均可用） |
+| `POT_FFMPEG_PATH=<ffmpeg.exe>` | 覆盖 ffmpeg 路径（构建/运行均可用；运行时优先于离线目录与缓存） |
 | `POT_MEDIA_CACHE_DIR=<dir>` | 覆盖媒体转封装/转码缓存目录（默认 `%LOCALAPPDATA%\PVLOOK\media-cache`；e2e/perf/persist/update 脚本使用临时隔离目录） |
 | `POT_MEDIA_CACHE_MB=<MB>` | 覆盖媒体缓存配额（正整数 MB，默认 2048 = 2 GiB） |
 | `POT_PROBE_TIMEOUT_MS=<ms>` | 媒体探测超时（默认 15000ms；夹取 1000–120000；字幕提取默认取其 2 倍即 30000ms） |
@@ -498,7 +509,9 @@ npm run bench:startup  # 启动耗时基准（scripts/bench-startup.js --runs 5�
 | `POT_HWDEC=<auto\|0\|off\|none\|software\|d3d11va\|cuda\|qsv\|dxva2>` | 旧 ffmpeg 转码回退路径硬件解码开关（同上 auto 规则） |
 | `POT_USE_MPV=0` | 禁用原生 mpv 内核，视频回退旧 ffmpeg 直连/转封装/转码路径（默认启用 mpv） |
 | `POT_MPV_HWDEC=<name>` | mpv `--hwdec` 值，默认 `d3d11va`（可设 `no` 软解等） |
-| `POT_MPV_PATH=<mpv.exe>` | 构建时内嵌 / 运行时使用指定外置 mpv.exe（外置目录需含同目录 mpv/fonts.conf 等） |
+| `POT_MPV_PATH=<mpv.exe>` | 构建时压缩到 OUT_DIR / 运行时使用指定外置 mpv.exe（外置目录需含同目录 mpv/fonts.conf 等） |
+| `POT_RUNTIME_DIR=<dir>` | 覆盖运行时资源缓存目录（默认 `%LOCALAPPDATA%\PVLOOK\bin`；测试隔离用） |
+| `POT_RUNTIME_BASE=<url>` | 覆盖运行时资源下载基址（默认 `https://github.com/Mazzzor/PV-LOOK/releases/download/runtime/`） |
 | `POT_UPDATE_DISABLE=1` | 禁用启动时的后台检查更新（手动「检查更新」仍可用） |
 | `POT_UPDATE_API_BASE=<url>` | 覆盖 GitHub API 基址（自测 mock 用，默认 `https://api.github.com`） |
 | `POT_UPDATE_CURRENT_VERSION=<ver>` | 覆盖“当前版本”用于自测/排障（默认取构建版本） |

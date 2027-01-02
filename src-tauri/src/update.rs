@@ -5,16 +5,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-const REPO: &str = "Mazzzor/PV-LOOK"; const UA: &str = concat!("PVLOOK/", env!("CARGO_PKG_VERSION"));
+const REPO: &str = "Mazzzor/PV-LOOK"; pub(crate) const UA: &str = concat!("PVLOOK/", env!("CARGO_PKG_VERSION"));
 fn lk<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
-fn no_window(cmd: &mut Command) {
+pub(crate) fn no_window(cmd: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
 }
-fn curl_exe() -> PathBuf {
+pub(crate) fn curl_exe() -> PathBuf {
     if let Ok(root) = std::env::var("SystemRoot") {
         let p = PathBuf::from(root).join("System32").join("curl.exe");
         if p.exists() { return p; }
@@ -112,7 +112,7 @@ fn local_proxies() -> Vec<String> {
 }
 static LAST_GOOD: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 fn last_good() -> &'static Mutex<Option<String>> { LAST_GOOD.get_or_init(|| Mutex::new(None)) }
-fn route_key(proxy: &Option<String>) -> String {
+pub(crate) fn route_key(proxy: &Option<String>) -> String {
     match proxy { Some(p) => p.clone(), None => "direct".to_string() }
 }
 pub fn proxy_candidates(pref: &str) -> Vec<Option<String>> {
@@ -136,11 +136,11 @@ pub fn proxy_candidates(pref: &str) -> Vec<Option<String>> {
     for lp in local_proxies() { push(Some(lp), &mut list); }
     list
 }
-fn mark_good(proxy: &Option<String>) {
+pub(crate) fn mark_good(proxy: &Option<String>) {
     if let Ok(mut g) = last_good().lock() { *g = Some(route_key(proxy)); }
 }
 struct CurlOut { code: u32, stderr: String }
-fn apply_proxy(cmd: &mut Command, proxy: &Option<String>) {
+pub(crate) fn apply_proxy(cmd: &mut Command, proxy: &Option<String>) {
     match proxy {
         Some(p) => { cmd.args(["--proxy", p]); }
         None => { cmd.args(["--noproxy", "*"]); }
@@ -172,7 +172,7 @@ fn api_base() -> String {
     }
 }
 fn tmp_probe_path() -> PathBuf { update_dir().join(format!("probe-{}-{}.json", std::process::id(), temp_counter())) }
-fn fetch_json(url: &str, proxy: &Option<String>, tmp: &Path) -> Result<Value, String> {
+pub(crate) fn fetch_json(url: &str, proxy: &Option<String>, tmp: &Path) -> Result<Value, String> {
     let _ = std::fs::remove_file(tmp); let r = curl_run(url, tmp, proxy, 5, 12)?;
     if r.code < 200 || r.code >= 300 { let _ = std::fs::remove_file(tmp); return Err(format!("HTTP {}", r.code)); }
     let text = std::fs::read_to_string(tmp).map_err(|e| format!("读取响应失败：{}", e))?; let _ = std::fs::remove_file(tmp);
@@ -208,7 +208,8 @@ pub fn release_app_version(r: &Value) -> Option<String> {
         }
     }
     let t = r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim().trim_start_matches(['v', 'V']);
-    if t.is_empty() { None } else { Some(t.to_string()) }
+    /* 非数字 tag（如运行时资源 Release 的 tag "runtime"）不是应用版本候选，返回 None 避免被当成版本 */
+    if t.is_empty() || !t.as_bytes().first().map(|c| c.is_ascii_digit()).unwrap_or(false) { None } else { Some(t.to_string()) }
 }
 /* 新方案只认候选 major == 0 的正式版（忽略旧 2.x/3.x release），取候选最高者 */
 pub fn pick_v0_release(v: &Value) -> Option<(Value, String)> {

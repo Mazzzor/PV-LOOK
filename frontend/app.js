@@ -1043,6 +1043,9 @@
     o = o || {};
     try {
       if (mpvPendingStop) { try { await mpvPendingStop; } catch (e) { /* ignore */ } mpvPendingStop = null; }
+      const rtOk = await ensureRuntime('mpv');
+      if (gen !== v.gen || !v.active) return true;
+      if (!rtOk) { showVideoError('未能获取视频内核（mpv），无法播放该视频'); return false; }
       const init = await api.mpvInit();
       if (gen !== v.gen || !v.active) return true; if (!init || !init.ok) return false;
       Object.assign(v, { engine: 'mpv', mode: 'native', src: 'mpv:' + item.path, loading: true, ready: false, hwdec: '', eofHandled: false });
@@ -1272,8 +1275,11 @@
     updateChrome(); if (currentRowIndexNow() < 0 && state.folder && state.folderSource === 'tree' && !state.searchQuery) scheduleRevealCurrentFolder();
     if (!isAudio) {
       if (await startMpvVideo(item, gen, o)) return; if (gen !== v.gen || !v.active) return;
-      showVideoError('无法启动视频播放内核（mpv）'); return;
+      if (!v.error) showVideoError('无法启动视频播放内核（mpv）'); return;
     }
+    const rtOk = await ensureRuntime('ffmpeg');
+    if (gen !== v.gen || !v.active) return;
+    if (!rtOk) { showVideoError('未能获取音频解码器（ffmpeg），无法播放该音频'); return; }
     let direct = core.isDirectAudio(item.name);
     if (direct) {
       const sniff = await sniffCodecs(item);
@@ -1298,6 +1304,9 @@
   async function prepareAndPlay(item, gen, o) {
     const v = state.video;
     try {
+      const rtOk = await ensureRuntime('ffmpeg');
+      if (gen !== v.gen || !v.active) return;
+      if (!rtOk) { showVideoError('未能获取音频解码器（ffmpeg），无法播放该音频'); return; }
       setVideoSpinner('正在解析音频格式…');
       const probe = await api.videoProbe(item.path);
       if (gen !== v.gen || !v.active) return; v.probe = probe;
@@ -2932,6 +2941,111 @@
     const url = (u.release && u.release.htmlUrl) || 'https://github.com/Mazzzor/PV-LOOK/releases/latest';
     try { api.openExternal(url); } catch (e) { /* ignore */ }
   }
+  /* ---- 运行时资源按需下载（0.0.4：mpv / ffmpeg 不再内嵌 exe，首次使用下载到本机缓存） ---- */
+  const RUNTIME_INFO = {
+    mpv: { title: '下载视频内核', desc: '首次播放视频需要下载视频内核（约 48MB），下载后仅需一次。' },
+    ffmpeg: { title: '下载音频解码器', desc: '首次播放音频需要下载音频解码器（约 35MB），下载后仅需一次。' },
+  };
+  const RUNTIME_RELEASE_URL = 'https://github.com/Mazzzor/PV-LOOK/releases/latest';
+  const runtimeFlow = { kind: '', phase: '', jobId: 0, bytes: 0, total: 0, error: '', pollTimer: 0, closeModal: null, modalGen: 0, resolver: null, promise: null };
+  function closeRuntimeModal() {
+    const rt = runtimeFlow; rt.modalGen++;
+    if (rt.closeModal) { const c = rt.closeModal; rt.closeModal = null; try { c(undefined); } catch (e) { /* ignore */ } }
+  }
+  function updateRuntimeProgressDom() {
+    const rt = runtimeFlow, fill = document.getElementById('rt-fill'), text = document.getElementById('rt-progress-text');
+    if (!fill || !text) return;
+    const total = rt.total || 0, frac = total > 0 ? core.clamp((rt.bytes || 0) / total, 0, 1) : 0;
+    fill.style.width = (frac * 100).toFixed(1) + '%';
+    text.textContent = total > 0 ? ('已下载 ' + core.formatBytes(rt.bytes || 0) + ' / ' + core.formatBytes(total) + '（' + Math.round(frac * 100) + '%）') : '正在获取下载信息…';
+  }
+  function finishRuntimeFlow(ok) {
+    const rt = runtimeFlow;
+    clearTimeout(rt.pollTimer); rt.pollTimer = 0; rt.jobId = 0; rt.phase = ok ? 'done' : '';
+    const res = rt.resolver; rt.resolver = null; rt.promise = null;
+    if (res) { try { res(!!ok); } catch (e) { /* ignore */ } }
+  }
+  function openRuntimeModal(kind, phase) {
+    const rt = runtimeFlow, info = RUNTIME_INFO[kind] || { title: '下载运行时资源', desc: '首次使用需要下载运行时资源。' };
+    closeRuntimeModal();
+    const gen = rt.modalGen;
+    const content = mk('div', 'update-body');
+    const msg = mk('div', 'update-msg'); msg.id = 'rt-msg';
+    if (phase === 'error') { msg.classList.add('err'); msg.textContent = rt.error || '下载失败'; }
+    else { msg.textContent = info.desc; }
+    content.appendChild(msg);
+    if (phase === 'downloading') {
+      const prog = mk('div', 'update-progress'); prog.id = 'rt-progress';
+      const bar = mk('div', 'update-bar'); const fill = mk('div', 'update-fill'); fill.id = 'rt-fill'; bar.appendChild(fill);
+      const ptext = mk('div', 'update-progress-text', '准备下载…'); ptext.id = 'rt-progress-text';
+      prog.append(bar, ptext); content.appendChild(prog);
+    }
+    rt.phase = phase;
+    const buttons = phase === 'error' ? [
+      { label: '关闭', id: 'rt-close', value: undefined },
+      { label: '前往 Release 页', id: 'rt-release', onClick: () => { try { api.openExternal(RUNTIME_RELEASE_URL); } catch (e) { /* ignore */ } return undefined; } },
+      { label: '重试', kind: 'primary', id: 'rt-retry', onClick: () => { startRuntimeJob(kind); return undefined; } },
+    ] : [];
+    openModal({
+      title: info.title, width: 520, content: content, buttons: buttons,
+      onMount: (m) => { rt.closeModal = m.close; if (phase === 'downloading') updateRuntimeProgressDom(); },
+    }).then(() => {
+      if (rt.modalGen !== gen) return;
+      rt.closeModal = null;
+      if (phase === 'error' && rt.resolver) finishRuntimeFlow(false);
+    });
+  }
+  async function startRuntimeJob(kind) {
+    const rt = runtimeFlow;
+    clearTimeout(rt.pollTimer); rt.pollTimer = 0;
+    Object.assign(rt, { kind: kind, phase: 'downloading', jobId: 0, bytes: 0, total: 0, error: '' });
+    openRuntimeModal(kind, 'downloading');
+    let r = null;
+    try { r = await api.runtimeDownloadStart(kind, proxyPref()); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    if (rt.kind !== kind || rt.phase !== 'downloading') return;
+    if (!r || !r.ok) { rt.phase = 'error'; rt.error = (r && r.error) || '无法开始下载'; openRuntimeModal(kind, 'error'); return; }
+    rt.jobId = r.jobId;
+    startRuntimePoll(kind);
+  }
+  function startRuntimePoll(kind) {
+    const rt = runtimeFlow; clearTimeout(rt.pollTimer);
+    const jobId = rt.jobId;
+    const tick = async () => {
+      if (rt.jobId !== jobId || rt.kind !== kind) return;
+      let st = null;
+      try { st = await api.runtimeDownloadStatus(jobId); } catch (e) { st = null; }
+      if (rt.jobId !== jobId || rt.kind !== kind) return;
+      if (!st || !st.ok) { rt.pollTimer = setTimeout(tick, 200); return; }
+      rt.bytes = st.bytes || 0; rt.total = st.total || rt.total || 0;
+      if (st.state === 'done') {
+        rt.jobId = 0; closeRuntimeModal(); finishRuntimeFlow(true);
+      } else if (st.state === 'error') {
+        rt.jobId = 0; rt.error = st.error || '下载失败'; openRuntimeModal(kind, 'error');
+      } else {
+        updateRuntimeProgressDom(); rt.pollTimer = setTimeout(tick, 200);
+      }
+    };
+    rt.pollTimer = setTimeout(tick, 200);
+  }
+  function ensureRuntime(kind) {
+    if (kind !== 'mpv' && kind !== 'ffmpeg') return Promise.resolve(true);
+    if (!api.runtimeStatus || !api.runtimeDownloadStart || !api.runtimeDownloadStatus) return Promise.resolve(true);
+    return api.runtimeStatus().then((st) => {
+      if (st && st.ok && st[kind]) return true;
+      return beginRuntimeFlow(kind);
+    }, () => beginRuntimeFlow(kind));
+  }
+  function beginRuntimeFlow(kind) {
+    const rt = runtimeFlow;
+    if (rt.resolver) {
+      if (rt.kind === kind) return rt.promise;
+      finishRuntimeFlow(false);
+    }
+    const promise = new Promise((resolve) => { rt.resolver = resolve; });
+    rt.promise = promise; rt.kind = kind; rt.error = '';
+    startRuntimeJob(kind);
+    return promise;
+  }
   function updateButtonsForPhase(phase) {
     const u = state.update, asset = u.asset;
     if (phase === 'offer') {
@@ -3273,7 +3387,11 @@
         const modeTxt = pr.mode === 'direct' ? '直连播放' : (pr.mode === 'remux' ? '转封装（不重编码）' : (pr.mode === 'audio' ? '音频转码' : (pr.mode === 'transcode' ? '转码（H.264/AAC）' : '—')));
         addRow('播放方式', modeTxt);
       };
-      if (cached) fill(cached); else api.videoProbe(target.path).then(fill).catch(() => { dd.textContent = '未探测到（可能需要内置解码器）'; });
+      if (cached) fill(cached);
+      else ensureRuntime('ffmpeg').then((ok) => {
+        if (!ok) { dd.textContent = '未探测到（需要下载解码器）'; return null; }
+        return api.videoProbe(target.path).then(fill);
+      }).catch(() => { dd.textContent = '未探测到（可能需要内置解码器）'; });
     }
     if (info.kind === 'folder') {
       let n = 0;
@@ -4078,7 +4196,7 @@
     videoVolume(v) { setVideoVolume(v); return Math.round((videoEl.volume || 0) * 100); },
     togglePlay() { toggleSlideshow(); return true; },
     toggleMute, toggleSubtitle, pickSubtitle: chooseSubtitleItem, openSubtitleMenu,
-    probeCurrentVideo() { const it = currentItem(); return it ? api.videoProbe(it.path) : Promise.resolve(null); },
+    probeCurrentVideo() { const it = currentItem(); if (!it) return Promise.resolve(null); return ensureRuntime('ffmpeg').then((ok) => (ok ? api.videoProbe(it.path) : null)); },
     videoApi: api,
     savePrefsNow() { return api.flushPrefs ? api.flushPrefs() : api.savePrefs({}); },
     core,

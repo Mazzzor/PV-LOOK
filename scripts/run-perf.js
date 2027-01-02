@@ -5,7 +5,7 @@ const path = require('path');
 const os = require('os');
 const cp = require('child_process');
 const { prepare } = require('./fixtures');
-const { findExe } = require('./exe-path');
+const { findExe, runtimeEnv } = require('./exe-path');
 
 const ROOT = path.join(__dirname, '..');
 const args = process.argv.slice(2);
@@ -23,7 +23,7 @@ const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'pot-tauri-perf-'));
 const outFile = path.join(userData, 'report.json');
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 try { fs.unlinkSync(outFile); } catch (e) { /* ignore */ }
-const env = Object.assign({}, process.env, {
+const env = Object.assign({}, process.env, runtimeEnv(userData), {
   POT_HIDE_WINDOW: '1',
   POT_USER_DATA: userData,
   POT_MEDIA_CACHE_DIR: path.join(userData, 'media-cache'),

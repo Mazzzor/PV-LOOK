@@ -1,15 +1,14 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-const FFMPEG_VER: &str = "9.0.2"; static EMBEDDED_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ffmpeg.zst"));
-fn embedded_ok() -> bool { option_env!("POT_FFMPEG_EMBEDDED").unwrap_or("0") == "1" && !EMBEDDED_ZST.is_empty() }
-fn expected_size() -> u64 { option_env!("POT_FFMPEG_SIZE").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) }
-fn ffmpeg_hash() -> &'static str { option_env!("POT_FFMPEG_HASH").unwrap_or("00000000") }
+pub(crate) const FFMPEG_VER: &str = "9.0.2";
+pub(crate) fn expected_size() -> u64 { option_env!("POT_FFMPEG_SIZE").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) }
+pub(crate) fn ffmpeg_hash() -> &'static str { option_env!("POT_FFMPEG_HASH").unwrap_or("00000000") }
 fn lk<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 pub fn base_cache_dir() -> PathBuf {
     std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join("PVLOOK")
@@ -119,28 +118,27 @@ fn no_window(cmd: &mut Command) {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW：不弹控制台窗口
     }
 }
+/* 运行期资源解析（0.0.4 起不再内嵌 ffmpeg）：
+ * ① POT_FFMPEG_PATH → ② <exe_dir>\PVLOOK-Runtime\ffmpeg.exe → ③ <runtime_dir>\ffmpeg-<ver>-<hash>.exe → ④ runtime-missing:ffmpeg */
+pub(crate) fn cached_ffmpeg_path() -> PathBuf {
+    crate::runtime::runtime_dir().join(format!("ffmpeg-{}-{}.exe", FFMPEG_VER, ffmpeg_hash()))
+}
+pub(crate) fn cached_ffmpeg_ok() -> bool {
+    let target = cached_ffmpeg_path(); let want = expected_size();
+    std::fs::metadata(&target).map(|m| m.is_file() && (want == 0 || m.len() == want)).unwrap_or(false)
+}
+pub(crate) fn offline_ffmpeg_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let p = exe.parent()?.join("PVLOOK-Runtime").join("ffmpeg.exe");
+    if p.is_file() { Some(p) } else { None }
+}
 pub fn ffmpeg_path() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("POT_FFMPEG_PATH") {
         if !p.is_empty() && Path::new(&p).exists() { return Ok(PathBuf::from(p)); }
     }
-    if !embedded_ok() { return Err("未内置视频解码器（构建时缺少 ffmpeg 资源），无法处理该格式".into()); }
-    let dir = base_cache_dir().join("bin"); let name = format!("ffmpeg-{}-{}.exe", FFMPEG_VER, ffmpeg_hash());
-    let target = dir.join(&name); let want = expected_size();
-    if let Ok(md) = std::fs::metadata(&target) {
-        if md.is_file() && (want == 0 || md.len() == want) { return Ok(target); }
-    }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建解码器缓存目录：{}", e))?; let tmp = dir.join(format!("{}.{}.tmp", name, std::process::id()));
-    {
-        let file = std::fs::File::create(&tmp).map_err(|e| format!("无法写入解码器缓存：{}", e))?; let mut w = std::io::BufWriter::new(file);
-        let mut dec = zstd::stream::read::Decoder::new(EMBEDDED_ZST).map_err(|e| format!("解码器解压初始化失败：{}", e))?;
-        std::io::copy(&mut dec, &mut w).map_err(|e| format!("解压解码器失败：{}", e))?; w.flush().map_err(|e| format!("写入解码器失败：{}", e))?;
-    }
-    if let Ok(md) = std::fs::metadata(&tmp) {
-        if want > 0 && md.len() != want { let _ = std::fs::remove_file(&tmp); return Err("解码器解压后大小不匹配".into()); }
-    }
-    if target.exists() { let _ = std::fs::remove_file(&target); }
-    std::fs::rename(&tmp, &target).map_err(|e| format!("安装解码器失败：{}", e))?;
-    Ok(target)
+    if let Some(p) = offline_ffmpeg_path() { return Ok(p); }
+    if cached_ffmpeg_ok() { return Ok(cached_ffmpeg_path()); }
+    Err("runtime-missing:ffmpeg".into())
 }
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")] pub struct SubStream { pub index: usize, pub stream_index: usize, pub codec: String, pub lang: String, pub title: String }

@@ -9,11 +9,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Manager;
-const MPV_VER: &str = "v0.42.0-269-gafd386480"; static MPV_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mpv.zst"));
-static MPV_DLL_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mpv_dll.zst")); static MPV_FONTS_ZST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mpv_fonts.zst"));
-fn embedded_ok() -> bool { option_env!("POT_MPV_EMBEDDED").unwrap_or("0") == "1" && !MPV_ZST.is_empty() }
-fn mpv_hash() -> &'static str { option_env!("POT_MPV_HASH").unwrap_or("00000000") }
-fn expected_size() -> u64 { option_env!("POT_MPV_SIZE").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) }
+pub(crate) const MPV_VER: &str = "v0.42.0-269-gafd386480";
+pub(crate) fn mpv_hash() -> &'static str { option_env!("POT_MPV_HASH").unwrap_or("00000000") }
+pub(crate) fn expected_size() -> u64 { option_env!("POT_MPV_SIZE").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) }
 fn no_window(cmd: &mut Command) {
     #[cfg(windows)]
     {
@@ -22,36 +20,31 @@ fn no_window(cmd: &mut Command) {
     }
 }
 fn lk<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
-fn decompress_to(zst: &[u8], dest: &Path) -> Result<(), String> {
-    if let Some(dir) = dest.parent() { std::fs::create_dir_all(dir).map_err(|e| format!("创建 mpv 目录失败：{}", e))?; }
-    let tmp = dest.with_extension(format!("{}.tmp", std::process::id()));
-    {
-        let f = File::create(&tmp).map_err(|e| format!("写入 mpv 临时文件失败：{}", e))?; let mut w = std::io::BufWriter::new(f);
-        let mut dec = zstd::stream::read::Decoder::new(zst).map_err(|e| format!("mpv 解压初始化失败：{}", e))?;
-        std::io::copy(&mut dec, &mut w).map_err(|e| format!("mpv 解压失败：{}", e))?; w.flush().map_err(|e| format!("写入 mpv 失败：{}", e))?;
-    }
-    if dest.exists() { let _ = std::fs::remove_file(dest); }
-    std::fs::rename(&tmp, dest).map_err(|e| format!("安装 mpv 失败：{}", e))?;
-    Ok(())
+/* 运行期资源解析（0.0.4 起不再内嵌 mpv）：
+ * ① POT_MPV_PATH 覆盖 → ② 便携离线目录 <exe_dir>\PVLOOK-Runtime\ → ③ 本机缓存 <runtime_dir>\mpv-<ver>-<hash>\ → ④ runtime-missing:mpv */
+pub(crate) fn mpv_runtime_dir() -> PathBuf { crate::runtime::runtime_dir().join(format!("mpv-{}-{}", MPV_VER, mpv_hash())) }
+pub(crate) fn runtime_exe_ok(exe: &Path, want: u64) -> bool {
+    std::fs::metadata(exe).map(|m| m.is_file() && (want == 0 || m.len() == want)).unwrap_or(false)
+}
+pub(crate) fn cached_mpv_ok() -> bool {
+    let dir = mpv_runtime_dir();
+    runtime_exe_ok(&dir.join("mpv.exe"), expected_size())
+        && dir.join("d3dcompiler_43.dll").is_file()
+        && dir.join("mpv").join("fonts.conf").is_file()
+}
+pub(crate) fn offline_mpv_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.join("PVLOOK-Runtime");
+    let mpv = dir.join("mpv.exe");
+    if mpv.is_file() && dir.join("d3dcompiler_43.dll").is_file() && dir.join("mpv").join("fonts.conf").is_file() { Some(mpv) } else { None }
 }
 pub fn mpv_path() -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("POT_MPV_PATH") {
         if !p.trim().is_empty() { let pp = PathBuf::from(p.trim()); return if pp.is_file() { Ok(pp) } else { Err("POT_MPV_PATH 指向的 mpv.exe 不存在".into()) }; }
     }
-    if !embedded_ok() { return Err("未内置 mpv 内核（构建时缺少 vendor/mpv/mpv.exe）".into()); }
-    let dir = crate::video::base_cache_dir().join("bin").join(format!("mpv-{}-{}", MPV_VER, mpv_hash()));
-    let exe = dir.join("mpv.exe"); let dll = dir.join("d3dcompiler_43.dll");
-    let fonts = dir.join("mpv").join("fonts.conf"); let want = expected_size();
-    let ok_exe = std::fs::metadata(&exe).map(|m| m.is_file() && (want == 0 || m.len() == want)).unwrap_or(false);
-    if !ok_exe {
-        decompress_to(MPV_ZST, &exe)?;
-        if let Ok(m) = std::fs::metadata(&exe) {
-            if want > 0 && m.len() != want { let _ = std::fs::remove_file(&exe); return Err("mpv 解压后大小不匹配".into()); }
-        }
-    }
-    if !dll.exists() || std::fs::metadata(&dll).map(|m| m.len() < 1000).unwrap_or(true) { decompress_to(MPV_DLL_ZST, &dll)?; }
-    if !fonts.exists() || std::fs::metadata(&fonts).map(|m| m.len() < 50).unwrap_or(true) { decompress_to(MPV_FONTS_ZST, &fonts)?; }
-    Ok(exe)
+    if let Some(p) = offline_mpv_path() { return Ok(p); }
+    if cached_mpv_ok() { return Ok(mpv_runtime_dir().join("mpv.exe")); }
+    Err("runtime-missing:mpv".into())
 }
 #[cfg(windows)] mod win_ps {
     use std::ffi::c_void;
@@ -778,6 +771,13 @@ mod tests {
         let media = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("test").join(".data").join("media").join("02-clip.mp4");
         if !media.exists() { return; }
         if std::env::var("POT_USE_MPV").map(|v| v == "0").unwrap_or(false) { return; }
+        /* 0.0.4 起不再内嵌 mpv：测试默认指向 vendor/mpv/mpv.exe（未显式设置 POT_MPV_PATH 时） */
+        let _env_lock = crate::env_test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let saved_mpv_path = std::env::var("POT_MPV_PATH").ok();
+        if saved_mpv_path.as_deref().map(|v| v.trim().is_empty()).unwrap_or(true) {
+            let vendor = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("vendor").join("mpv").join("mpv.exe");
+            if vendor.is_file() { std::env::set_var("POT_MPV_PATH", &vendor); }
+        }
         #[cfg(windows)]
         let hwnd: isize = unsafe {
             use win::*;
@@ -823,5 +823,6 @@ mod tests {
         let _ = std::fs::remove_file(&shot);
         stop();
         shutdown();
+        match saved_mpv_path { Some(v) => std::env::set_var("POT_MPV_PATH", v), None => std::env::remove_var("POT_MPV_PATH") }
     }
 }
